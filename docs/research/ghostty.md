@@ -1,5 +1,7 @@
 # Ghostty 1.4.0 TUI 기능 조사
 
+> 이 조사는 처음 계획(터미널 앱) 때 했다. 계획을 macOS 앱으로 바꾼 뒤에는 4장 AppleScript 부분만 쓴다(`docs/PLAN.md` 3.5).
+
 - 확인 날짜: 2026-12-16
 - 대상 환경: Ghostty 1.4.0 (`<도구> --version (2026-12-16)`), macOS 기준, Rust 외부 crate 없이 이스케이프 시퀀스 직접 처리.
 - 표기: `ESC = 0x1B`, `CSI = ESC [`, `OSC = ESC ]`, `DCS = ESC P`, `APC = ESC _`, `ST = ESC \` (OSC는 `BEL` `0x07`도 허용), `SP = 0x20`.

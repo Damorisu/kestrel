@@ -1,6 +1,6 @@
 # Kestrel
 
-A terminal workspace for coding agents and Markdown notes, built for [Ghostty](https://ghostty.org) in dependency-free Rust.
+A macOS app for coding agents and Markdown notes, written in dependency-free Rust. Terminal work opens in [Ghostty](https://ghostty.org).
 
 - Run and supervise coding agents per project and git worktree, with a shared timeline, a permission queue, and usage tracking.
 - Keep an Obsidian-compatible Markdown vault: wikilinks, backlinks, tags, properties, full-text search, daily notes, and a link graph.
