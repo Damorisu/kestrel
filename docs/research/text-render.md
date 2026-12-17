@@ -1,5 +1,7 @@
 # macOS 데스크톱 앱 텍스트·그래픽 렌더링 조사
 
+> 5장의 그래프 보기는 2026-12-17 계획 개정으로 빠졌다(`docs/PLAN.md` 1.3). 다이어그램(`kestrel-diagram`)을 그릴 때 5장의 Core Graphics 선 그리기 실측(1px 선 일괄 그리기, 굵은 선의 성능 절벽)을 참고한다.
+
 - 확인 날짜: 2026-12-16
 - 대상 환경: macOS 27.2.1 (`26B131`), Apple M5 Pro (`arm64`), `rustc 1.97.1`, SDK `MacOSX.sdk` (`xcrun --show-sdk-path`)
 - 전제: 외부 crate 0개, Rust 2024 표준 라이브러리 + macOS 시스템 프레임워크 C ABI(`CoreFoundation`, `CoreGraphics`, `CoreText`, `ImageIO`, 필요 시 `AppKit`/`QuartzCore`/`Metal`) 직접 링크.
