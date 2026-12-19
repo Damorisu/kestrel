@@ -8,7 +8,7 @@
 - `xtask`는 표준 라이브러리만 쓴다. 검사기는 파일을 고치지 않는다.
 - 검사기마다 `cargo xtask <이름>`으로 따로 돌릴 수 있고, `ci`도 같은 함수를 부른다.
 - 저장소 루트는 `xtask` 매니페스트 폴더의 부모다.
-- 대상 파일 찾기(②~⑤ 공통): 루트부터 내려가며 `.git`, `target`, `.runs`, `.shots` 폴더와 `.DS_Store`를 건너뛴다. 심볼릭 링크는 따라가지 않고 건너뛴다. 결과는 경로순으로 정렬해 실행마다 같다.
+- 대상 파일 찾기(②~⑤ 공통): 어느 깊이에서나 접기 비교로 `.git`인 폴더와 이름이 정확히 `.DS_Store`인 파일을 건너뛴다. `target`·`.runs`·`.shots` 폴더는 루트 바로 아래에서 이름이 정확히 일치할 때만 건너뛴다. 하위 폴더의 같은 이름과 루트의 접기 변형(`Target`·`.ſhots` 등)은 검사한다. 심볼릭 링크는 따라가지 않고 건너뛴다. 결과는 경로순으로 정렬해 실행마다 같다.
 - 파일 읽기(②~⑤ 공통): 루트를 실제 경로로 바꾼 뒤, 경로 어디에든 링크가 있으면 열지 않는다(`O_NOFOLLOW_ANY`, 막히지 않게 `O_NONBLOCK`). 연 파일이 일반 파일이 아니면(FIFO·장치 등) 검사가 실패한다. 한 파일은 1 MiB까지만 읽고, 넘으면 검사가 실패한다. 목록을 만든 뒤 파일이 링크로 바뀌어도 루트 밖은 읽지 않는다. 목록은 이름만 모으므로, 검사 중에 폴더를 링크로 바꾸면 그 안의 이름이 목록에 들어올 수는 있지만 읽기가 링크에서 실패해 검사가 실패한다(바깥 이름은 오류 메시지에만 나온다). 검사 중에 작업 트리를 바꾸는 동시 공격자는 그 밖에 신뢰 경계 밖으로 본다: 그런 공격자는 `xtask` 자체를 고칠 수 있다. 이 플래그 값은 macOS 것이라 `xtask`는 macOS에서만 빌드된다.
 - 위반 출력은 한 줄에 하나(`<경로>:<줄>:<열>: <종류>`, 경로는 루트 기준, 제어 문자와 양방향 제어 문자는 `\u{…}`로 바꿔 씀)이고, 끝에 `<검사기>: <파일 수> files, <위반 수> violations`를 쓴다. 위반이 있으면 종료 코드 1, 사용법 오류는 2, 통과는 0이다.
 - 외부 입력(명령 인자, 파일 내용)을 읽는 경로에서 패닉하지 않는다. 인자는 `args_os`로 받는다. UTF-8이 아닌 파일을 어떻게 다루는지는 검사기마다 정한다. 처리 시간은 입력 크기에 비례하고, 메모리는 읽은 크기(1 MiB 이하)에 비례한다.
@@ -82,7 +82,7 @@
     - 키 경로 어디든 `build-dependencies`·`build_dependencies`(대상별 표 포함): `build-dependencies`.
     - 맨 위의 `patch`·`replace` 표와 키: `patch`.
     - `workspace.members`·`workspace.default-members`(`project.workspace` 아래 포함)의 항목에 `*`·`?`·`[`·`]`·`{`·`}`·`!` 중 하나라도 있으면 `member-glob`이다. Cargo가 glob을 펼치면 검사 제외 폴더나 그 안의 링크가 멤버가 될 수 있어 검사기가 직접 확인할 수 있는 명시 경로만 허용한다.
-    - `path` 키, `package.workspace`, `workspace.members`·`default-members`의 값이 절대 경로이거나 저장소 루트 밖을 가리키거나, 명시 경로에서 `.`·`..`를 정리한 뒤 `target`·`.git`·`.runs`·`.shots` 성분이 하나라도 남으면 `outside-path`다. 검사하지 않는 폴더의 매니페스트·코드는 검사를 거치지 않는다. 저장소 밖 경로 의존성은 `Cargo.lock`에 `source`가 없어 출처 검사로 잡히지 않기 때문이다.
+    - `path` 키, `package.workspace`, `workspace.members`·`default-members`의 값이 절대 경로이거나 저장소 루트 밖을 가리키거나, 매니페스트 위치를 기준으로 `.`·`..`를 정리한 뒤 저장소 루트 기준 첫 성분이 `target`·`.runs`·`.shots`이거나 어느 성분이든 `.git`이면 `outside-path`다. APFS에서 같은 폴더로 열릴 수 있어 모두 접기 비교한다. 첫 성분 뒤의 `target`·`.runs`·`.shots`는 허용한다. 검사하지 않는 폴더의 매니페스트·코드는 검사를 거치지 않는다. 저장소 밖 경로 의존성은 `Cargo.lock`에 `source`가 없어 출처 검사로 잡히지 않기 때문이다.
   - `.cargo/config.toml`·`.cargo/config`에 `[alias]` 밖의 표·키가 있다(`rustc-wrapper`, 링커, 실행기, `[patch]`, `[source]` 등): `cargo-config`.
   - 두 설정 파일의 `[alias]`에는 TOML 해석 후 `xtask = "run --package xtask --locked --"`만 허용한다. 다른 키·값과 표 배열은 `cargo-alias`다. 별칭 인자로 `--config`·`-Z`·`--manifest-path`·`+툴체인`을 넣어 설정이나 실행 대상을 바꾸지 못하게 한다.
   - 검사 대상 어디서든 `rust-toolchain`·`rust-toolchain.toml`은 내용과 관계없이 `toolchain-file`이다. 두 파일은 툴체인의 채널이나 경로를 정할 수 있다. 이름 비교는 다른 특수 파일과 같다.

@@ -242,9 +242,12 @@ fn escapes(dir: &Path, text: &str) -> bool {
             Component::RootDir | Component::Prefix(_) => return true,
         }
     }
-    parts
-        .iter()
-        .any(|part| part.as_os_str().to_str().is_some_and(files::skipped))
+    parts.iter().enumerate().any(|(index, part)| {
+        part.as_os_str().to_str().is_some_and(|name| {
+            let folded = files::folded(name);
+            folded == ".git" || (index == 0 && files::tool_folder(&folded))
+        })
+    })
 }
 
 #[cfg(test)]
@@ -562,8 +565,17 @@ mod tests {
             "workspace.default-members=['a/../.shots/app']",
             "package.workspace='.ſhots'",
         ] {
-            assert_eq!(manifest(src), [(1, "outside-path")]);
+            assert_eq!(
+                manifest_findings(Path::new(""), &events(src)),
+                [(1, "outside-path")]
+            );
         }
+        for name in ["target", "Target", ".runs", ".RUNS", ".shots", ".ſhots"] {
+            let dir = Path::new("crates/m");
+            assert!(escapes(dir, &format!("../../{name}/app")));
+            assert!(!escapes(dir, &format!("../{name}/app")));
+        }
+        assert!(escapes(Path::new("x"), ".GiT/app"));
         assert!(manifest("workspace.members=['target/../app','targets/app','my.git']").is_empty());
     }
 

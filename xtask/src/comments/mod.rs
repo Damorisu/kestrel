@@ -157,13 +157,19 @@ mod tests {
         std::fs::write(root.join("notes.md"), "# Title\n").unwrap();
         std::fs::write(root.join("image.png"), [0x89, b'P', b'N', b'G', 0xff]).unwrap();
         std::fs::write(root.join("latin.sh"), [b'e', b'c', b'h', b'o', b' ', 0xe9]).unwrap();
+        std::fs::create_dir_all(root.join("x/target")).unwrap();
+        std::fs::write(root.join("x/target/lib.rs"), "// note").unwrap();
         let mut lines = Vec::new();
         let outcome = check(&root, |line| lines.push(line.to_string())).unwrap();
-        assert_eq!(outcome.violations, 2);
-        assert_eq!(outcome.checked, 2);
+        assert_eq!(outcome.violations, 3);
+        assert_eq!(outcome.checked, 3);
         assert_eq!(
             lines,
-            ["bin/tool:2:1: shell-comment", "latin.sh:1:1: not-utf8"]
+            [
+                "bin/tool:2:1: shell-comment",
+                "latin.sh:1:1: not-utf8",
+                "x/target/lib.rs:1:1: rust-line-comment"
+            ]
         );
         std::fs::remove_dir_all(&root).unwrap();
     }
