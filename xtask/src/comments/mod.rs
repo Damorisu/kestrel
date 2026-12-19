@@ -10,6 +10,7 @@ use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    RustShebang,
     RustLineComment,
     RustBlockComment,
     RustDocAttribute,
@@ -25,6 +26,7 @@ pub enum Kind {
 impl Kind {
     fn name(self) -> &'static str {
         match self {
+            Kind::RustShebang => "rust-shebang",
             Kind::RustLineComment => "rust-line-comment",
             Kind::RustBlockComment => "rust-block-comment",
             Kind::RustDocAttribute => "rust-doc-attribute",

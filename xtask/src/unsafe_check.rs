@@ -358,6 +358,7 @@ fn check(root: &Path, mut emit: impl FnMut(Arguments)) -> Result<Outcome, String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::comments::{Finding, Kind, rust::comments};
     use std::fs;
 
     const HEADER: &str = "| 파일 | 함수 | 순번 | 불변식 |\n|---|---|---|---|\n";
@@ -506,6 +507,53 @@ mod tests {
             "lints.workspace=true\n[package]\nname='app'",
         );
         assert!(fixture(HEADER, &[root, member]).unwrap().is_empty());
+    }
+
+    fn check_lexer(prefix: &str, line: usize, mut expected: Vec<Finding>) {
+        let src = &format!("{prefix}\npub unsafe fn f() {{}}\n");
+        assert_eq!(
+            findings("app/lib.rs", src, ""),
+            [format!("app/lib.rs:{line}:5: outside-sys")]
+        );
+        assert_eq!(comments(src), expected);
+        expected.push(Finding {
+            line: line + 1,
+            column: 1,
+            kind: Kind::RustLineComment,
+        });
+        assert_eq!(comments(&format!("{src}// end")), expected);
+    }
+
+    #[test]
+    fn shebangs_do_not_hide_following_unsafe_or_comments() {
+        for first_line in ["#!/*", "#!\"", "\u{feff}#!/bin/sh r#\""] {
+            check_lexer(
+                first_line,
+                2,
+                vec![Finding {
+                    line: 1,
+                    column: 1,
+                    kind: Kind::RustShebang,
+                }],
+            );
+        }
+    }
+
+    #[test]
+    fn macro_arguments_do_not_hide_following_unsafe_or_comments() {
+        const DEFINITION: &str = "macro_rules! m { ($($t:tt)*) => {}; }";
+        for argument in [
+            "\"\"b'a",
+            "\"\"r\"\\\"\"",
+            "'a'b'x",
+            "r#\"\"#b'a",
+            "'r#r\"\\\"\"",
+            "r#a\u{301}b'a",
+            "'a\u{301}r\"\\\"\"",
+            "0α\u{301}b'x",
+        ] {
+            check_lexer(&format!("{DEFINITION}\nm!({argument});"), 3, vec![]);
+        }
     }
 
     #[test]
@@ -765,5 +813,16 @@ $(#[$m:meta])*
                     .any(|s| s.ends_with("ledger-form"))
             );
         }
+    }
+
+    #[test]
+    fn only_separate_unsafe_identifiers_are_counted() {
+        for src in ["'r#unsafe", "x\u{a0}unsafe", "1unsafe"] {
+            assert!(findings("app/lib.rs", src, "").is_empty());
+        }
+        assert_eq!(
+            findings("app/lib.rs", "x\u{2028}unsafe", ""),
+            ["app/lib.rs:1:3: outside-sys"]
+        );
     }
 }
