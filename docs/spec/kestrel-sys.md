@@ -34,6 +34,7 @@
 - `time::monotonic_raw() -> Duration`
   - `clock_gettime(CLOCK_MONOTONIC_RAW)`. 잠자기 동안에도 늘어난다.
   - `std::time::Instant`는 잠자기 동안 멈추므로 제한 시간에는 이것을 쓴다.
+  - 올바른 시계 ID로는 실패하지 않는다. `EINTR` 밖의 실패에서는 프로세스를 끝낸다(`abort`).
 - `fs::Dir`: 신뢰한 루트 폴더 핸들(SEC-4). `OwnedFd`를 갖고 Drop에서 닫는다. `AsFd`와 `try_clone`을 구현한다.
   - `Dir::open(path: &Path)`: 절대 경로만 받는다. `O_RDONLY|O_DIRECTORY|O_CLOEXEC`로 연다. 루트까지의 링크는 따른다(사용자가 고른 신뢰 경로).
   - 상대 경로 `rel: &Path`의 규칙. 하나라도 어기면 `Invalid`다.

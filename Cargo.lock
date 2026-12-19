@@ -7,5 +7,9 @@ name = "kestrel"
 version = "0.0.0"
 
 [[package]]
+name = "kestrel-sys"
+version = "0.0.0"
+
+[[package]]
 name = "xtask"
 version = "0.0.0"
