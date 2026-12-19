@@ -1,7 +1,7 @@
 ---
 name: 보안
 about: 보안 점검표(docs/PLAN.md 6.2)에 걸리는 문제
-labels: type/security
+labels: type/security, status/needs-spec
 ---
 
 ## 점검표 항목
