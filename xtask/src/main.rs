@@ -1,11 +1,13 @@
 mod ci;
+mod comments;
+mod files;
 mod out;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask ci";
+const USAGE: &str = "usage: cargo xtask <ci | check-comments>";
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -15,10 +17,19 @@ fn main() -> ExitCode {
     };
     match args.as_slice() {
         [command] if command == "ci" => ci::run(&root),
+        [command] if command == "check-comments" => verdict(comments::run(&root)),
         _ => {
             out::error(USAGE);
             ExitCode::from(2)
         }
+    }
+}
+
+fn verdict(passed: bool) -> ExitCode {
+    if passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
