@@ -150,7 +150,7 @@
 
 ### ⑧ 역할 지시서 틀·위협 모델
 
-- `docs/agents/`: `git.md`, `impl.md`, `review.md`, `security.md`, `research.md`, `slop.md`. 역할마다 목적, 지시서가 줄 값(원장 경로·대상 ID·기준 SHA·허용/동결 목록), 할 일, 하지 않을 일, 회신 형식(25줄 이내)을 쓴다. 지시서는 틀을 가리키고 바뀌는 값만 쓴다.
+- `docs/agents/`: `git.md`, `impl.md`, `review.md`, `security.md`, `verify.md`, `research.md`, `diff-test.md`, `slop.md`. 역할마다 목적, 지시서가 줄 값(원장 경로·대상 ID·기준 SHA·허용/동결 목록), 할 일, 하지 않을 일, 회신 형식(25줄 이내)을 쓴다. 지시서는 틀을 가리키고 바뀌는 값만 쓴다.
 - `docs/security/THREAT_MODEL.md`: 지킬 자산, 신뢰 경계, 공격자, 구성 요소별 위협과 대응(SEC ID), 남는 위험. PLAN 6.4의 위협을 모두 담는다.
 - 완료 조건: 역할마다 틀이 있다. 위협 모델이 PLAN 6.4의 위협을 빠짐없이 SEC ID에 잇는다. 보안 정책 문서이므로 코드와 같은 기준으로 보안 점검을 받는다.
 
