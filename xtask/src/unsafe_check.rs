@@ -387,6 +387,14 @@ mod tests {
     }
 
     #[test]
+    fn checks_nested_target() {
+        assert_eq!(
+            findings("x/target/lib.rs", "unsafe fn f() {}", ""),
+            ["x/target/lib.rs:1:1: outside-sys"]
+        );
+    }
+
+    #[test]
     fn outside_sites_leave_rows_stale() {
         assert_eq!(
             findings("app/lib.rs", "unsafe fn f(){}", "|app/lib.rs|f|1|X|"),

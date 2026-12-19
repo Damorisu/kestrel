@@ -600,18 +600,18 @@ mod tests {
         let root = std::env::temp_dir().join(format!("xtask-secrets-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir(&root).unwrap();
-        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::create_dir_all(root.join("x/target")).unwrap();
         let aws = ["AK", "IA", "ABCDEFGHIJKLMNOP"].concat();
         let mut binary = vec![0xff, 0xfe, b'\n', b' ', b' '];
         binary.extend_from_slice(aws.as_bytes());
-        fs::write(root.join("sub/blob.bin"), &binary).unwrap();
+        fs::write(root.join("x/target/blob.bin"), &binary).unwrap();
         fs::write(
             root.join("notes.md"),
             format!("ok\n한 {aws} {aws}\n{}", ["/ho", "me/bob"].concat()),
         )
         .unwrap();
         symlink(root.join("notes.md"), root.join("linked.md")).unwrap();
-        symlink(root.join("sub"), root.join("linked-dir")).unwrap();
+        symlink(root.join("x/target"), root.join("linked-dir")).unwrap();
         for dir in [".git", "target", ".runs", ".shots"] {
             fs::create_dir(root.join(dir)).unwrap();
             fs::write(root.join(dir).join("ignored"), &binary).unwrap();
@@ -626,7 +626,7 @@ mod tests {
                 "notes.md:2:3: aws-key: AKIA…",
                 "notes.md:2:24: aws-key: AKIA…",
                 "notes.md:3:1: home-path: /hom…",
-                "sub/blob.bin:2:3: aws-key: AKIA…",
+                "x/target/blob.bin:2:3: aws-key: AKIA…",
             ]
         );
         let mut exact = vec![0x80; 1024 * 1024 - aws.len()];

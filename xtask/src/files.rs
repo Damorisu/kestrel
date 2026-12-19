@@ -53,11 +53,12 @@ pub fn folded(name: &str) -> String {
     result
 }
 
-pub fn skipped(name: &str) -> bool {
-    matches!(
-        folded(name).as_str(),
-        ".git" | "target" | ".runs" | ".shots"
-    )
+pub fn tool_folder(name: &str) -> bool {
+    matches!(name, "target" | ".runs" | ".shots")
+}
+
+fn skipped(name: &str, at_root: bool) -> bool {
+    folded(name) == ".git" || (at_root && tool_folder(name))
 }
 
 pub fn list(root: &Path) -> io::Result<Vec<Entry>> {
@@ -68,7 +69,10 @@ pub fn list(root: &Path) -> io::Result<Vec<Entry>> {
             let entry = entry?;
             let name = entry.file_name();
             let kind = entry.file_type()?;
-            if (kind.is_dir() && name.to_str().is_some_and(skipped))
+            if (kind.is_dir()
+                && name
+                    .to_str()
+                    .is_some_and(|name| skipped(name, relative.as_os_str().is_empty())))
                 || (kind.is_file() && name == ".DS_Store")
             {
                 continue;
@@ -144,14 +148,14 @@ mod tests {
             folded("A-ß-ẞ-ſ-K-ﬀ-ﬁ-ﬂ-ﬃ-ﬄ-ﬅ-ﬆ-Z"),
             "a-ss-ss-s-k-ff-fi-fl-ffi-ffl-st-st-z"
         );
-        assert!(skipped(".ſhots"));
+        assert!(!skipped(".ſhots", true));
     }
 
     #[test]
     fn distinct_names_stay_distinct() {
         for name in [".g\u{200d}it", ".g\u{ad}it", ".gİt"] {
             assert_eq!(folded(name), name);
-            assert!(!skipped(name));
+            assert!(!skipped(name, true));
         }
     }
     use std::fs;
@@ -168,7 +172,10 @@ mod tests {
     #[test]
     fn walks_sorted_skips_tool_folders_and_marks_links() {
         let root = scratch("files");
-        for dir in ["b", "a/c", ".git", "target", ".runs", "a/target"] {
+        for dir in [
+            "b", "a/c", ".git", "a/.GiT", "target", ".runs", ".shots", "a/target", "a/.runs",
+            "a/.shots",
+        ] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
         for file in [
@@ -176,6 +183,11 @@ mod tests {
             "a/c/y.rs",
             "a/x.toml",
             ".git/config",
+            "a/.GiT/config",
+            ".runs/r",
+            ".shots/s",
+            "a/.runs/r",
+            "a/.shots/s",
             "target/t.rs",
             "a/target/u.rs",
         ] {
@@ -189,13 +201,27 @@ mod tests {
             .map(|entry| (entry.path.display().to_string(), entry.link))
             .collect();
         let expected = [
+            ("a/.runs/r", false),
+            ("a/.shots/s", false),
             ("a/c/y.rs", false),
+            ("a/target/u.rs", false),
             ("a/x.toml", false),
             ("b/z.rs", false),
             ("linked", true),
         ]
         .map(|(path, link)| (path.to_string(), link));
         assert_eq!(found, expected);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn walks_folded_root_tool_names() {
+        let root = scratch("folded-tools");
+        for dir in ["Target", ".RUNS", ".ſhots"] {
+            fs::create_dir(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join("file"), "").unwrap();
+        }
+        assert_eq!(list(&root).unwrap().len(), 3);
         fs::remove_dir_all(&root).unwrap();
     }
 
