@@ -70,6 +70,10 @@ const STEPS: &[Step] = &[
         action: Action::Check(crate::deps::run),
     },
     Step {
+        name: "check-unsafe",
+        action: Action::Check(crate::unsafe_check::run),
+    },
+    Step {
         name: "scan-secrets",
         action: Action::Check(crate::secrets::run),
     },
