@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-pub(super) struct Temp(PathBuf);
+pub(super) struct Temp(pub(super) PathBuf);
 impl Temp {
     pub(super) fn new(label: &str) -> Self {
         let p = env::temp_dir().join(format!("kestrel-sys-{}-{label}", std::process::id()));
@@ -39,9 +39,46 @@ fn p(s: &str) -> &Path {
 fn abi_probe() {
     let temp = Temp::new("abi");
     let mut src = String::from(
-        "#include <stddef.h>\n#include <stdio.h>\n#include <time.h>\n#include <fcntl.h>\n#include <errno.h>\n#include <sys/stat.h>\n#include <dirent.h>\nint main(void){\n",
+        "#include <spawn.h>\n#include <sys/wait.h>\n#include <signal.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <time.h>\n#include <fcntl.h>\n#include <errno.h>\n#include <sys/stat.h>\n#include <dirent.h>\nint main(void){\n",
     );
     let checks = [
+        ("POSIX_SPAWN_SETPGROUP", POSIX_SPAWN_SETPGROUP as i64),
+        ("POSIX_SPAWN_SETSIGDEF", POSIX_SPAWN_SETSIGDEF as i64),
+        ("POSIX_SPAWN_SETSIGMASK", POSIX_SPAWN_SETSIGMASK as i64),
+        (
+            "POSIX_SPAWN_CLOEXEC_DEFAULT",
+            POSIX_SPAWN_CLOEXEC_DEFAULT as i64,
+        ),
+        ("F_DUPFD_CLOEXEC", F_DUPFD_CLOEXEC as i64),
+        ("WNOHANG", WNOHANG as i64),
+        ("SIGHUP", SIGHUP as i64),
+        ("SIGINT", SIGINT as i64),
+        ("SIGQUIT", SIGQUIT as i64),
+        ("SIGKILL", SIGKILL as i64),
+        ("SIGTERM", SIGTERM as i64),
+        ("SIGSTOP", SIGSTOP as i64),
+        ("SIGCHLD", SIGCHLD as i64),
+        ("SIGUSR1", SIGUSR1 as i64),
+        ("SIGUSR2", SIGUSR2 as i64),
+        ("ECHILD", ECHILD as i64),
+        ("sizeof(posix_spawnattr_t)", size_of::<Handle>() as i64),
+        ("_Alignof(posix_spawnattr_t)", align_of::<Handle>() as i64),
+        (
+            "sizeof(posix_spawn_file_actions_t)",
+            size_of::<Handle>() as i64,
+        ),
+        (
+            "_Alignof(posix_spawn_file_actions_t)",
+            align_of::<Handle>() as i64,
+        ),
+        ("sizeof(pid_t)", size_of::<i32>() as i64),
+        ("_Alignof(pid_t)", align_of::<i32>() as i64),
+        ("sizeof(sigset_t)", size_of::<u32>() as i64),
+        ("_Alignof(sigset_t)", align_of::<u32>() as i64),
+        ("SIGPIPE", 13),
+        ("ENOENT", 2),
+        ("F_DUPFD", 0),
+        ("F_SETFL", 4),
         ("sizeof(mode_t)", size_of::<u16>() as i64),
         ("sizeof(clockid_t)", size_of::<u32>() as i64),
         ("sizeof(time_t)", size_of::<i64>() as i64),

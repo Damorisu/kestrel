@@ -29,3 +29,23 @@
 | crates/kestrel-sys/src/fs.rs | next | 2 | 성공한 readdir의 현재 레코드 안에서 대조한 d_type 위치의 한 바이트를 다음 호출 전에 읽는다. |
 | crates/kestrel-sys/src/fs.rs | next | 3 | 현재 레코드 안의 NUL 종단 d_name을 바이트 단위로 빌린다. 스트림 독점 대여가 끝나기 전에는 재호출과 해제가 불가능하다. |
 | crates/kestrel-sys/src/fs.rs | drop | 1 | 레코드 대여가 모두 끝난 뒤 공유하지 않은 유효한 스트림을 한 번만 해제한다. |
+| crates/kestrel-sys/src/process/native.rs | - | 1 | Darwin arm64 선언은 C 원형을 따른다. kill과 killpg는 정수 두 개만 받고 호출자 메모리 주소를 받지 않는다. |
+| crates/kestrel-sys/src/process/native.rs | configured | 1 | 정렬된 지역 핸들 한 개에만 쓰며 성공해야 소유권을 받는다. |
+| crates/kestrel-sys/src/process/native.rs | configured | 2 | 초기화된 속성을 단독 대여하며 플래그는 값으로 전달한다. |
+| crates/kestrel-sys/src/process/native.rs | configured | 3 | 이 스레드의 유효한 속성 한 개만 수정하고 그룹은 정수다. |
+| crates/kestrel-sys/src/process/native.rs | configured | 4 | 속성은 단독 소유하고 정렬된 빈 신호 집합 한 개를 호출 중 읽기만 한다. |
+| crates/kestrel-sys/src/process/native.rs | configured | 5 | 단독 소유 속성과 별개의 지역 u32 집합 한 개가 호출 동안 유효하며 값이 복사된다. |
+| crates/kestrel-sys/src/process/native.rs | drop | 1 | 성공한 초기화마다 공유하지 않은 속성을 마지막 사용 뒤 한 번 해제한다. |
+| crates/kestrel-sys/src/process/native.rs | new | 1 | 스레드 전용의 정렬된 포인터 한 개에 쓰고 성공한 핸들만 감싼다. |
+| crates/kestrel-sys/src/process/native.rs | new | 2 | 동작 객체를 독점하며 대여한 NUL 종단 경로가 복사되는 동안 유효하다. |
+| crates/kestrel-sys/src/process/native.rs | null | 1 | 유효한 동작 객체를 독점하고 정적 NUL 종단 경로를 읽기만 한다. |
+| crates/kestrel-sys/src/process/native.rs | inherit | 1 | 초기화된 동작 객체 하나를 독점하며 fd는 정수로만 전달한다. |
+| crates/kestrel-sys/src/process/native.rs | dup | 1 | 초기화된 동작 객체 하나만 단독 수정하며 두 번호는 값이다. |
+| crates/kestrel-sys/src/process/native.rs | drop | 2 | 초기화한 동작 객체를 공유하지 않고 마지막 대여 뒤 한 번 해제한다. |
+| crates/kestrel-sys/src/process/native.rs | launch | 1 | 지역 pid 한 개만 쓰며 초기화된 두 핸들과 NULL로 끝난 두 포인터 배열 및 모든 NUL 종단 문자열은 호출이 끝날 때까지 공유 변경 없이 살아 있다. |
+| crates/kestrel-sys/src/process/native.rs | duplicate | 1 | 소유자가 유지하는 fd에 정수 하한을 가변 인자 int로 넘기며 포인터 인자는 없다. |
+| crates/kestrel-sys/src/process/native.rs | duplicate | 2 | 성공한 복제 호출이 반환한 새 fd를 다른 스레드에 노출하기 전에 한 번만 소유한다. |
+| crates/kestrel-sys/src/process/native.rs | wait | 1 | 현재 스레드가 독점한 정렬된 지역 int 한 개에만 쓰며 호출 이후 주소를 보관하지 않는다. |
+| crates/kestrel-sys/src/process/tests.rs | only_requested_fds | 1 | 시험에서 소유한 열린 fd의 복제 하한을 int로 넘기며 포인터를 넘기지 않는다. |
+| crates/kestrel-sys/src/process/tests.rs | only_requested_fds | 2 | 성공한 복제 결과는 독립된 새 fd이며 다른 스레드에 넘기지 않고 한 번만 감싼다. |
+| crates/kestrel-sys/src/process/tests.rs | output | 1 | 지역 변수로 소유한 파이프에 F_SETFL 정수 플래그만 넘기며 포인터를 넘기지 않는다. |
