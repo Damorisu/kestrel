@@ -49,3 +49,15 @@
 | crates/kestrel-sys/src/process/tests.rs | only_requested_fds | 1 | 시험에서 소유한 열린 fd의 복제 하한을 int로 넘기며 포인터를 넘기지 않는다. |
 | crates/kestrel-sys/src/process/tests.rs | only_requested_fds | 2 | 성공한 복제 결과는 독립된 새 fd이며 다른 스레드에 넘기지 않고 한 번만 감싼다. |
 | crates/kestrel-sys/src/process/tests.rs | output | 1 | 지역 변수로 소유한 파이프에 F_SETFL 정수 플래그만 넘기며 포인터를 넘기지 않는다. |
+| crates/kestrel-sys/src/abi.rs | - | 1 | sigaction의 첫 필드는 Darwin의 단일 int 인자 C 처리기 주소이며 정적 함수만 넣는다. |
+| crates/kestrel-sys/src/poll.rs | - | 1 | Darwin poll의 항목은 ABI 시험으로 대조한 구조체이고 개수는 nfds_t다. 포인터를 받는 호출은 비공개다. |
+| crates/kestrel-sys/src/poll.rs | poll | 1 | 호출 동안 독점한 정렬된 Vec의 초기화된 원소 수만 넘긴다. 최대 4096개이고 0개면 역참조하지 않는다. 모든 fd 대여가 호출 뒤까지 유지된다. |
+| crates/kestrel-sys/src/signal.rs | - | 1 | Darwin의 가변 인자 fcntl, sigaction과 write를 C 규약으로 선언하며 포인터와 가변 인자 호출은 모두 비공개다. |
+| crates/kestrel-sys/src/signal.rs | wake | 1 | 정적 수명의 한 바이트를 동기적으로 읽기만 한다. 원자로 게시한 쓰기 fd와 읽기 끝은 닫지 않는다. |
+| crates/kestrel-sys/src/signal.rs | receive | 1 | C 규약의 정적 함수로 신호 번호 한 개만 받는다. 공유 상태는 수명이 프로세스 전체인 원자 값이며 초기화 뒤 설치한다. |
+| crates/kestrel-sys/src/signal.rs | receive | 2 | __error는 중단된 스레드의 정렬된 errno 주소를 반환하며 처리기 밖으로 넘기지 않는다. |
+| crates/kestrel-sys/src/signal.rs | receive | 3 | 해당 스레드에 유효한 errno int 하나를 즉시 복사한다. |
+| crates/kestrel-sys/src/signal.rs | receive | 4 | 같은 스레드의 유효한 errno 주소에 저장해 둔 int 하나만 복원한다. |
+| crates/kestrel-sys/src/signal.rs | install | 1 | 설치 스레드가 소유한 열린 파이프에 F_SETFL이 요구하는 int만 넘긴다. |
+| crates/kestrel-sys/src/signal.rs | install | 2 | 게시 전 단독 소유한 fd에 F_SETFD가 요구하는 int를 넘기며 포인터가 없다. |
+| crates/kestrel-sys/src/signal.rs | install | 3 | ABI 대조한 정렬된 지역 구조체를 호출 동안 빌려 주고 이전 값 출력은 null이다. 복사되는 처리기와 원자 상태는 모든 스레드에서 프로세스 종료까지 유효하다. |
