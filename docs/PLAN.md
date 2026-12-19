@@ -296,7 +296,7 @@ claude 서브에이전트는 claude 사용량을 쓰므로 위임 대상이 아�
 ① 명세  claude   docs/spec/<영역>.md에 측정 가능한 완료 조건. 사용자 요청이면 원장 항목
 ② 이슈  git      마일스톤 시작 때 이슈를 한 번에 만든다. 기능 브랜치는 앞 기능을 병합하는 실행에서 함께 만든다
 ③ 구현  단계 1: claude · 단계 2: impl-*(위임 적합 높음·중간) · 단계 3 이상: 모두 codex
-④ 관문  cargo xtask ci  fmt · clippy · 빌드 경고 0 · 시험 · 주석 · 의존성 · unsafe · 비밀값 · 짧은 퍼즈
+④ 관문  cargo xtask ci  fmt · clippy · 빌드 경고 0 · 시험 · 생성 표 · 주석 · 의존성 · unsafe · 비밀값 · 짧은 퍼즈
 ⑤ 점검  메인(claude)이 security 담당. agy는 차등 시험과 군더더기 점검(커밋 전 작업 트리) 담당
 ⑥ 검토  review   작업 트리 diff + 군더더기 지적 + 보안 결과 → 명백한 오류 수정, 판단할 것만 보고
 ⑦ 검증  verify(codex)가 명세 대조·주입 검증 후 완료 조건별 PASS/FAIL/UNVERIFIED와 증거를 보고한다. 메인은 판단 항목을 결정하고 화면 검증(5.5)을 확인한다.
@@ -370,7 +370,7 @@ codex가 보안 점검 요청을 거절해 M0부터 메인이 맡는다.
 
 ### 6.3 자동 관문 (`cargo xtask ci`, 로컬과 CI가 같다)
 
-fmt 검사 → clippy `-D warnings` → 빌드(경고 0) → 시험 → `check-comments` → `check-deps` → `check-unsafe` → `scan-secrets` → 짧은 퍼즈. 하나라도 실패하면 커밋하지 않는다. M0 동안에는 이미 만든 관문만 돌고, 퍼즈는 M1부터 들어간다(4장). `git` 역할은 push 전에 `git log --format='%an %ae | %cn %ce | %(trailers)'`로 작성자와 트레일러를 확인한다.
+fmt 검사 → clippy `-D warnings` → 빌드(경고 0) → 시험 → 생성 표 확인(`gen-unicode --check`, M1 ④부터) → `check-comments` → `check-deps` → `check-unsafe` → `scan-secrets` → 짧은 퍼즈. 하나라도 실패하면 커밋하지 않는다. M0 동안에는 이미 만든 관문만 돌고, 퍼즈는 M1부터 들어간다(4장). `git` 역할은 push 전에 `git log --format='%an %ae | %cn %ce | %(trailers)'`로 작성자와 트레일러를 확인한다.
 
 ### 6.4 위협 모델 요약 (M0에서 `docs/security/THREAT_MODEL.md`로 자세히)
 
@@ -491,4 +491,5 @@ fmt 검사 → clippy `-D warnings` → 빌드(경고 0) → 시험 → `check-c
 |---|---|---|---|
 | 계획 | 완료(2026-12-17) | #2 | 조사 5건(`docs/research/`), 앱 형태 변경(터미널 앱 → macOS 앱), 정리 방식 변경(링크 그래프 보기 → AI 정리 형태). 문서 검토·보안 점검 결과는 PR #2 댓글과 `AGENTS.md` 작업 기록에 있다 |
 | M0 | 완료(2026-12-19) | #11·#13·#14·#15·#17·#19·#20·#21·#22·#23·#25 | 관문 8개와 기존 결함 수정 2건(#19·#20). 마일스톤 끝 보안 감사는 #25 댓글에 있다 |
-| M1~M10 | 대기 | — | — |
+| M1 | 진행 중 | #28 | 명세 `docs/spec/m1.md`와 crate별 명세 넷, 기능 13개 |
+| M2~M10 | 대기 | — | — |
