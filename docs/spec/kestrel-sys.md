@@ -131,6 +131,7 @@
   - `EINTR`이면 `monotonic_raw`로 잰 남은 시간으로 다시 부른다.
 - `signal::SignalPipe::install(signals: &[Signal]) -> Result<&'static SignalPipe>`
   - 프로세스에 한 번만 설치한다. 두 번째 호출은 `Invalid`다.
+  - 처리기를 거는 도중 `sigaction`이 실패하면 그 오류를 돌려준다. 파이프와 이미 건 처리기는 남고 다시 설치할 수 없으므로, 호출자는 이 실패를 시작 단계의 치명적 오류로 다룬다.
   - 받을 수 있는 신호는 `Chld`·`Int`·`Term`·`Hup`·`Usr1`·`Usr2`이고, 나머지는 `Invalid`다.
   - 파이프 두 끝은 `O_NONBLOCK`·`FD_CLOEXEC`이다. 쓰기 끝은 전역 `AtomicI32`에 두고 닫지 않는다.
   - 받은 신호는 전역 `AtomicU32` 비트 집합(신호마다 한 비트)에 표시하고, 파이프는 깨우기에만 쓴다. 쓰기 끝과 비트 집합은 처리기를 걸기 전에 준비한다.

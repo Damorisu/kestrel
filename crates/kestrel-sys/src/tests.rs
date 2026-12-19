@@ -39,7 +39,7 @@ fn p(s: &str) -> &Path {
 fn abi_probe() {
     let temp = Temp::new("abi");
     let mut src = String::from(
-        "#include <spawn.h>\n#include <sys/wait.h>\n#include <signal.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <time.h>\n#include <fcntl.h>\n#include <errno.h>\n#include <sys/stat.h>\n#include <dirent.h>\nint main(void){\n",
+        "#include <poll.h>\n#include <spawn.h>\n#include <sys/wait.h>\n#include <signal.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <time.h>\n#include <fcntl.h>\n#include <errno.h>\n#include <sys/stat.h>\n#include <dirent.h>\nint main(void){\n",
     );
     let checks = [
         ("POSIX_SPAWN_SETPGROUP", POSIX_SPAWN_SETPGROUP as i64),
@@ -78,7 +78,47 @@ fn abi_probe() {
         ("SIGPIPE", 13),
         ("ENOENT", 2),
         ("F_DUPFD", 0),
-        ("F_SETFL", 4),
+        ("POLLIN", POLLIN as i64),
+        ("POLLOUT", POLLOUT as i64),
+        ("POLLERR", POLLERR as i64),
+        ("POLLHUP", POLLHUP as i64),
+        ("POLLNVAL", POLLNVAL as i64),
+        ("SA_RESTART", SA_RESTART as i64),
+        ("SA_NOCLDSTOP", SA_NOCLDSTOP as i64),
+        ("F_SETFD", F_SETFD as i64),
+        ("FD_CLOEXEC", FD_CLOEXEC as i64),
+        ("EAGAIN", EAGAIN as i64),
+        ("sizeof(struct pollfd)", size_of::<PollFd>() as i64),
+        ("_Alignof(struct pollfd)", align_of::<PollFd>() as i64),
+        (
+            "offsetof(struct pollfd,fd)",
+            std::mem::offset_of!(PollFd, fd) as i64,
+        ),
+        (
+            "offsetof(struct pollfd,events)",
+            std::mem::offset_of!(PollFd, events) as i64,
+        ),
+        (
+            "offsetof(struct pollfd,revents)",
+            std::mem::offset_of!(PollFd, revents) as i64,
+        ),
+        ("sizeof(struct sigaction)", size_of::<SigAction>() as i64),
+        ("_Alignof(struct sigaction)", align_of::<SigAction>() as i64),
+        (
+            "offsetof(struct sigaction,sa_handler)",
+            std::mem::offset_of!(SigAction, handler) as i64,
+        ),
+        (
+            "offsetof(struct sigaction,sa_mask)",
+            std::mem::offset_of!(SigAction, mask) as i64,
+        ),
+        (
+            "offsetof(struct sigaction,sa_flags)",
+            std::mem::offset_of!(SigAction, flags) as i64,
+        ),
+        ("sizeof(nfds_t)", size_of::<u32>() as i64),
+        ("_Alignof(nfds_t)", align_of::<u32>() as i64),
+        ("F_SETFL", F_SETFL as i64),
         ("sizeof(mode_t)", size_of::<u16>() as i64),
         ("sizeof(clockid_t)", size_of::<u32>() as i64),
         ("sizeof(time_t)", size_of::<i64>() as i64),

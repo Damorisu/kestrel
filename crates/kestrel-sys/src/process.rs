@@ -2,7 +2,14 @@ mod native;
 #[cfg(test)]
 mod tests;
 
-use crate::{Error, Result, abi::*, retry};
+use crate::{
+    Error, Result,
+    abi::*,
+    poll::{PollItem, poll},
+    retry,
+    signal::SignalPipe,
+    time::monotonic_raw,
+};
 use std::{
     collections::BTreeMap,
     ffi::{CString, OsStr},
@@ -12,6 +19,7 @@ use std::{
         unix::ffi::OsStrExt,
     },
     path::Path,
+    time::Duration,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,6 +252,35 @@ impl Child {
     }
     pub fn wait(&mut self) -> Result<ExitStatus> {
         self.collect(0)?.ok_or(Error::Invalid("wait status"))
+    }
+    pub fn wait_timeout(
+        &mut self,
+        pipe: &SignalPipe,
+        timeout: Duration,
+    ) -> Result<Option<ExitStatus>> {
+        if !pipe.has_chld() {
+            return Err(Error::Invalid("SIGCHLD"));
+        }
+        let start = monotonic_raw();
+        let mut items = [PollItem::new(pipe.fd(), true, false)];
+        let result = (|| loop {
+            if let Some(status) = self.try_wait()? {
+                return Ok(Some(status));
+            }
+            let remaining = timeout.saturating_sub(monotonic_raw().saturating_sub(start));
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            if poll(
+                &mut items,
+                Some(remaining.min(Duration::from_millis(i32::MAX as u64))),
+            )? != 0
+            {
+                pipe.clear_wake()?;
+            }
+        })();
+        pipe.rewake()?;
+        result
     }
     fn active(&self) -> Result<i32> {
         if self.lost || self.status.is_some() {

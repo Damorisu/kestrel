@@ -74,3 +74,27 @@ pub const SIGCHLD: i32 = 20;
 pub const SIGUSR1: i32 = 30;
 pub const SIGUSR2: i32 = 31;
 pub const ECHILD: i32 = 10;
+pub const POLLIN: i16 = 1;
+pub const POLLOUT: i16 = 4;
+pub const POLLERR: i16 = 8;
+pub const POLLHUP: i16 = 16;
+pub const POLLNVAL: i16 = 32;
+pub const SA_RESTART: i32 = 2;
+pub const SA_NOCLDSTOP: i32 = 8;
+pub const F_SETFL: i32 = 4;
+pub const F_SETFD: i32 = 2;
+pub const FD_CLOEXEC: i32 = 1;
+pub const EAGAIN: i32 = 35;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PollFd {
+    pub fd: i32,
+    pub events: i16,
+    pub revents: i16,
+}
+#[repr(C)]
+pub struct SigAction {
+    pub handler: unsafe extern "C" fn(i32),
+    pub mask: u32,
+    pub flags: i32,
+}
