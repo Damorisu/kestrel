@@ -82,7 +82,7 @@
 
 ## 6. 저장 위치와 설정 파일(`~/.paseo`, `paseo.json`)
 
-- **데몬 홈(`$PASEO_HOME`, 기본 `~/.paseo`, Docker 기본 `/home/paseo/.paseo`, `--home`으로 선택)**:
+- **데몬 홈(`$PASEO_HOME`, 기본 `~/.paseo`, Docker 이미지에서는 `paseo` 사용자 홈의 `.paseo`, `--home`으로 선택)**:
   - `~/.paseo/config.json`: `$schema: "https://paseo.sh/schemas/paseo.config.v1.json"`, `version: 1`. 주요 키: `daemon` (`listen`, `hostnames`, `auth.password` bcrypt, `relay.enabled`, `tools`/`mcp`, `trustedProxies`), `agents` (`providers`, `idleRuntimeCleanup`), `worktrees` (`root`, `servicePorts`), `features` (`webUi`, `dictation`, `voiceMode`), `providers.local.modelsDir`, `log` (`console`/`file`), `pluginsEnabled`, `plugins`. 관리형 `start`/Desktop은 `기본값 < config.json`, 포그라운드 `daemon run`/Docker는 `+ PASEO_* 환경변수` 덮어쓰기(`https://paseo.sh/docs/configuration.md`, `https://paseo.sh/docs/mcp.md`, `https://paseo.sh/docs/plugins/reference.md`).
   - `~/.paseo/daemon.log`(기본 `trace`, 10m×3 로테이션), `~/.paseo/daemon-keypair.json`(Curve25519 키쌍, Unix `0600`), `~/.paseo/agents/`(에이전트 상태), `~/.paseo/worktrees/<source-path-hash>/<slug>/`(기본 관리형 워크트리), `~/.paseo/models/local-speech`(로컬 ONNX 음성 모델), Hub CLI 자격증명 비공개 파일(`Paseo 설치 스킬 paseo-help`, `https://paseo.sh/docs/configuration.md`, `https://paseo.sh/docs/security.md`, `https://paseo.sh/docs/worktrees.md`, `https://paseo.sh/docs/voice.md`).
   - 데스크톱 로그·번들 CLI: macOS `~/Library/Logs/Paseo/main.log`·`/Applications/Paseo.app/Contents/Resources/bin/paseo`, Linux `~/.config/Paseo/logs/main.log`, Windows `%APPDATA%\Paseo\logs\main.log` (`Paseo 설치 스킬 paseo-help`).

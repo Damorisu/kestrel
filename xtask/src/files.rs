@@ -105,12 +105,21 @@ fn read_within(
     if !wanted(&bytes) {
         return Ok(Text::Unwanted);
     }
+    let bytes = read_rest(file, bytes, limit)?;
+    Ok(String::from_utf8(bytes).map_or(Text::NotUtf8, Text::Read))
+}
+
+pub fn bytes(root: &Path, relative: &Path) -> io::Result<Vec<u8>> {
+    read_rest(open_inside(root, relative)?, Vec::new(), MAX_FILE_BYTES)
+}
+
+fn read_rest(file: File, mut bytes: Vec<u8>, limit: u64) -> io::Result<Vec<u8>> {
     let remaining = (limit + 1).saturating_sub(bytes.len() as u64);
     file.take(remaining).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(io::Error::other(format!("larger than {limit} bytes")));
     }
-    Ok(String::from_utf8(bytes).map_or(Text::NotUtf8, Text::Read))
+    Ok(bytes)
 }
 
 fn open_inside(root: &Path, relative: &Path) -> io::Result<File> {
