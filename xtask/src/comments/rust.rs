@@ -7,6 +7,7 @@ pub enum TokenKind {
     Lifetime,
     Literal,
     Punct,
+    Shebang,
     LineComment,
     BlockComment,
 }
@@ -21,7 +22,10 @@ pub struct Token<'a> {
 
 impl Token<'_> {
     pub fn is_comment(&self) -> bool {
-        matches!(self.kind, TokenKind::LineComment | TokenKind::BlockComment)
+        matches!(
+            self.kind,
+            TokenKind::Shebang | TokenKind::LineComment | TokenKind::BlockComment
+        )
     }
 
     pub fn is_ident(&self, name: &str) -> bool {
@@ -39,6 +43,7 @@ pub fn comments(src: &str) -> Vec<Finding> {
         .iter()
         .filter_map(|token| {
             let kind = match token.kind {
+                TokenKind::Shebang => Kind::RustShebang,
                 TokenKind::LineComment => Kind::RustLineComment,
                 TokenKind::BlockComment => Kind::RustBlockComment,
                 _ => return None,
@@ -152,11 +157,16 @@ impl<'t, 'a> Groups<'t, 'a> {
 }
 
 pub fn tokenize(src: &str) -> Vec<Token<'_>> {
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     let mut cursor = Cursor::new(src);
+    let shebang = src.strip_prefix("#!").is_some_and(is_shebang);
     let mut tokens = Vec::new();
     while let Some(c) = cursor.peek(0) {
         let (line, column, start) = (cursor.line, cursor.column, cursor.offset());
-        let kind = if c.is_whitespace() {
+        let kind = if start == 0 && shebang {
+            cursor.bump_while(|c| c != '\n');
+            TokenKind::Shebang
+        } else if rust_space(c) {
             cursor.bump();
             continue;
         } else if cursor.starts_with("//") {
@@ -180,6 +190,9 @@ pub fn tokenize(src: &str) -> Vec<Token<'_>> {
             cursor.bump();
             TokenKind::Punct
         };
+        if kind == TokenKind::Literal && cursor.peek(0).is_some_and(is_ident_start) {
+            cursor.bump_while(is_ident_continue);
+        }
         tokens.push(Token {
             kind,
             text: cursor.slice(start, cursor.offset()),
@@ -190,12 +203,44 @@ pub fn tokenize(src: &str) -> Vec<Token<'_>> {
     tokens
 }
 
+fn is_shebang(after_bang: &str) -> bool {
+    let mut cursor = Cursor::new(after_bang);
+    loop {
+        cursor.bump_while(rust_space);
+        let rest = cursor.rest();
+        if rest.starts_with("//") {
+            if rest.starts_with("//!") || (rest.starts_with("///") && !rest.starts_with("////")) {
+                return true;
+            }
+            cursor.bump_while(|c| c != '\n');
+        } else if rest.starts_with("/*") {
+            if rest.starts_with("/*!")
+                || (rest.starts_with("/**")
+                    && !rest.starts_with("/***")
+                    && !rest.starts_with("/**/"))
+            {
+                return true;
+            }
+            block_comment(&mut cursor);
+        } else {
+            return !rest.starts_with('[');
+        }
+    }
+}
+
+fn rust_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t'..='\r' | ' ' | '\u{85}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
 fn is_ident_start(c: char) -> bool {
-    c == '_' || c.is_alphabetic()
+    c == '_' || c.is_ascii_alphabetic() || (!c.is_ascii() && !rust_space(c))
 }
 
 fn is_ident_continue(c: char) -> bool {
-    c == '_' || c.is_alphanumeric()
+    is_ident_start(c) || c.is_ascii_digit()
 }
 
 fn block_comment(cursor: &mut Cursor) {
@@ -244,6 +289,10 @@ fn quote_or_lifetime(cursor: &mut Cursor) -> TokenKind {
         cursor.bump();
         cursor.bump_escaped('\'');
         TokenKind::Literal
+    } else if cursor.starts_with("'r#") && cursor.peek(3).is_some_and(is_ident_start) {
+        cursor.bump_n(3);
+        cursor.bump_while(is_ident_continue);
+        TokenKind::Lifetime
     } else if next.is_some_and(is_ident_start) {
         cursor.bump();
         cursor.bump_while(is_ident_continue);
@@ -283,10 +332,10 @@ fn word(cursor: &mut Cursor) -> TokenKind {
 }
 
 fn number(cursor: &mut Cursor) {
-    cursor.bump_while(|c| c.is_ascii_alphanumeric() || c == '_');
+    cursor.bump_while(is_ident_continue);
     if cursor.peek(0) == Some('.') && cursor.peek(1).is_some_and(|c| c.is_ascii_digit()) {
         cursor.bump();
-        cursor.bump_while(|c| c.is_ascii_alphanumeric() || c == '_');
+        cursor.bump_while(is_ident_continue);
     }
 }
 
@@ -300,6 +349,20 @@ mod tests {
             .into_iter()
             .map(|f| (f.line, f.column, f.kind))
             .collect()
+    }
+
+    #[test]
+    fn inner_attribute_lookahead_skips_only_ordinary_comments() {
+        for gap in [" /**/ ", "/*** text */", "////\n", "/* /* */ */ // text\n"] {
+            let hits = found(&format!("#!{gap}[doc(hidden)]"));
+            assert_eq!(hits.first(), Some(&(1, 1, Kind::RustDocAttribute)));
+        }
+        for gap in ["//! x\n", "/// x\n", "/** x */", "/*! x */"] {
+            assert_eq!(
+                found(&format!("#!{gap}[allow(x)]")),
+                [(1, 1, Kind::RustShebang)]
+            );
+        }
     }
 
     #[test]
@@ -439,5 +502,100 @@ mod tests {
         assert_eq!(found("/* open"), [(1, 1, Kind::RustBlockComment)]);
         assert!(found("let s = \"open").is_empty());
         assert!(found("r##\"open").is_empty());
+    }
+
+    #[test]
+    fn shebang_positions_and_inner_attributes() {
+        for prefix in ["", "\u{feff}"] {
+            for line in ["#!/usr/bin/env x\n", "#!"] {
+                assert_eq!(
+                    found(&format!("{prefix}{line}")),
+                    [(1, 1, Kind::RustShebang)]
+                );
+            }
+            assert!(found(&format!("{prefix}#![allow(x)]")).is_empty());
+        }
+    }
+
+    #[test]
+    fn raw_lifetime_is_one_token() {
+        let tokens = tokenize("'r#unsafe");
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].kind, TokenKind::Lifetime);
+        assert_eq!(tokens[0].text, "'r#unsafe");
+    }
+
+    const RUST_SPACES: [char; 11] = [
+        ' ', '\t', '\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{200e}', '\u{200f}', '\u{2028}',
+        '\u{2029}',
+    ];
+
+    #[test]
+    fn identifier_boundaries_follow_rust_spaces() {
+        for gap in RUST_SPACES {
+            let src = format!("_a9{gap}unsafe");
+            let tokens = tokenize(&src);
+            assert_eq!(tokens.len(), 2);
+            assert!(tokens[0].is_ident("_a9"));
+            assert!(tokens[1].is_ident("unsafe"));
+        }
+        for src in ["x\u{a0}unsafe", "\u{a0}unsafe", "★9"] {
+            let tokens = tokenize(src);
+            assert_eq!(tokens.len(), 1);
+            assert!(tokens[0].is_ident(src));
+        }
+    }
+
+    #[test]
+    fn cfg_attr_limit_allows_exactly_thirty_two_levels() {
+        let nested = |n| {
+            format!(
+                "#[{}derive(Debug){}]",
+                "cfg_attr(a, ".repeat(n),
+                ")".repeat(n)
+            )
+        };
+        assert!(found(&nested(32)).is_empty());
+        assert_eq!(found(&nested(33)), [(1, 1, Kind::RustDocAttribute)]);
+    }
+
+    #[test]
+    fn comments_start_immediately_after_closed_strings() {
+        for prefix in ["", "b", "c"] {
+            let src = format!(r#"{prefix}"\"//"// end"#);
+            assert_eq!(found(&src), [(1, prefix.len() + 7, Kind::RustLineComment)]);
+        }
+    }
+
+    #[test]
+    fn literal_suffixes_stay_inside_one_token() {
+        for literal in [
+            r#""""#,
+            r#"b"""#,
+            r#"c"""#,
+            r##"r#""#"##,
+            r#"br"""#,
+            r#"cr"""#,
+            "'x'",
+            "b'x'",
+            "1",
+            "1.0",
+        ] {
+            let src = format!("{literal}unsafe");
+            let tokens = tokenize(&src);
+            assert_eq!(tokens.len(), 1);
+            assert_eq!(tokens[0].kind, TokenKind::Literal);
+            assert_eq!(tokens[0].text, src);
+
+            let suffixed = format!("{literal}a\u{301}b");
+            for gap in RUST_SPACES {
+                let src = format!("{suffixed}{gap}unsafe");
+                let tokens = tokenize(&src);
+                assert_eq!(tokens.len(), 2);
+                assert_eq!(tokens[0].kind, TokenKind::Literal);
+                assert_eq!(tokens[0].text, suffixed);
+                assert!(tokens[1].is_ident("unsafe"));
+            }
+        }
     }
 }
