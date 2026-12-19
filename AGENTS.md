@@ -43,6 +43,14 @@ Rust로 만드는 macOS 데스크톱 앱. 코딩 에이전트 워크스페이스
 
 ## 작업 기록
 
+### 2026-12-19 M1 ① kestrel-sys 뼈대·경로·난수·시간대
+- 사용자 지시: "그래 계속 개발 진행해라."(M1 진행)
+- 한 일: `crates/kestrel-sys`를 만들었다. 작업 공간 lint에서 `unsafe_code`만 빼고 `unsafe_op_in_unsafe_fn`·`multiple_unsafe_ops_per_block`을 더한 자체 lint 표, C 탐침으로 상수·구조체 크기·필드 위치·형 크기를 대조하는 ABI 시험, `unsafe` 25자리의 대장 행을 넣었다. `fs::Dir`(신뢰한 루트 아래 상대 경로만, 모든 상대 열기에 `O_NOFOLLOW_ANY`, 이름 호출은 부모 fd와 마지막 성분, 파일 0600·폴더 0700, 새 fd로 목록, `rename_new`), `random::fill`, `time::local_offset`·`monotonic_raw`를 만들었다. sys 시험 17개.
+- 결정: `monotonic_raw`는 올바른 시계 ID로는 실패하지 않으므로 `EINTR` 밖의 실패에서 프로세스를 끝낸다(명세에 적었다). 목록 한도는 비공개 `entries_up_to`로 작은 한도를 넣어 시험한다. 잠자기 동안의 시계 동작, `renameat`의 원자성, `fsync`, APFS가 늘 종류를 주는 `DT_UNKNOWN` 분기는 시험 대신 코드와 macOS 설명서로 확인했다.
+- 검토·보안 점검: 결과는 PR 댓글에 있다. 위반 주입 7건(링크 거부 제거, `..` 허용, 경로 한도 완화, 일반 파일 확인 제거, 목록 fd 공유, 상수 변경, 권한 0644)을 시험이 모두 잡았다.
+- 남은 문제: 없음.
+- PR: #43(이슈 #30).
+
 ### 2026-12-19 M1 명세와 조사
 - 사용자 지시: "그래 계속 개발 진행해라."(M1 진행)
 - 한 일: agy 조사 2건(`docs/research/unicode.md`, `posix.md`)을 받아 미검증 값(유니코드 원본 크기·해시·범위 수, GB9c 원문)을 직접 받아 확인했다. M1 명세 `docs/spec/m1.md`와 crate별 명세 넷(`kestrel-sys`·`base`·`json`·`text`)을 쓰고, 기능 13개의 API·한도·완료 조건을 정했다. 위협 모델에 T-23(반입 자료 변조)·T-24(FFI 경계)와 남는 위험을, PLAN 5.2·6.3에 생성 표 확인 단계를, 10장에 M1 진행을 적었다.
