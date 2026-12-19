@@ -57,8 +57,8 @@ pub fn tool_folder(name: &str) -> bool {
     matches!(name, "target" | ".runs" | ".shots")
 }
 
-fn skipped(name: &str, at_root: bool) -> bool {
-    folded(name) == ".git" || (at_root && tool_folder(name))
+fn skipped(name: &str, root_dir: bool) -> bool {
+    folded(name) == ".git" || (root_dir && tool_folder(name))
 }
 
 pub fn list(root: &Path) -> io::Result<Vec<Entry>> {
@@ -69,10 +69,8 @@ pub fn list(root: &Path) -> io::Result<Vec<Entry>> {
             let entry = entry?;
             let name = entry.file_name();
             let kind = entry.file_type()?;
-            if (kind.is_dir()
-                && name
-                    .to_str()
-                    .is_some_and(|name| skipped(name, relative.as_os_str().is_empty())))
+            let root_dir = kind.is_dir() && relative.as_os_str().is_empty();
+            if name.to_str().is_some_and(|name| skipped(name, root_dir))
                 || (kind.is_file() && name == ".DS_Store")
             {
                 continue;
@@ -212,6 +210,29 @@ mod tests {
         .map(|(path, link)| (path.to_string(), link));
         assert_eq!(found, expected);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn skips_git_files_and_links_but_keeps_similar_names() {
+        let root = scratch("git-entries");
+        for dir in ["nested", "mixed", "linked"] {
+            fs::create_dir(root.join(dir)).unwrap();
+        }
+        let kept = [".git2", ".gitignore", "my.git", "target"];
+        for file in [".git", "nested/.git", "mixed/.GiT"]
+            .into_iter()
+            .chain(kept)
+        {
+            fs::write(root.join(file), "").unwrap();
+        }
+        symlink("missing", root.join("linked/.git")).unwrap();
+        let paths: Vec<_> = list(&root)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect();
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(paths, kept.map(PathBuf::from));
     }
 
     #[test]
