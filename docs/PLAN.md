@@ -314,6 +314,7 @@ claude 서브에이전트는 claude 사용량을 쓰므로 위임 대상이 아�
 
 - main은 언제나 `cargo xtask ci`를 통과한다. main에 직접 커밋하지 않는다(저장소의 첫 커밋만 예외).
 - 브랜치: `feat/<이슈>-<이름>`, `fix/…`, `docs/…`, `chore/…`. force push와 브랜치 삭제는 하지 않는다.
+- 저장소 설정도 이 규칙을 강제한다: 병합은 squash만, Actions는 이 저장소의 작업 흐름만(`local_only`), main 보호(PR 필수, `ci` 검사 통과, 관리자 포함, force push·삭제 금지).
 - 커밋 메시지는 영어로 쓰고 `feat:`·`fix:`·`docs:`·`test:`·`ci:`·`chore:`·`refactor:`·`perf:` 접두사를 붙인다. squash 병합 제목은 `<접두사>: <요약> (#PR)`이고 main의 커밋 하나가 기능 하나다.
 - 저장소 기여자는 사용자 한 명이다. 작성자·커미터는 사용자 git 설정이다. 커밋·PR·이슈·README·릴리스 노트에 AI·도구 이름, `Co-Authored-By`, "Generated with", 이모지 표기를 넣지 않는다. PR 댓글은 역할 이름(코드 검토·보안 점검·군더더기 점검·검증)으로 서명한다.
 - 이슈 템플릿은 기능·버그·보안 세 가지다. 라벨은 `area/<crate>`, `type/feature|bug|security|docs|chore`, `status/needs-spec|ready|in-progress|blocked`. 마일스톤은 M0~M10. 버그는 재현 시험을 먼저 추가한다.
