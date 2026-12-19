@@ -43,6 +43,14 @@ Rust로 만드는 macOS 데스크톱 앱. 코딩 에이전트 워크스페이스
 
 ## 작업 기록
 
+### 2026-12-19 M1 ⑪ kestrel-sys 프로세스 실행
+- 사용자 지시: "그래 계속 개발 진행해라."(M1 진행)
+- 한 일: `kestrel-sys`에 `process`를 더했다. `Spawn`(절대 경로 프로그램, 빈 환경, NUL 거부, 인자 4,096개·환경 256개·합 512 KiB 한도), `Io`(Null·Pipe·Inherit·Fd), `keep_fd`(대상 3~63), `Child`(`try_wait`·`wait`·`signal`·`signal_group`), `Signal`. `posix_spawn`은 `CLOEXEC_DEFAULT`·`SETPGROUP`·`SETSIGMASK`·`SETSIGDEF`로 돈다. 시험은 C 탐침을 자식으로 띄워 열린 fd, 프로세스 그룹, `SIGPIPE` 기본 동작, 그룹 종료를 확인한다. sys 시험 34개.
+- 결정: 원래 번호가 다른 항목의 대상 번호와 겹치면 부모에서 64 이상으로 먼저 복제한다. spawn 뒤 부모는 넘긴 fd를 모두 닫는다. 거둔 자식과 `ECHILD`로 잃은 자식에는 신호를 보내지 않는다. 병렬 작업을 위해 git 작업 사본에서 만들었고, 그 `.git` 파일을 관문이 읽는 문제는 이슈 #45로 나눴다.
+- 검토·보안 점검: 결과는 PR 댓글에 있다. 위반 주입 7건을 시험이 모두 잡았다.
+- 남은 문제: 이슈 #45(작업 사본의 `.git` 파일).
+- PR: #46(이슈 #40).
+
 ### 2026-12-19 M1 ② kestrel-base 해시·인코딩
 - 사용자 지시: "그래 계속 개발 진행해라."(M1 진행)
 - 한 일: `crates/kestrel-base`를 만들었다. 오류 형(`Invalid`·`Limit`·`Sys`·`Io`), FNV-1a 32·64, CRC-32(IEEE), SHA-256(FIPS 180-4), 엄격한 base64(표준·URL)와 hex를 넣었다. base 시험 15개(FIPS 예제와 `'a'` 백만 개, 64바이트 경계 앞뒤 나눠 넣기, RFC 4648 예제, 거부 사례).

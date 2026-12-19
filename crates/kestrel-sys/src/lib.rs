@@ -3,6 +3,7 @@ compile_error!("requires arm64 macOS 14.2+");
 
 mod abi;
 pub mod fs;
+pub mod process;
 pub mod random;
 #[cfg(test)]
 mod tests;
