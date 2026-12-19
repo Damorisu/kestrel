@@ -70,12 +70,26 @@
 
 ### ③ `check-deps`
 
+- 읽는 파일: 모든 `Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`·`.cargo/config`. TOML은 ②의 TOML 주석 검사와 같은 자체 낱말 분석기로 읽고, 표 머리·점 키·인라인 표·여러 줄 배열·네 가지 문자열(이스케이프 포함)을 실제 키 경로로 풀어 본다. 대상 파일이 UTF-8이 아니면 검사가 실패한다(cargo도 읽지 못한다).
+- 파일명과 폴더명은 ASCII 대소문자를 구분하지 않는다. 유니코드 전체 대소문자 접기에서 ASCII가 되는 11자(ß·ẞ→ss, ſ→s, K→k, ﬀ→ff, ﬁ→fi, ﬂ→fl, ﬃ→ffi, ﬄ→ffl, ﬅ·ﬆ→st)도 그 결과로 비교한다(이 기기 APFS 실측). 매니페스트의 키는 대소문자를 구분한다.
 - 위반
-  - `Cargo.lock`의 `[[package]]`에 `source` 키가 있다(registry·git·그 밖의 출처 모두): `lock-source`.
-  - 루트 밖의 모든 `Cargo.toml`(멤버)에서: `[package]`의 `build` 키(`build-script`), 패키지 폴더의 `build.rs`(`build-script`), `proc-macro`·`proc_macro`가 참인 `[lib]`(`proc-macro`), `build-dependencies` 표(대상별 포함, `build-dependencies`).
-  - 루트 `Cargo.toml`의 `[patch…]`·`[replace]` 표(`patch`).
+  - 인라인 표 안의 줄바꿈·주석·끝 쉼표, 기본 문자열의 TOML 1.1 전용 이스케이프(`\e`, `\xHH`), 알 수 없는 글자·형태, 닫히지 않은 문자열·표·배열, 분석 실패와 경로 예산 초과는 `toml-form`이다. 따옴표 없는 값은 불리언·십진수·inf·nan만 읽는다. 끝까지 읽지 못하면 파일 전체를 거부한다. ②는 거부된 형태 뒤에도 주석을 계속 찾는다.
+  - `Cargo.lock`에 `source` 키가 있다(registry·git·그 밖의 출처 모두): `lock-source`.
+  - 모든 `Cargo.toml`(루트와 멤버를 가리지 않는다)에서
+    - `project`에도 모든 `package` 규칙을 적용한다.
+    - `package.build`(값이 `false`가 아니면), `Cargo.toml` 옆의 `build.rs`: `build-script`.
+    - `lib`·`bin`·`example`·`test`·`bench`의 표와 배열 표에서 `proc-macro`·`proc_macro`가 `true`이거나 `crate-type`·`crate_type` 배열에 `"proc-macro"`가 있으면 `proc-macro`다.
+    - 키 경로 어디든 `build-dependencies`·`build_dependencies`(대상별 표 포함): `build-dependencies`.
+    - 맨 위의 `patch`·`replace` 표와 키: `patch`.
+    - `workspace.members`·`workspace.default-members`(`project.workspace` 아래 포함)의 항목에 `*`·`?`·`[`·`]`·`{`·`}`·`!` 중 하나라도 있으면 `member-glob`이다. Cargo가 glob을 펼치면 검사 제외 폴더나 그 안의 링크가 멤버가 될 수 있어 검사기가 직접 확인할 수 있는 명시 경로만 허용한다.
+    - `path` 키, `package.workspace`, `workspace.members`·`default-members`의 값이 절대 경로이거나 저장소 루트 밖을 가리키거나, 명시 경로에서 `.`·`..`를 정리한 뒤 `target`·`.git`·`.runs`·`.shots` 성분이 하나라도 남으면 `outside-path`다. 검사하지 않는 폴더의 매니페스트·코드는 검사를 거치지 않는다. 저장소 밖 경로 의존성은 `Cargo.lock`에 `source`가 없어 출처 검사로 잡히지 않기 때문이다.
+  - `.cargo/config.toml`·`.cargo/config`에 `[alias]` 밖의 표·키가 있다(`rustc-wrapper`, 링커, 실행기, `[patch]`, `[source]` 등): `cargo-config`.
+  - 두 설정 파일의 `[alias]`에는 TOML 해석 후 `xtask = "run --package xtask --locked --"`만 허용한다. 다른 키·값과 표 배열은 `cargo-alias`다. 별칭 인자로 `--config`·`-Z`·`--manifest-path`·`+툴체인`을 넣어 설정이나 실행 대상을 바꾸지 못하게 한다.
+  - 검사 대상 어디서든 `rust-toolchain`·`rust-toolchain.toml`은 내용과 관계없이 `toolchain-file`이다. 두 파일은 툴체인의 채널이나 경로를 정할 수 있다. 이름 비교는 다른 특수 파일과 같다.
+  - 저장소 밖의 설정(상위 폴더·`CARGO_HOME`의 cargo 설정, rustup 기본 툴체인)은 1장 신뢰 경계에 따라 개발자 환경으로 보고 검사하지 않는다.
+  - 저장소 안의 심볼릭 링크(파일·폴더 모두): `link`. cargo는 링크를 따라가지만 검사기는 따라가지 않으므로 링크 자체를 막는다.
 - `ci`의 cargo 명령은 모두 `--locked`로 돌려, 매니페스트에 의존성을 넣고 잠금 파일을 고치지 않으면 빌드가 실패한다.
-- 완료 조건: 위반 종류마다 합성 매니페스트·잠금 파일로 잡는 경우와 놓아주는 경우의 단위 시험이 있다. 저장소에서 0건이다. `ci` 단계로 들어간다.
+- 완료 조건: 위반 종류마다 합성 매니페스트·잠금 파일·설정으로 잡는 경우와 놓아주는 경우의 단위 시험이 있다. 저장소에서 0건이다. `ci`의 check-comments 다음 단계로 들어가고, 작업 공간 사본에 넣은 `build.rs` 하나로 `ci`가 실패한다(검증 기록).
 
 ### ④ `scan-secrets`
 

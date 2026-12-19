@@ -1,4 +1,3 @@
-mod cursor;
 pub mod rust;
 mod shell;
 mod toml;
@@ -6,6 +5,7 @@ mod yaml;
 
 use crate::files::{self, Text};
 use crate::out;
+use crate::report::{self, Outcome};
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,36 +78,20 @@ fn findings(language: Language, text: &str) -> Vec<Finding> {
 }
 
 pub fn run(root: &Path) -> bool {
-    match check(root, |line| out::line(line)) {
-        Ok(outcome) => {
-            out::line(format_args!(
-                "check-comments: {} files, {} violations",
-                outcome.checked, outcome.violations
-            ));
-            outcome.violations == 0
-        }
-        Err(message) => {
-            out::error(format_args!("check-comments: {message}"));
-            false
-        }
-    }
-}
-
-struct Outcome {
-    checked: usize,
-    violations: usize,
+    report::print("check-comments", check(root, |line| out::line(line)))
 }
 
 fn check(root: &Path, mut emit: impl FnMut(std::fmt::Arguments)) -> Result<Outcome, String> {
     let root = root
         .canonicalize()
         .map_err(|error| format!("cannot resolve root: {error}"))?;
-    let paths = files::list(&root).map_err(|error| format!("cannot list files: {error}"))?;
-    let mut outcome = Outcome {
-        checked: 0,
-        violations: 0,
-    };
-    for path in &paths {
+    let entries = files::list(&root).map_err(|error| format!("cannot list files: {error}"))?;
+    let mut outcome = Outcome::default();
+    for path in entries
+        .iter()
+        .filter(|entry| !entry.link)
+        .map(|entry| &entry.path)
+    {
         let named = language(path);
         let wanted = |head: &[u8]| {
             named.is_some() || shell::has_shell_shebang(&String::from_utf8_lossy(head))

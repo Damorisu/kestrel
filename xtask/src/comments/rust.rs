@@ -1,5 +1,5 @@
-use super::cursor::Cursor;
 use super::{Finding, Kind};
+use crate::cursor::Cursor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {
