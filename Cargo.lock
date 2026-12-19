@@ -7,6 +7,13 @@ name = "kestrel"
 version = "0.0.0"
 
 [[package]]
+name = "kestrel-base"
+version = "0.0.0"
+dependencies = [
+ "kestrel-sys",
+]
+
+[[package]]
 name = "kestrel-sys"
 version = "0.0.0"
 

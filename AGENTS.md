@@ -43,6 +43,14 @@ Rust로 만드는 macOS 데스크톱 앱. 코딩 에이전트 워크스페이스
 
 ## 작업 기록
 
+### 2026-12-19 M1 ② kestrel-base 해시·인코딩
+- 사용자 지시: "그래 계속 개발 진행해라."(M1 진행)
+- 한 일: `crates/kestrel-base`를 만들었다. 오류 형(`Invalid`·`Limit`·`Sys`·`Io`), FNV-1a 32·64, CRC-32(IEEE), SHA-256(FIPS 180-4), 엄격한 base64(표준·URL)와 hex를 넣었다. base 시험 15개(FIPS 예제와 `'a'` 백만 개, 64바이트 경계 앞뒤 나눠 넣기, RFC 4648 예제, 거부 사례).
+- 결정: base64 해독은 공백·중간 `=`·남는 비트가 0이 아닌 끝 글자·다른 알파벳·틀린 길이를 모두 거부한다. 해독은 입력 길이에 비례한 시간에 끝나고 인덱싱을 쓰지 않는다.
+- 검토·보안 점검: 결과는 PR 댓글에 있다. 위반 주입 7건을 시험이 모두 잡았다.
+- 남은 문제: 없음.
+- PR: #44(이슈 #31).
+
 ### 2026-12-19 M1 ① kestrel-sys 뼈대·경로·난수·시간대
 - 사용자 지시: "그래 계속 개발 진행해라."(M1 진행)
 - 한 일: `crates/kestrel-sys`를 만들었다. 작업 공간 lint에서 `unsafe_code`만 빼고 `unsafe_op_in_unsafe_fn`·`multiple_unsafe_ops_per_block`을 더한 자체 lint 표, C 탐침으로 상수·구조체 크기·필드 위치·형 크기를 대조하는 ABI 시험, `unsafe` 25자리의 대장 행을 넣었다. `fs::Dir`(신뢰한 루트 아래 상대 경로만, 모든 상대 열기에 `O_NOFOLLOW_ANY`, 이름 호출은 부모 fd와 마지막 성분, 파일 0600·폴더 0700, 새 fd로 목록, `rename_new`), `random::fill`, `time::local_offset`·`monotonic_raw`를 만들었다. sys 시험 17개.
