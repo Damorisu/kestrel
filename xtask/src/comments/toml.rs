@@ -1,64 +1,16 @@
-use super::cursor::Cursor;
 use super::{Finding, Kind};
+use crate::toml::{TokenKind, lex};
 
 pub fn comments(src: &str) -> Vec<Finding> {
-    let mut cursor = Cursor::new(src);
-    let mut findings = Vec::new();
-    while let Some(c) = cursor.peek(0) {
-        if cursor.starts_with("\"\"\"") {
-            cursor.bump_n(3);
-            multi_line(&mut cursor, '"', true);
-        } else if cursor.starts_with("'''") {
-            cursor.bump_n(3);
-            multi_line(&mut cursor, '\'', false);
-        } else if c == '"' || c == '\'' {
-            cursor.bump();
-            single_line(&mut cursor, c, c == '"');
-        } else if c == '#' {
-            findings.push(Finding {
-                line: cursor.line,
-                column: cursor.column,
-                kind: Kind::TomlComment,
-            });
-            cursor.bump_while(|c| c != '\n');
-        } else {
-            cursor.bump();
-        }
-    }
-    findings
-}
-
-fn single_line(cursor: &mut Cursor, quote: char, escapes: bool) {
-    while let Some(c) = cursor.peek(0) {
-        if c == '\n' {
-            break;
-        }
-        cursor.bump();
-        if escapes && c == '\\' {
-            cursor.bump();
-        } else if c == quote {
-            break;
-        }
-    }
-}
-
-fn multi_line(cursor: &mut Cursor, quote: char, escapes: bool) {
-    let closing: String = [quote; 3].iter().collect();
-    while cursor.peek(0).is_some() {
-        if escapes && cursor.peek(0) == Some('\\') {
-            cursor.bump_n(2);
-        } else if cursor.starts_with(&closing) {
-            cursor.bump_n(3);
-            for _ in 0..2 {
-                if cursor.peek(0) == Some(quote) {
-                    cursor.bump();
-                }
-            }
-            break;
-        } else {
-            cursor.bump();
-        }
-    }
+    lex(src)
+        .into_iter()
+        .filter(|token| token.kind == TokenKind::Comment)
+        .map(|token| Finding {
+            line: token.line,
+            column: token.column,
+            kind: Kind::TomlComment,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -96,5 +48,18 @@ mod tests {
     fn multi_line_strings_may_end_with_extra_quotes() {
         assert_eq!(found("a = \"\"\"x\"\"\"\" # c\n"), [(1, 14)]);
         assert_eq!(found("b = '''y''''' # c\n"), [(1, 15)]);
+    }
+
+    #[test]
+    fn rejected_forms_keep_comments() {
+        for src in [
+            "a={key # one\n=1}",
+            "a={key\n=1,} # two",
+            r#"a="\e#\x41" # three"#,
+            "a=@ # four",
+            "a=\"bad\n# five",
+        ] {
+            assert_eq!(found(src).len(), 1, "{src}");
+        }
     }
 }

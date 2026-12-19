@@ -1,5 +1,5 @@
-use super::cursor::Cursor;
 use super::{Finding, Kind};
+use crate::cursor::Cursor;
 
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
 const OPERATORS: &str = ";&|<>()";

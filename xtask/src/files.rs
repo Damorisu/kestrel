@@ -6,11 +6,16 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "macos"))]
 compile_error!("xtask opens files with macOS open(2) flags");
 
-const SKIPPED_NAMES: &[&str] = &[".git", "target", ".runs", ".shots", ".DS_Store"];
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const HEAD_BYTES: u64 = 256;
 const MACOS_O_NONBLOCK: i32 = 0x0000_0004;
 const MACOS_O_NOFOLLOW_ANY: i32 = 0x2000_0000;
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub link: bool,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Text {
@@ -19,21 +24,62 @@ pub enum Text {
     Unwanted,
 }
 
-pub fn list(root: &Path) -> io::Result<Vec<PathBuf>> {
+const ASCII_FOLDS: [(char, &str); 11] = [
+    ('ß', "ss"),
+    ('ẞ', "ss"),
+    ('ſ', "s"),
+    ('K', "k"),
+    ('ﬀ', "ff"),
+    ('ﬁ', "fi"),
+    ('ﬂ', "fl"),
+    ('ﬃ', "ffi"),
+    ('ﬄ', "ffl"),
+    ('ﬅ', "st"),
+    ('ﬆ', "st"),
+];
+
+pub fn folded(name: &str) -> String {
+    let mut result = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii() {
+            result.push(ch.to_ascii_lowercase());
+        } else if let Some((_, replacement)) = ASCII_FOLDS.iter().find(|(source, _)| *source == ch)
+        {
+            result.push_str(replacement);
+        } else {
+            result.push(ch);
+        }
+    }
+    result
+}
+
+pub fn skipped(name: &str) -> bool {
+    matches!(
+        folded(name).as_str(),
+        ".git" | "target" | ".runs" | ".shots"
+    )
+}
+
+pub fn list(root: &Path) -> io::Result<Vec<Entry>> {
     let mut found = Vec::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
         for entry in fs::read_dir(root.join(&relative))? {
             let entry = entry?;
             let name = entry.file_name();
-            if SKIPPED_NAMES.iter().any(|skipped| name == *skipped) {
+            let kind = entry.file_type()?;
+            if (kind.is_dir() && name.to_str().is_some_and(skipped))
+                || (kind.is_file() && name == ".DS_Store")
+            {
                 continue;
             }
-            let kind = entry.file_type()?;
             if kind.is_dir() {
                 pending.push(relative.join(&name));
-            } else if kind.is_file() {
-                found.push(relative.join(&name));
+            } else if kind.is_file() || kind.is_symlink() {
+                found.push(Entry {
+                    path: relative.join(&name),
+                    link: kind.is_symlink(),
+                });
             }
         }
     }
@@ -81,7 +127,24 @@ fn open_inside(root: &Path, relative: &Path) -> io::Result<File> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Text, list, read, read_within};
+    use super::{Text, folded, list, read, read_within, skipped};
+
+    #[test]
+    fn full_case_folds_to_ascii() {
+        assert_eq!(
+            folded("A-ß-ẞ-ſ-K-ﬀ-ﬁ-ﬂ-ﬃ-ﬄ-ﬅ-ﬆ-Z"),
+            "a-ss-ss-s-k-ff-fi-fl-ffi-ffl-st-st-z"
+        );
+        assert!(skipped(".ſhots"));
+    }
+
+    #[test]
+    fn distinct_names_stay_distinct() {
+        for name in [".g\u{200d}it", ".g\u{ad}it", ".gİt"] {
+            assert_eq!(folded(name), name);
+            assert!(!skipped(name));
+        }
+    }
     use std::fs;
     use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
@@ -94,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn walks_sorted_and_skips_tool_folders_and_links() {
+    fn walks_sorted_skips_tool_folders_and_marks_links() {
         let root = scratch("files");
         for dir in ["b", "a/c", ".git", "target", ".runs", "a/target"] {
             fs::create_dir_all(root.join(dir)).unwrap();
@@ -111,11 +174,18 @@ mod tests {
         }
         fs::write(root.join(".DS_Store"), "").unwrap();
         symlink(root.join("b"), root.join("linked")).unwrap();
-        let found = list(&root).unwrap();
-        let expected: Vec<PathBuf> = ["a/c/y.rs", "a/x.toml", "b/z.rs"]
-            .iter()
-            .map(PathBuf::from)
+        let found: Vec<(String, bool)> = list(&root)
+            .unwrap()
+            .into_iter()
+            .map(|entry| (entry.path.display().to_string(), entry.link))
             .collect();
+        let expected = [
+            ("a/c/y.rs", false),
+            ("a/x.toml", false),
+            ("b/z.rs", false),
+            ("linked", true),
+        ]
+        .map(|(path, link)| (path.to_string(), link));
         assert_eq!(found, expected);
         fs::remove_dir_all(&root).unwrap();
     }

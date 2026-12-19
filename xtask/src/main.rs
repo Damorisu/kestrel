@@ -1,13 +1,17 @@
 mod ci;
 mod comments;
+mod cursor;
+mod deps;
 mod files;
 mod out;
+mod report;
+mod toml;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask <ci | check-comments>";
+const USAGE: &str = "usage: cargo xtask <ci | check-comments | check-deps>";
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -18,6 +22,7 @@ fn main() -> ExitCode {
     match args.as_slice() {
         [command] if command == "ci" => ci::run(&root),
         [command] if command == "check-comments" => verdict(comments::run(&root)),
+        [command] if command == "check-deps" => verdict(deps::run(&root)),
         _ => {
             out::error(USAGE);
             ExitCode::from(2)
