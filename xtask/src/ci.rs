@@ -69,6 +69,10 @@ const STEPS: &[Step] = &[
         name: "check-deps",
         action: Action::Check(crate::deps::run),
     },
+    Step {
+        name: "scan-secrets",
+        action: Action::Check(crate::secrets::run),
+    },
 ];
 
 const WARNING: &[u8] = b"warning";

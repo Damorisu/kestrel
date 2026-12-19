@@ -5,13 +5,14 @@ mod deps;
 mod files;
 mod out;
 mod report;
+mod secrets;
 mod toml;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask <ci | check-comments | check-deps>";
+const USAGE: &str = "usage: cargo xtask <ci | check-comments | check-deps | scan-secrets>";
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -23,6 +24,7 @@ fn main() -> ExitCode {
         [command] if command == "ci" => ci::run(&root),
         [command] if command == "check-comments" => verdict(comments::run(&root)),
         [command] if command == "check-deps" => verdict(deps::run(&root)),
+        [command] if command == "scan-secrets" => verdict(secrets::run(&root)),
         _ => {
             out::error(USAGE);
             ExitCode::from(2)
