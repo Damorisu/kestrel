@@ -1,7 +1,7 @@
 ---
 name: 버그
 about: 기대와 다르게 동작하는 것
-labels: type/bug
+labels: type/bug, status/needs-spec
 ---
 
 ## 재현 순서

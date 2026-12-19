@@ -1,7 +1,7 @@
 ---
 name: 기능
 about: PR 하나로 끝나는 기능 단위 작업
-labels: type/feature
+labels: type/feature, status/needs-spec
 ---
 
 ## 배경
