@@ -68,6 +68,8 @@
 | T-20 저장소 파일·시험 자료·스크린샷의 비밀값·개인정보 유출 | 저장소 전체 파일·`tests/data/`, `xtask`(`scan-secrets`) | 비UTF-8 포함 모든 대상 파일에서 개인 키 머리·GitHub 토큰·AWS 키·API 키·JWT·이메일·실제 홈 경로·macOS 임시 경로 탐지, 시험 자료 합성 데이터 원칙, 공개 저장소·커밋·PR·스크린샷은 `--demo` 화면만 사용하고 실제 사용량 수치는 저장소 밖 보관 | SEC-8 | `cargo xtask scan-secrets`, `cargo xtask ci`, 종류별 탐지·허용 단위 시험 및 차등 시험(M0 ④), 보안 점검 |
 | T-21 `kestrel-sys` 밖의 `unsafe` 사용 및 대장 누락 | 저장소 Rust 코드·`Cargo.toml`·`docs/security/unsafe.md`, `xtask`(`check-unsafe`) | 공통 `unsafe_code = "forbid"`를 적용한다. sys 외 모든 매니페스트는 lint를 상속한다. `unsafe`·`global_asm`과 `unsafe(` 바로 뒤가 아닌 `no_mangle`·`export_name`·`link_section`을 센다. 원시 식별자도 같다. `crates/kestrel-sys/` 밖에서는 막고 안에서는 대장(파일·함수·순번·불변식)과 맞춘다. 모든 Rust 파일에서 `include`, 속성 안의 `path =`·`$`, 속성을 열지 않는 `#`을 막는다. 대상 표의 `path`는 대소문자 접기 후 `.rs`로 끝나는 문자열만 허용한다. | SEC-2 | `cargo xtask check-unsafe`, `cargo xtask ci`, rustc `unsafe_code` 린트, 대장·합성 파일 단위 시험 및 차등 시험(M0 ⑤) |
 | T-22 CI 워크플로 공급망 침해 | `.github/workflows/ci.yml` | 외부 액션 미사용(`uses:` 0개), `run` 안 `${{ }}` 식 미사용, `git`으로 받아 `GITHUB_SHA` 대조, `permissions: contents: read`, 비밀값·캐시·자동 커밋 봇 미사용, `check-comments`로 워크플로 YAML·`run` 셸 검사, 저장소 설정으로 외부 액션 차단(`local_only`)과 main 보호(`ci` 필수, force push·삭제 금지, 관리자 포함) | SEC-12 | `.github/workflows/ci.yml` 검사(`uses:`·`secrets.` 0개, read-only 권한, `check-comments` 통과), 보안 점검(M0 ⑥), 저장소 설정 조회(M0 끝 감사, #26) |
+| T-23 반입한 외부 시험 자료·유니코드 자료의 변조 | `tests/data/`(유니코드 18.0.0, JSONTestSuite), `crates/kestrel-text/src/tables.rs`, `xtask`(`gen-unicode`) | 공식 출처에서 HTTPS로 받아 반입할 때 대조한다(유니코드 원본 SHA-256, JSONTestSuite git blob 해시). 폴더마다 `SHA256SUMS`를 두고 시험이 파일 목록과 해시를 확인한다. 생성 표는 `gen-unicode --check`가 자료와 같은지 확인하고, 손으로 고친 표는 관문에서 멈춘다. 라이선스 파일을 자료와 함께 둔다 | SEC-1, SEC-6 | `kestrel-text`·`kestrel-json` 자료 시험, `cargo xtask gen-unicode --check`(`ci`), 반입 PR의 보안 점검 |
+| T-24 FFI 선언·구조체 배치가 SDK와 달라 생기는 메모리 오류, 신호 처리기·자식 프로세스로 새는 자원 | `crates/kestrel-sys` | `unsafe` 블록 하나에 호출 하나, 가변 인자는 `...`로 선언, 출력 구조체는 정렬한 바이트 버퍼로 받아 대조한 위치에서 읽는다. C 탐침으로 크기·필드 위치·상수를 대조한다. 신호 처리기는 `write`·`__error`만 부른다. 자식은 `POSIX_SPAWN_CLOEXEC_DEFAULT`로 명시한 fd만 받고, 빈 환경·새 프로세스 그룹·기본 신호 동작으로 시작한다 | SEC-2, SEC-3 | sys ABI 대조 시험(`xcrun clang` 탐침), 대장(`docs/security/unsafe.md`)과 `check-unsafe`, ⑪·⑫ 완료 조건의 fd·신호 시험 |
 
 ## 5. 남는 위험
 
@@ -79,6 +81,9 @@
   - `check-deps`: 저장소 밖 cargo 설정(상위 폴더·`CARGO_HOME`)과 rustup 기본 툴체인은 1장 신뢰 경계에 따라 검사하지 않는다.
   - `scan-secrets`: 정해진 패턴만 탐지하므로 임의 형식의 비밀번호, 미등록 서비스 키, 인코딩·분할된 비밀값, 실제 대화·사용량 문장은 자동으로 잡지 못한다(보안 점검으로 보완). ②~⑤ 공통으로 모든 깊이의 `.git` 폴더(접기 비교), 루트 직속 `target`·`.runs`·`.shots` 폴더와 모든 깊이의 `.DS_Store` 파일(정확한 이름)은 제외한다. 링크를 따라가지 않으며 ③은 발견한 링크 자체를 거부한다.
   - `check-unsafe`는 T-21의 낱말과 대장 행을 맞추고 검사 밖 파일의 소스 포함을 막는다. 불변식 내용의 타당성과 FFI 시그니처가 SDK 헤더와 일치하는지는 확인하지 못한다. 매크로 본문이나 이름을 바꾼 `global_asm`은 여러 번 펼쳐도 원래 자리만 한 번 센다.
+- **M1 기반 라이브러리의 한계(T-23·T-24)**
+  - ABI 대조는 sys가 쓰는 구조체·필드·상수만 본다. 시험은 빌드한 기기의 macOS(CI는 macOS 15)에서 돌므로, 최소 대상 macOS 14.2에서의 동작은 실기로 확인하지 않았다.
+  - 유니코드 자료에는 공식 해시 파일이 없어 반입할 때 `unicode.org`의 HTTPS를 믿는다. 반입 뒤의 변조는 `SHA256SUMS` 시험과 `gen-unicode --check`가 막는다.
 - **후속 마일스톤 실측(T-01~T-17)** M0 관문(①~⑥)은 구현했고, M1~M9의 런타임 장치는 아직이다. 다음 다섯 가지는 실측해 확정한다.
   - M5: 강한 OS·공급자 샌드박스 격리 설계, Ghostty AppleScript `command`의 셸 해석 여부 실측
   - M6: 합성 입력 이벤트·접근성 동작과 실제 사용자 입력의 구분 가능 여부 실측(불가 시 모든 승인·정책·설정 변경을 macOS 사용자 인증으로 확정), 공급자 실제 실행 메시지 구조 실측 및 계약 시험
