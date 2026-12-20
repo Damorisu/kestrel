@@ -43,6 +43,14 @@ Rust로 만드는 macOS 데스크톱 앱. 코딩 에이전트 워크스페이스
 
 ## 작업 기록
 
+### 2026-12-20 M1 ③ kestrel-json 값·파서·출력
+- 사용자 지시: "그래 계속 개발 진행해라.", "이어서 해라."(M1 진행)
+- 한 일: `crates/kestrel-json`을 만들었다. 값 형(`Value`·`Number`·`Object`), 엄격한 파서(`parse`·`parse_with`, 크기 기본 16 MiB·상한 1 GiB, 깊이 기본 64·상한 256), 출력(`to_string`·`to_string_pretty`·`write`, 쓰기 전에 깊이 확인)을 넣었다. JSONTestSuite 커밋 `1ef36fa0`의 `test_parsing` 318개와 LICENSE를 `tests/data/JSONTestSuite/`에 원본 그대로 넣고 `SHA256SUMS`로 고정했다. json 시험 10개(y 95개 통과, n 188개 거부, i 35개 명세대로).
+- 결정: 같은 키, 짝 없는 서로게이트, 제어 문자, 앞자리 0, BOM, 값 뒤의 남은 글을 거부한다. 수는 원래 글자를 지키고 바꿀 때 범위를 확인한다. 반입 자료 319개가 상류 커밋의 git blob 해시와 같음을 확인했다. 자료가 든 diff(526 KB)는 군더더기 분석기가 받지 못해 코드만 따로 분석했다.
+- 검토·보안 점검: 결과는 PR 댓글에 있다. 위반 주입 7건을 시험이 모두 잡았다.
+- 남은 문제: 없음.
+- PR: #49(이슈 #32).
+
 ### 2026-12-19 M1 ⑫ kestrel-sys poll·시그널·제한 시간 대기
 - 사용자 지시: "그래 계속 개발 진행해라."(M1 진행)
 - 한 일: `kestrel-sys`에 `poll`(항목 4,096개, 밀리초 올림, `EINTR` 뒤 남은 시간으로 다시 기다림), 시그널 자기 파이프 `SignalPipe`(`Chld`·`Int`·`Term`·`Hup`·`Usr1`·`Usr2`, 한 번만 설치), `Child::wait_timeout`을 더했다. 설치 시험은 별도 프로세스인 통합 시험에서 한다. sys 시험 38개.
