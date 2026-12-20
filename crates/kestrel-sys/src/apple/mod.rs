@@ -95,6 +95,9 @@ impl<T> Drop for Owned<T> {
     }
 }
 
+mod cf;
+pub use cf::CfString;
+
 #[cfg(test)]
 mod message;
 #[cfg(test)]

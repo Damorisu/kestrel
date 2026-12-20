@@ -1,3 +1,4 @@
+use super::cf::{CF_STRING_ENCODING_UTF8, CfRaw, CfStringEncoding};
 use super::{message::*, *};
 use crate::{Error, tests::Temp};
 use std::{fs, path::Path, process::Command, ptr};
@@ -45,27 +46,41 @@ unsafe extern "C-unwind" {
     fn objc_destroyWeak(slot: *mut Raw);
 }
 
+pub(super) struct WeakSlot(std::rc::Rc<std::cell::Cell<Raw>>);
+
+impl WeakSlot {
+    pub(super) fn new<T>(value: &Borrowed<'_, T>) -> Self {
+        let slot = std::rc::Rc::new(std::cell::Cell::new(ptr::null_mut()));
+        let weak = unsafe { objc_initWeak(slot.as_ptr(), value.0) };
+        let guard = Self(slot);
+        assert_eq!(weak, value.0.as_ptr());
+        guard
+    }
+
+    pub(super) fn assert_last_owner<T>(self, owner: Owned<T>) {
+        let live = unsafe { objc_loadWeakRetained(self.0.as_ptr()) };
+        assert_eq!(live, owner.0.as_ptr());
+        drop(Owned::<T>(Id::new(live).unwrap(), PhantomData));
+        drop(owner);
+        let dead = unsafe { objc_loadWeakRetained(self.0.as_ptr()) };
+        assert!(dead.is_null());
+    }
+}
+
+impl Drop for WeakSlot {
+    fn drop(&mut self) {
+        unsafe { objc_destroyWeak(self.0.as_ptr()) };
+    }
+}
+
 #[test]
 fn retained_across_pools_released_once() {
-    let mut slot = ptr::null_mut();
-    let owned = pool(|_| {
-        with_rect(RECT, |value| {
-            let weak = unsafe { objc_initWeak(&mut slot, value.0) };
-            assert_eq!(weak, value.0.as_ptr());
-            value.retain()
-        })
-        .unwrap()
-    });
+    let (slot, owned) =
+        pool(|_| with_rect(RECT, |value| (WeakSlot::new(&value), value.retain())).unwrap());
     assert_eq!(owned.borrow().rect(), RECT);
     let other = owned.borrow().retain();
     drop(owned);
-    let live = unsafe { objc_loadWeakRetained(&mut slot) };
-    assert_eq!(live, other.0.as_ptr());
-    drop(Owned::<RectValue>(Id::new(live).unwrap(), PhantomData));
-    drop(other);
-    let dead = unsafe { objc_loadWeakRetained(&mut slot) };
-    unsafe { objc_destroyWeak(&mut slot) };
-    assert!(dead.is_null());
+    slot.assert_last_owner(other);
 }
 
 #[test]
@@ -227,7 +242,34 @@ if(strcmp(@encode({0}),"{3}"))return __LINE__;
     source.push_str(&format!(
         "_Static_assert(NSNotFound=={NS_NOT_FOUND} && kCFNotFound=={CF_NOT_FOUND},\"sentinels\");\n"
     ));
+    layout!(CfStringEncoding, "CFStringEncoding", "I");
+    layout!(u16, "UniChar", "S");
+    layout!(CfRaw, "CFTypeRef", "^v");
+    layout!(CfRaw, "CFAllocatorRef", "^{__CFAllocator=}");
+    layout!(CfRaw, "CFStringRef", "^{__CFString=}");
+    source.push_str(&format!(
+        r#"
+_Static_assert(kCFStringEncodingUTF8 == {CF_STRING_ENCODING_UTF8}U, "utf8");
+if (kCFAllocatorDefault != NULL) return __LINE__;
+void (*f_release)(CFTypeRef) = CFRelease;
+CFTypeRef (*f_retain)(CFTypeRef) = CFRetain;
+CFIndex (*f_count)(CFTypeRef) = CFGetRetainCount;
+CFStringRef (*f_create_bytes)(CFAllocatorRef, const UInt8 *, CFIndex, CFStringEncoding, Boolean) = CFStringCreateWithBytes;
+CFStringRef (*f_create_chars)(CFAllocatorRef, const UniChar *, CFIndex) = CFStringCreateWithCharacters;
+CFIndex (*f_get_len)(CFStringRef) = CFStringGetLength;
+CFIndex (*f_get_bytes)(CFStringRef, CFRange, CFStringEncoding, UInt8, Boolean, UInt8 *, CFIndex, CFIndex *) = CFStringGetBytes;
+if (!f_release || !f_retain || !f_count || !f_create_bytes || !f_create_chars || !f_get_len || !f_get_bytes) return __LINE__;
+"#
+    ));
     for name in [
+        "kCFAllocatorDefault",
+        "CFRelease",
+        "CFRetain",
+        "CFGetRetainCount",
+        "CFStringCreateWithBytes",
+        "CFStringCreateWithCharacters",
+        "CFStringGetLength",
+        "CFStringGetBytes",
         "pthread_main_np",
         "dispatch_async_f",
         "_dispatch_main_q",
@@ -284,6 +326,8 @@ return check(class_getClassMethod(value,@selector(valueWithRect:)),"@48@0:8{CGRe
             "probe.m",
             "-framework",
             "Foundation",
+            "-framework",
+            "CoreFoundation",
             "-o",
             "probe",
         ])
