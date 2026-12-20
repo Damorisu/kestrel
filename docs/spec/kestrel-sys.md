@@ -201,3 +201,70 @@
      - 없는 pid는 `Broken(NotFound)`다.
      - `max_depth` 0과 257은 `Invalid`다.
      - `Changed`·`StartOrder`·`Cycle`·`TooDeep`·`QueryFailed`는 `ancestors_with`의 합성 계보 시험으로 확인한다.
+
+## 3. Apple 프레임워크 (M2)
+
+`apple` 모듈의 안전한 API다. 이 장의 번호는 M2다. 1장의 lint·대장·C 탐침 규칙을 잇는다. `Result<T>`는 기존 Error를 쓰고 프레임워크 호출 실패에 `Framework(&'static str)`을 더한다. 잘못된 값·스레드·상태는 Invalid, 크기·개수 초과는 Limit이다. 선택적인 부재만 None이다.
+
+### ① 메시지 ABI·객체 수명
+
+- `pool<R>(f: impl for<'p> FnOnce(&'p Pool) -> R) -> R`은 같은 스레드에서 자동 해제 풀을 쌓고 역순으로 푼다. 풀 표지는 전송·공유하지 않는다.
+- `Owned<T>::borrow(&self) -> Borrowed<'_, T>`, `Borrowed<'a, T>::retain(&self) -> Owned<T>`. 생성자와 형 표지는 sys가 통제한다. alloc·new·copy·mutableCopy 계열은 +1, init은 기존 소유권을 소비하고 실제 반환 객체만 받는다. +0은 소유자 또는 풀 중 유효한 수명 안에서만 빌린다. 보관할 때 retain, 소유권 하나마다 Drop에서 release 한 번이다.
+- 원시 핸들·임의 셀렉터·함수 포인터 변환은 비공개다. 수신자는 NonNull이다. nil이면 간접 구조체 반환 버퍼가 초기화되지 않을 수 있어 호출 전에 거부한다. nil 금지 인자, 색 공간, 범위를 먼저 검사한다. 메시지와 super 메시지는 각각 한 번만 `extern "C-unwind"`로 선언하고 고정 인자·반환 형별로 같은 ABI의 함수 포인터로 바꾼다. 가변 인자와 stret는 쓰지 않는다.
+- 값으로 오가는 Point·Size·Rect·Range16(location, length)·CFRange·변환 행렬은 C 배치다. BOOL은 bool, CF Boolean은 u8, CGFloat는 f64, NSInteger·CFIndex는 isize, NSUInteger는 usize다.
+- 기능마다 `objc.md` 11장·`drawing.md` 9.2의 사용 항목을 C 탐침(AppKit은 Objective-C 모드)으로 대조한다. 크기·정렬·전체 필드 위치·상수·외부 심볼과 메서드 형 부호화를 확인한다. unsafe 블록당 호출 하나, 변환과 호출은 별도 대장 행이다.
+- 완료 조건은 NSValue의 Rect·Range16 왕복, nil 수신 시 호출 0회, 중첩 풀 밖에 유지한 객체의 최종 해제 1회, 빌린 값의 풀 밖 반출 컴파일 실패다.
+
+### ② 메인 큐·클래스·콜백
+
+- `Main::get() -> Result<Main>`은 pthread_main_np가 1일 때만 성공한다. 필드는 비공개이고 Main과 모든 AppKit 핸들은 Send·Sync가 아니다. 아래 AppKit 함수는 &Main을 받고 풀 안에서만 실행한다. 해제도 메인에서 풀 안에 둔다.
+- `dispatch(f: impl FnOnce(&Main) + Send + 'static) -> Result<()>`은 대기 1,024개까지다. dispatch_async_f에 _dispatch_main_q의 주소를 주고 콜백이 소유 상태를 한 번 회수한다. 동기 대기하지 않는다.
+- 클래스 등록은 고정된 이름마다 OnceLock으로 직렬화한다. 할당 뒤 ivar(포인터 정렬 지수 3)·메서드·프로토콜 성공을 확인하고 등록한다. 실패한 미등록 쌍은 폐기한다. dealloc은 슬롯을 먼저 비우고 상태를 한 번 해제한 뒤 super에 넘긴다.
+- 모든 IMP와 큐 콜백은 `extern "C"`다. 본문 전체를 catch_unwind로 감싸고 패닉이면 고정 사건명만 기록하고 abort한다. 기본 패닉 출력에도 입력값을 남기지 않는다. 외래 예외를 복구하지 않고 경계에서 종료한다. 재진입 가능한 호출 전에는 가변 대여와 잠금을 푼다.
+- 완료 조건은 작업자의 Main 획득 거부, 전송·공유 컴파일 실패, 메인 큐에서 한 번 실행, 대기 한도, 중복 등록 1회, 상태 Drop 1회다. 별도 자식에서 패닉과 Objective-C 예외 모두 다음 동작 없이 비정상 종료하고 패닉 기록에 합성 본문이 없어야 한다.
+
+### ③ CF 소유권·문자열
+
+- `CfString::new(s: &str) -> Result<Self>`, `to_utf8(&self, max: usize) -> Result<String>`. 최대 4 MiB다. Create·Copy는 비널 확인 후 소유하고 Drop에서 CFRelease한다. Get은 빌리고 연장할 때만 CFRetain한다. CG 전용 해제 함수가 있는 형은 해당 함수로 한 번 놓는다.
+- CFStringCreateWithBytes로 복사한다. 역변환은 UTF-16 길이부터 제한하고 CFStringGetBytes로 필요량을 잰 뒤 복사한다. 두 번 모두 전체 단위를 변환하고 실제 바이트 수도 일치해야 한다. NSString 연결은 소유권을 늘리지 않는다.
+- 완료 조건은 빈 글·중간 NUL·한글·비BMP 왕복, 짝 없는 대리 거부, 정확히 4 MiB 성공과 1바이트 초과 시 복사 전 거부, NULL 해제 0회다.
+
+### ④ 비트맵·그리기 기본형
+
+- `Bitmap::new(w: u32, h: u32, scale: u8) -> Result<Self>`, `canvas(&mut self) -> Canvas<'_>`. 변 200~4096pt, 배율 1·2, 곱한 화소 합 40,000,000 이하를 할당 전에 확인한다. sRGB, BGRA8 선곱 알파 0x2002, 자동 버퍼·행 길이로 만든다. 실제 stride와 높이의 곱을 검사한다.
+- Canvas의 가변 메서드 `fill(Rect, f64, Rgba)`, `line(Point, Point, f64, Rgba)`, `push_clip(Rect)`, `pop_clip()`은 모두 Result<()>다. Rgba는 sRGB 네 바이트다. 반지름은 0과 짧은 변 절반 사이로 제한한다. 비유한 값·음수 크기·양수가 아닌 선 폭은 Invalid다. 빈 채움은 생략하고 빈 클립은 전부 가린다.
+- 배율 → 높이만큼 이동 → y 반전을 비트맵에 한 번 적용한다. 안티앨리어싱·스무딩·서브픽셀 위치·양자화의 allows와 should를 켠다. 클립은 저장·복원 64단까지, 경로는 매번 새로 시작한다. Canvas 종료 시 남은 저장 상태를 푼다.
+- 완료 조건은 홀수 폭 행에서 위·아래 색 구별, 2배 좌표, 과대 반지름 제한, 클립 복원·빈 스택 거부, 한도 초과 시 생성 호출 0회다.
+
+### ⑤ 글꼴·조판·커서
+
+- `Font::new(face: Face, pt: f64) -> Result<Self>`, `Font::metrics(&self) -> Result<Metrics>`, `Line::new(&Font, &str) -> Result<Line>`, `Line::metrics(&self) -> Result<Metrics>`. 시스템·강조·고정폭, 1~256pt, 줄 64 KiB까지다. Metrics는 폭·상승·하강·행간이며 글꼴 폭은 0이다.
+- 유한 CTTypesetter를 써서 전체 줄을 만든다. 무제한 옵션은 끈다. NULL은 Framework다. 글꼴과 문맥 전경색 속성을 유지한다. `Line::offset(&self, unit: usize) -> Result<f64>`, `index(&self, x: f64) -> Result<Option<usize>>`는 UTF-16 기준이다. 범위 밖·대리 쌍 내부 입력을 거부하고 kCFNotFound(-1)는 None이다.
+- `Canvas::text(&mut self, &Line, Point, Rgba) -> Result<()>`는 기준선마다 글 행렬 (1,0,0,-1,x,y)을 설정한다. 경로·글 위치·행렬은 그래픽 상태 복원에 의존하지 않는다.
+- 완료 조건은 빈 줄, 한글·영문 혼합 양의 폭, 끝 대리 쌍 내부 거부, 조판 실패 전달, 연속 두 줄의 독립된 기준선이다.
+
+### ⑥ ImageIO PNG
+
+- `Bitmap::png(&self) -> Result<Vec<u8>>`. 이미지 스냅숏을 가변 CFData의 public.png 목적지에 한 장 추가한다. 추가 메타데이터 없이 Finalize 성공과 양의 길이·유효 주소를 확인한 뒤 복사한다. 실패 경로도 역순으로 해제한다.
+- 완료 조건은 PNG 서명·화소 크기·상하 색 왕복, 생성 실패·Finalize 거짓·빈 결과가 모두 Framework인 것이다. 시험에서만 직접 만든 PNG를 읽는다. 첫 디코딩 전 `CGImageSourceSetAllowableTypes`를 프로세스당 한 번 호출하고 `OnceLock`에 실패까지 저장한다. 실패하면 디코딩하지 않는다. 외부 이미지 속성 검사와 이미지 그리기는 임베드를 지원하는 M9에서 한다.
+
+### ⑦ 앱·창·뷰 감싸개
+
+- `Application::new(&Main) -> Result<Application>`, `run(&self, &Main, Rc<dyn Delegate>) -> Result<()>`. Delegate의 `launched(&self, &Main)`, `terminating(&self, &Main)`, `quit_on_close(&self, &Main) -> bool`을 연결한다. 대리자를 종료까지 소유한다.
+- `Window::new(&Main, Size, Size, Rc<dyn View>) -> Result<Window>`, `show(&self, &Main) -> Result<()>`, `redraw(&self, &Main)`. 크기는 초기·최소 콘텐츠 순이다. 스타일 0x0F, Buffered, `setReleasedWhenClosed:NO`를 호출한다. 첫 응답자로 뷰를 지정한다.
+- View의 `draw(&self, &Main, &mut Canvas<'_>, Rect)`, `changed(&self, &Main, Size, f64, bool)`은 더러운 영역과 크기·배율·다크 여부를 받는다. flipped·레이어 기반 뷰에 요청 시 다시 그린다. currentContext는 drawRect 안에서만 빌리고 놓지 않는다.
+- `Application::new`는 sharedApplication보다 먼저 `NSApplicationCrashOnExceptions`를 참으로 등록한다(registerDefaults라 디스크에 쓰지 않는다). AppKit이 실행 고리에서 잡아 기록만 하는 Objective-C 예외도 앱을 끝낸다.
+- 완료 조건은 대리자 형 부호화 대조, 최소보다 작은 초기값 거부, 두 번 그린 뒤 상태 동일, 닫은 뒤 이중 해제 0건, 별도 자식에서 실행 고리 안의 Objective-C 예외가 다음 동작 없이 비정상 종료하는 것이다.
+
+### ⑪ 입력 사건·입력기 콜백
+
+- View에 `event(&self, &Main, NativeEvent) -> Disposition`, `input(&self, &Main, InputRequest) -> Result<InputReply>`를 더한다. NativeEvent는 키·수정 키·버튼·위치·클릭 수·스크롤 두 축·정밀 여부·접촉 및 관성 단계를 값으로 복사한다. 처리 결과는 소비·입력기 해석·상위 전달 중 하나다.
+- `objc.md` 8장의 필수 11개를 모두 등록한다. InputRequest와 InputReply는 각 셀렉터의 인자와 결과를 열거형으로 나눈다. 글은 NSString 또는 NSAttributedString의 평문만 64 KiB까지, 범위는 Range16, 미지정은 NSNotFound(isize::MAX)로 구별한다. actualRange는 비널일 때만 쓴다. 반환 객체는 호출자의 풀까지 살아 있어야 한다.
+- `Window::to_screen(&self, &Main, Rect) -> Result<Rect>`, `from_screen(&self, &Main, Point) -> Result<Point>`, `sync_input(&self, &Main, discard: bool) -> Result<()>`은 뷰와 화면 사이에 창을 거쳐 변환하고 조합 폐기 또는 좌표 무효화를 요청한다.
+- 완료 조건은 프로토콜 적합·inputContext 존재, 11개 형 부호화 일치, 두 문자열 형의 동일 결과, null 출력 인자와 잘못된 형 거부 경로, 재진입 중 중복 대여 0건이다.
+
+### ㉔ 메뉴·클립보드 감싸개
+
+- `Application::menu(&self, &Main, &[MenuItem]) -> Result<()>`. 그룹·제목·명령 번호·키·수정 키·활성 상태를 가진 항목 256개, 제목당 256바이트까지다. 키는 소문자 또는 숫자 한 글자 또는 빈 문자열, 마스크는 명시한다. 표준 동작은 응답자 체인, 자체 동작은 `Delegate::command(&self, &Main, u16)`으로 전달한다.
+- `paste(&Main) -> Result<Option<String>>`, `copy(&Main, &str) -> Result<()>`. 일반 보드의 NSPasteboardTypeString 전역 값만 쓴다. 평문 부재는 None, 변환·쓰기 실패는 오류다. 사용자 입력의 복사·잘라내기는 원문을 전달한다. 진단에 글을 남기지 않는다. ③의 4 MiB 한도를 적용하고 변환을 마친 뒤 clearContents와 setString을 호출한다.
+- 완료 조건은 Shift 마스크 구별, nil 제목 전달 0회, 중복 명령 거부, 합성 보드의 평문 부재·한도 양쪽·쓰기 실패다. 일반 시험은 실제 보드를 바꾸지 않는다.
