@@ -1,6 +1,9 @@
+pub mod atomic;
 pub mod base64;
+pub mod fuzz;
 pub mod hash;
 pub mod hex;
+pub mod rng;
 pub mod sha256;
 
 #[derive(Debug)]

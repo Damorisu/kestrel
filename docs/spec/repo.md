@@ -23,7 +23,7 @@
 - 작업 공간: 멤버 `app`·`xtask`, resolver 3, edition 2024, rust-version 1.97, `publish = false`. 모든 멤버는 `[lints] workspace = true`다(앞으로 `kestrel-sys`만 예외).
 - 공통 lint: `unsafe_code = "forbid"`. clippy `unwrap_used`·`expect_used`·`panic`·`indexing_slicing`·`todo`·`unimplemented`·`dbg_macro`는 deny. 시험 코드에서만 unwrap·expect·panic·인덱싱을 허용한다(`clippy.toml`).
 - `kestrel`: `--version`은 `kestrel 0.0.0`, `--help`와 인자 없음은 사용법을 출력하고 0으로 끝난다. 그 밖의 인자는 표준 오류에 사용법을 쓰고 2로 끝난다. 인자 없이 창을 여는 것은 M2부터다.
-- `cargo xtask ci` 단계: fmt(`cargo fmt --all --check`) → clippy(`cargo clippy --workspace --all-targets --locked -- -D warnings`) → build(`cargo build --workspace --release --locked --color never`, 표준 오류를 고정 크기 버퍼로 흘려 보내며 줄 첫머리(앞 공백 제외)가 `warning`인 줄이 하나라도 있으면 실패) → test(`cargo test --workspace --release --locked`). 단계마다 `ci: <단계> ok (<초>s)`를 쓰고, 실패하면 `ci: <단계> failed`를 쓰고 1로 멈춘다.
+- `cargo xtask ci` 단계: fmt(`cargo fmt --all --check`) → clippy(`cargo clippy --workspace --all-targets --locked -- -D warnings`) → build(`cargo build --workspace --release --locked --color never`, 표준 오류를 고정 크기 버퍼로 흘려 보내며 줄 첫머리(앞 공백 제외)가 `warning`인 줄이 하나라도 있으면 실패) → test(`cargo test --workspace --release --locked`) → check-comments → check-deps → check-unsafe → scan-secrets → fuzz(`cargo xtask fuzz --seconds 1`). 단계마다 `ci: <단계> ok (<초>s)`를 쓰고, 실패하면 `ci: <단계> failed`를 쓰고 1로 멈춘다.
 - 완료 조건
   1. 깨끗한 작업 트리에서 `cargo xtask ci`가 통과한다.
   2. 작업 공간 사본에 서식 어긋남을 넣으면 fmt에서, 시험 밖 코드에 `unwrap()`·`expect()`·`panic!`·인덱싱·`todo!`·`unimplemented!`·`dbg!`·쓰지 않는 변수를 하나씩 넣으면 clippy에서 멈춘다. 시험 코드에서는 `unwrap()`·`expect()`·`panic!`·인덱싱만 통과하고 나머지는 그대로 멈춘다(검증 기록).

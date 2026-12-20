@@ -43,6 +43,14 @@ Rust로 만드는 macOS 데스크톱 앱. 코딩 에이전트 워크스페이스
 
 ## 작업 기록
 
+### 2026-12-20 M1 ⑤ PRNG·퍼즈 도구·원자적 쓰기·xtask fuzz
+- 사용자 지시: "그래 계속 개발 진행해라.", "이어서 해라."(M1 진행)
+- 한 일: `kestrel-base`에 `rng::Rng`(xoshiro256**, SplitMix64 시드, 곱셈·거부 방식 `below`), `fuzz::run`(시드로 정해지는 입력, 실패·패닉 입력 저장, 2초 감시와 종료 코드 101, 재생), `atomic::write`·`write_new`(0600 임시 파일, `F_FULLFSYNC`, 이름 바꾸기, 폴더 `fsync`)를 더했다. base64·hex·JSON 퍼즈 대상과 `cargo xtask fuzz --seconds N`을 만들고 `ci`의 마지막 단계로 넣었다. 일반 시험 237개, 퍼즈 대상 4개.
+- 결정: `Rng`는 시험·퍼즈 전용이다. 4,096바이트를 넘는 씨앗·재생 입력은 거부하고 `chance(_, 0)`은 `false`다. 퍼즈 출력 폴더는 `/`부터 링크 없이 열어, 링크가 든 `KESTREL_FUZZ_DIR`에는 실패 입력을 남기지 못한다.
+- 검토·보안 점검: 결과는 PR 댓글에 있다. 위반 주입 7건을 시험이 모두 잡았다.
+- 남은 문제: 없음.
+- PR: #51(이슈 #34).
+
 ### 2026-12-20 M1 ⑬ kestrel-sys 상대 신원·잠금·프로세스 계보
 - 사용자 지시: "그래 계속 개발 진행해라.", "이어서 해라."(M1 진행)
 - 한 일: `kestrel-sys`에 `peer::identity`(`getpeereid`·`LOCAL_PEERPID`·`LOCAL_PEERTOKEN`, 토큰은 libbsm으로 풂), `fs::ensure_private_dir`(연 fd의 종류·소유자·권한 확인), `lock::LockFile`(`flock`), `lineage::proc_info`·`ancestors`·`ancestors_with`를 더했다. sys 시험 49개.

@@ -77,6 +77,10 @@ const STEPS: &[Step] = &[
         name: "scan-secrets",
         action: Action::Check(crate::secrets::run),
     },
+    Step {
+        name: "fuzz",
+        action: Action::Check(|root| fuzz(root, 1)),
+    },
 ];
 
 const WARNING: &[u8] = b"warning";
@@ -92,7 +96,7 @@ pub fn run(root: &Path) -> ExitCode {
             Action::Cargo {
                 args,
                 deny_warning_lines,
-            } => run_cargo(&cargo, root, args, deny_warning_lines),
+            } => run_cargo(Command::new(&cargo).args(args), root, deny_warning_lines),
             Action::Check(check) => check(root),
         };
         if !passed {
@@ -113,9 +117,31 @@ fn cargo_path() -> Option<PathBuf> {
     cargo.is_absolute().then_some(cargo)
 }
 
-fn run_cargo(cargo: &Path, root: &Path, args: &[&str], deny_warning_lines: bool) -> bool {
-    let spawned = Command::new(cargo)
-        .args(args)
+pub fn fuzz(root: &Path, seconds: u64) -> bool {
+    let Some(cargo) = cargo_path() else {
+        out::error("fuzz: CARGO is not an absolute path");
+        return false;
+    };
+    run_cargo(
+        Command::new(cargo)
+            .args([
+                "test",
+                "--workspace",
+                "--release",
+                "--locked",
+                "--",
+                "--ignored",
+                "fuzz_",
+            ])
+            .env("KESTREL_FUZZ_SECONDS", seconds.to_string())
+            .env("KESTREL_FUZZ_DIR", root.join("target/fuzz")),
+        root,
+        false,
+    )
+}
+
+fn run_cargo(command: &mut Command, root: &Path, deny_warning_lines: bool) -> bool {
+    let spawned = command
         .current_dir(root)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -219,6 +245,11 @@ mod tests {
             scan.feed(chunk);
         }
         scan.found
+    }
+
+    #[test]
+    fn fuzz_is_last() {
+        assert_eq!(STEPS.last().map(|step| step.name), Some("fuzz"));
     }
 
     #[test]
