@@ -99,3 +99,8 @@ impl<T> Drop for Owned<T> {
 mod message;
 #[cfg(test)]
 mod tests;
+
+mod queue;
+pub use queue::{Main, dispatch};
+#[cfg(test)]
+mod class;

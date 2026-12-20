@@ -98,3 +98,38 @@
 | crates/kestrel-sys/src/apple/tests.rs | retained_across_pools_released_once | 2 | 등록한 슬롯에서 +1을 얻어 별도 Owned로 한 번 반납한다. |
 | crates/kestrel-sys/src/apple/tests.rs | retained_across_pools_released_once | 3 | 마지막 소유권 반납 뒤에도 슬롯은 유효하며 nil을 확인한다. |
 | crates/kestrel-sys/src/apple/tests.rs | retained_across_pools_released_once | 4 | 초기화한 슬롯을 같은 주소에서 한 번 파기한 뒤 사용하지 않는다. |
+| crates/kestrel-sys/src/apple/class.rs | - | 1 | arm64 런타임의 BOOL과 포인터 폭을 따르며 IMP는 인자 둘을 받는 dealloc 전용이다. |
+| crates/kestrel-sys/src/apple/class.rs | drop | 1 | 등록 전 쌍만 가드에 남아 한 번 폐기한다. |
+| crates/kestrel-sys/src/apple/class.rs | register | 1 | 등록된 NSObject와 NUL 종결 이름을 주고 미등록 쌍을 독점한다. |
+| crates/kestrel-sys/src/apple/class.rs | register | 2 | 등록 전 포인터 크기와 정렬 지수 3으로 슬롯을 추가한다. |
+| crates/kestrel-sys/src/apple/class.rs | register | 3 | dealloc 선택자와 v16@0:8에 맞는 C 함수를 전달한다. |
+| crates/kestrel-sys/src/apple/class.rs | register | 4 | 종결된 고정 이름으로 영속 프로토콜을 조회한다. |
+| crates/kestrel-sys/src/apple/class.rs | register | 5 | 비널 프로토콜을 미등록 클래스에만 추가한다. |
+| crates/kestrel-sys/src/apple/class.rs | register | 6 | 모든 추가 성공 후 한 번 등록하고 폐기 가드를 잊는다. |
+| crates/kestrel-sys/src/apple/class.rs | slot | 1 | 등록된 클래스에서 고정 이름의 포인터 슬롯만 찾는다. |
+| crates/kestrel-sys/src/apple/class.rs | slot | 2 | 영속하는 비널 ivar의 오프셋을 얻는다. |
+| crates/kestrel-sys/src/apple/class.rs | dealloc | 1 | 해제 중인 인스턴스의 정렬된 슬롯에서 상태를 꺼내며 먼저 nil을 쓴다. |
+| crates/kestrel-sys/src/apple/class.rs | dealloc | 2 | 비널 상태는 이 슬롯에만 넘긴 Box이며 중복 회수하지 않는다. |
+| crates/kestrel-sys/src/apple/class.rs | dealloc | 3 | super의 함수 포인터는 지역 구조체와 선택자를 받으며 반환값이 없다. |
+| crates/kestrel-sys/src/apple/class.rs | dealloc | 4 | super 메시지는 C-unwind와 반환값 없는 dealloc 형을 쓴다. |
+| crates/kestrel-sys/src/apple/class.rs | dealloc | 5 | 살아 있는 수신자와 직접 부모를 담은 지역 구조체를 넘긴 뒤 객체를 쓰지 않는다. |
+| crates/kestrel-sys/src/apple/class.rs | instance | 1 | new의 함수 포인터는 객체와 선택자를 받고 객체를 반환한다. |
+| crates/kestrel-sys/src/apple/class.rs | instance | 2 | new는 인자 없이 객체를 반환하는 C-unwind 메시지다. |
+| crates/kestrel-sys/src/apple/class.rs | instance | 3 | 등록한 NSObject 하위 클래스에서 받은 비널 +1만 Owned로 옮긴다. |
+| crates/kestrel-sys/src/apple/class.rs | instance | 4 | 새 인스턴스의 빈 포인터 슬롯에 독점 Box를 한 번 이전한다. |
+| crates/kestrel-sys/src/apple/queue.rs | - | 1 | 메인 큐 심볼은 주소만 쓰며 작업 함수는 C ABI로 문맥 하나를 받는다. |
+| crates/kestrel-sys/src/apple/queue.rs | get | 1 | 인자 없는 pthread_main_np의 int 결과가 1일 때만 표지를 만든다. |
+| crates/kestrel-sys/src/apple/queue.rs | dispatch | 1 | 영속 메인 큐에 F의 Box를 넘기고 같은 F의 콜백을 한 번 예약한다. |
+| crates/kestrel-sys/src/apple/queue.rs | run | 1 | 한 번 호출되는 작업에서 예약한 동일 형의 Box를 복원한다. |
+| crates/kestrel-sys/tests/main_queue.rs | - | 1 | 시험에서 실행 루프와 예외를 일으킬 수 있는 메시지를 C-unwind로 선언한다. |
+| crates/kestrel-sys/tests/main_queue.rs | exception | 1 | 송신 전용 심볼의 함수 포인터다. |
+| crates/kestrel-sys/tests/main_queue.rs | exception | 2 | array는 객체를 반환하고 추가 인자가 없다. |
+| crates/kestrel-sys/tests/main_queue.rs | exception | 3 | objectAtIndex는 NSUInteger 하나를 받고 객체를 반환한다. |
+| crates/kestrel-sys/tests/main_queue.rs | exception | 4 | 종결된 NSArray 이름을 런타임에 전달한다. |
+| crates/kestrel-sys/tests/main_queue.rs | exception | 5 | array의 정적 이름으로 선택자를 얻는다. |
+| crates/kestrel-sys/tests/main_queue.rs | exception | 6 | objectAtIndex의 정적 이름으로 선택자를 얻는다. |
+| crates/kestrel-sys/tests/main_queue.rs | exception | 7 | array의 반환 형과 인자에 맞춘다. |
+| crates/kestrel-sys/tests/main_queue.rs | exception | 8 | 인덱스 인자를 포함하는 메시지 형에 맞춘다. |
+| crates/kestrel-sys/tests/main_queue.rs | exception | 9 | 풀 안에서 NSArray 클래스에 array를 보낸다. |
+| crates/kestrel-sys/tests/main_queue.rs | exception | 10 | 자식의 풀 안에서 비널 빈 배열에 범위 예외를 일으키고 복구하지 않는다. |
+| crates/kestrel-sys/tests/main_queue.rs | child | 1 | 자식의 메인 스레드에서 작업 예약 후 실행 루프를 구동한다. |

@@ -118,19 +118,23 @@ pub fn check(make:for<'p> fn(&'p Pool)->Borrowed<'p,()>) {{
         "{}",
         String::from_utf8_lossy(&lib.stderr)
     );
-    let good = compile("value.retain()");
+    let good = compile("{let _=kestrel_sys::apple::Main::get();value.retain()}");
     assert!(
         good.status.success(),
         "{}",
         String::from_utf8_lossy(&good.stderr)
     );
-    for bound in ["Send", "Sync"] {
-        let bad = compile(&format!(
-            "{{ fn require<T: {bound}>() {{}} require::<Pool>(); value.retain() }}"
-        ));
-        assert!(!bad.status.success());
-        let diagnostics = String::from_utf8(bad.stderr).unwrap();
-        assert!(diagnostics.contains(r#""code":"E0277""#), "{diagnostics}");
+    for ty in ["Pool", "kestrel_sys::apple::Main"] {
+        for bound in ["Send", "Sync"] {
+            let bad = compile(&format!(
+                "{{ fn require<T: {bound}>() {{}} require::<{ty}>(); value.retain() }}"
+            ));
+            let diagnostics = String::from_utf8_lossy(&bad.stderr);
+            assert!(
+                !bad.status.success() && diagnostics.contains(r#""code":"E0277""#),
+                "{ty} {bound} {diagnostics}"
+            );
+        }
     }
     let bad = compile("value");
     assert!(!bad.status.success());
@@ -149,6 +153,8 @@ fn sdk_layout_symbols_and_encodings() {
 #import <dlfcn.h>
 #import <stddef.h>
 #import <stdio.h>
+#import <pthread.h>
+#import <dispatch/dispatch.h>
 #import <string.h>
 static int check(Method method,const char *expected){
  if(!method)return 1;
@@ -158,6 +164,15 @@ static int check(Method method,const char *expected){
  return 1;
 }
 int main(void){
+_Static_assert(_Alignof(void*)==(1<<3),"ivar alignment");
+if(pthread_main_np()!=1 || dispatch_get_main_queue()!=(dispatch_queue_t)&_dispatch_main_q)return __LINE__;
+void (*enqueue)(dispatch_queue_t,void*,dispatch_function_t)=dispatch_async_f;
+BOOL (*ivar)(Class,const char*,size_t,uint8_t,const char*)=class_addIvar;
+BOOL (*method)(Class,SEL,IMP,const char*)=class_addMethod;
+BOOL (*protocol)(Class,Protocol*)=class_addProtocol;
+ptrdiff_t (*offset)(Ivar)=ivar_getOffset;
+if(!enqueue || !ivar || !method || !protocol || !offset)return __LINE__;
+
 _Static_assert(__OBJC_BOOL_IS_BOOL==1,"BOOL");
 "#,
     );
@@ -213,6 +228,19 @@ if(strcmp(@encode({0}),"{3}"))return __LINE__;
         "_Static_assert(NSNotFound=={NS_NOT_FOUND} && kCFNotFound=={CF_NOT_FOUND},\"sentinels\");\n"
     ));
     for name in [
+        "pthread_main_np",
+        "dispatch_async_f",
+        "_dispatch_main_q",
+        "CFRunLoopRun",
+        "objc_allocateClassPair",
+        "objc_disposeClassPair",
+        "objc_registerClassPair",
+        "class_addIvar",
+        "class_addMethod",
+        "objc_getProtocol",
+        "class_addProtocol",
+        "class_getInstanceVariable",
+        "ivar_getOffset",
         "objc_msgSend",
         "objc_msgSendSuper",
         "objc_getClass",
@@ -235,6 +263,10 @@ return check(class_getClassMethod(value,@selector(valueWithRect:)),"@48@0:8{CGRe
  | check(class_getInstanceMethod(value,@selector(rectValue)),"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")
  | check(class_getClassMethod(value,@selector(valueWithRange:)),"@32@0:8{_NSRange=QQ}16")
  | check(class_getInstanceMethod(value,@selector(rangeValue)),"{_NSRange=QQ}16@0:8")
+ | check(class_getInstanceMethod([NSObject class],sel_registerName("dealloc")),"v16@0:8")
+ | check(class_getClassMethod([NSObject class],@selector(new)),"@16@0:8")
+ | check(class_getClassMethod([NSArray class],@selector(array)),"@16@0:8")
+ | check(class_getInstanceMethod([NSArray class],@selector(objectAtIndex:)),"@24@0:8Q16")
  | check(class_getInstanceMethod([NSObject class],@selector(self)),"@16@0:8");
 }
 "#);
@@ -264,4 +296,13 @@ return check(class_getClassMethod(value,@selector(valueWithRect:)),"@48@0:8{CGRe
     );
     let status = Command::new(tmp.0.join("probe")).status().unwrap();
     assert_eq!(status.code(), Some(0));
+}
+
+#[test]
+fn worker_rejects_main() {
+    assert!(
+        std::thread::spawn(|| matches!(Main::get(), Err(Error::Invalid(_))))
+            .join()
+            .unwrap()
+    );
 }
