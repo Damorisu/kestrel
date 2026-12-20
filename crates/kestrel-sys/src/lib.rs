@@ -3,6 +3,9 @@ compile_error!("requires arm64 macOS 14.2+");
 
 mod abi;
 pub mod fs;
+pub mod lineage;
+pub mod lock;
+pub mod peer;
 pub mod poll;
 pub mod process;
 pub mod random;

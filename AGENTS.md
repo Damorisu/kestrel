@@ -43,6 +43,14 @@ Rust로 만드는 macOS 데스크톱 앱. 코딩 에이전트 워크스페이스
 
 ## 작업 기록
 
+### 2026-12-20 M1 ⑬ kestrel-sys 상대 신원·잠금·프로세스 계보
+- 사용자 지시: "그래 계속 개발 진행해라.", "이어서 해라."(M1 진행)
+- 한 일: `kestrel-sys`에 `peer::identity`(`getpeereid`·`LOCAL_PEERPID`·`LOCAL_PEERTOKEN`, 토큰은 libbsm으로 풂), `fs::ensure_private_dir`(연 fd의 종류·소유자·권한 확인), `lock::LockFile`(`flock`), `lineage::proc_info`·`ancestors`·`ancestors_with`를 더했다. sys 시험 49개.
+- 결정: 길이가 다르거나 토큰의 pid·euid가 맞지 않으면 신원을 돌려주지 않는다. 계보는 자식 → 부모 → 자식 재조회와 시작 시각 순서로 PID 재사용을 잡고, 끊긴 계보는 오류가 아닌 `Broken`으로 돌려준다. codex 샌드박스는 Unix 소켓 `bind`를 막아 `peer_child`를 돌리지 못하므로, 메인이 샌드박스 밖에서 관문 전체를 돌려 확인했다.
+- 검토·보안 점검: 결과는 PR 댓글에 있다. 위반 주입 7건을 시험이 모두 잡았다.
+- 남은 문제: 없음.
+- PR: #50(이슈 #42).
+
 ### 2026-12-20 M1 ③ kestrel-json 값·파서·출력
 - 사용자 지시: "그래 계속 개발 진행해라.", "이어서 해라."(M1 진행)
 - 한 일: `crates/kestrel-json`을 만들었다. 값 형(`Value`·`Number`·`Object`), 엄격한 파서(`parse`·`parse_with`, 크기 기본 16 MiB·상한 1 GiB, 깊이 기본 64·상한 256), 출력(`to_string`·`to_string_pretty`·`write`, 쓰기 전에 깊이 확인)을 넣었다. JSONTestSuite 커밋 `1ef36fa0`의 `test_parsing` 318개와 LICENSE를 `tests/data/JSONTestSuite/`에 원본 그대로 넣고 `SHA256SUMS`로 고정했다. json 시험 10개(y 95개 통과, n 188개 거부, i 35개 명세대로).

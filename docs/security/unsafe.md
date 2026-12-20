@@ -15,7 +15,7 @@
 | crates/kestrel-sys/src/random.rs | - | 1 | Darwin getentropy는 size_t 길이만큼만 쓰고 포인터를 보관하지 않는다. |
 | crates/kestrel-sys/src/random.rs | fill | 1 | 호출 내내 독점한 1~256바이트 가변 조각의 시작과 정확한 길이를 넘긴다. |
 | crates/kestrel-sys/src/tests.rs | - | 1 | umask는 정수 mode_t만 받아 커널의 생성 마스크를 변경하며 사용자 메모리에 접근하지 않는다. 전용 자식에서만 부른다. |
-| crates/kestrel-sys/src/fs.rs | - | 1 | arm64 Darwin ABI의 mode_t는 u16, 가변 모드는 unsigned int다. fsync는 정수 fd로 커널에 동기화만 요청하며 사용자 메모리를 받지 않는다. |
+| crates/kestrel-sys/src/fs.rs | - | 1 | arm64 Darwin ABI의 mode_t는 u16, 가변 모드는 unsigned int다. geteuid는 호출 프로세스의 유효 UID만 반환한다. fsync는 정수 fd로 커널에 동기화만 요청하며 사용자 메모리를 받지 않는다. |
 | crates/kestrel-sys/src/fs.rs | open_fd | 1 | 호출 내내 불변인 NUL 종단 바이트열과 유효한 부모 또는 AT_FDCWD를 쓰며 모드는 c_uint로 전달한다. |
 | crates/kestrel-sys/src/fs.rs | open_fd | 2 | 성공한 openat의 새 fd를 외부에 노출하기 전에 한 번만 소유한다. |
 | crates/kestrel-sys/src/fs.rs | regular | 1 | fd를 소유한 채 호출 동안 독점한 8정렬 144바이트 stat에만 출력한다. |
@@ -61,3 +61,11 @@
 | crates/kestrel-sys/src/signal.rs | install | 1 | 설치 스레드가 소유한 열린 파이프에 F_SETFL이 요구하는 int만 넘긴다. |
 | crates/kestrel-sys/src/signal.rs | install | 2 | 게시 전 단독 소유한 fd에 F_SETFD가 요구하는 int를 넘기며 포인터가 없다. |
 | crates/kestrel-sys/src/signal.rs | install | 3 | ABI 대조한 정렬된 지역 구조체를 호출 동안 빌려 주고 이전 값 출력은 null이다. 복사되는 처리기와 원자 상태는 모든 스레드에서 프로세스 종료까지 유효하다. |
+| crates/kestrel-sys/src/fs.rs | ensure_private_dir | 1 | 열린 폴더를 호출 동안 유지하며 단독 지역 Stat의 정렬된 144바이트에만 쓴다. |
+| crates/kestrel-sys/src/lock.rs | - | 1 | flock은 정수 fd와 연산만 받고 커널 잠금만 조작하며 사용자 포인터가 없다. |
+| crates/kestrel-sys/src/peer.rs | - | 1 | Darwin socklen_t는 u32다. libbsm의 pid, pidversion, euid 변환은 각각 32바이트 토큰을 값으로 받아 복사본에서 정수만 반환한다. |
+| crates/kestrel-sys/src/peer.rs | identity | 1 | 빌린 소켓과 서로 겹치지 않는 지역 u32 두 개를 호출 동안 유지하고 이 스레드만 쓴다. |
+| crates/kestrel-sys/src/peer.rs | identity | 2 | 빌린 소켓에 대해 지역 i32의 크기 4를 지역 u32에 넣고 두 변수의 독점 쓰기 주소를 호출 동안 제공한다. |
+| crates/kestrel-sys/src/peer.rs | identity | 3 | 지역 토큰은 정렬 4인 32바이트다. 호출마다 그 크기로 초기화한 별도 u32와 토큰을 호출 중 단독 보유한다. |
+| crates/kestrel-sys/src/lineage.rs | - | 1 | Darwin sysctl의 이름 개수는 u32, 바이트 길이는 usize이고 출력은 ABI 대조한 Kinfo 주소다. |
+| crates/kestrel-sys/src/lineage.rs | proc_info | 1 | 지역 i32 배열 길이 4와 정렬 8인 648바이트 출력 및 그 크기를 담은 usize를 호출 동안 독점한다. 새 값은 null과 길이 0이다. |

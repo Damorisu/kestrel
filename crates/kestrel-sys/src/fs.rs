@@ -20,6 +20,7 @@ unsafe extern "C" {
     fn fdopendir(fd: i32) -> *mut c_void;
     fn readdir(dir: *mut c_void) -> *const u8;
     fn closedir(dir: *mut c_void) -> i32;
+    pub(crate) safe fn geteuid() -> u32;
     safe fn fsync(fd: i32) -> i32;
 }
 
@@ -298,6 +299,27 @@ impl Drop for Stream {
     fn drop(&mut self) {
         unsafe { closedir(self.0) };
     }
+}
+
+pub fn ensure_private_dir(parent: &Dir, rel: &Path) -> Result<Dir> {
+    match parent.create_dir(rel) {
+        Ok(())
+        | Err(Error::Os {
+            call: "mkdirat",
+            errno: EEXIST,
+        }) => {}
+        Err(e) => return Err(e),
+    }
+    let dir = parent.open_dir(rel)?;
+    let mut stat = Stat::default();
+    retry("fstat", || unsafe { fstat(dir.fd(), &mut stat) })?;
+    if stat.kind() != Kind::Dir
+        || u32::from_ne_bytes(stat.field(UID)) != geteuid()
+        || stat.mode() & 0o077 != 0
+    {
+        return Err(Error::Invalid("private directory"));
+    }
+    Ok(dir)
 }
 
 #[test]

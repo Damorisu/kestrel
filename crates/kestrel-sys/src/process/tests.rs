@@ -1,30 +1,13 @@
 use super::*;
-use crate::{tests::Temp, time::monotonic_raw};
+use crate::tests::{Guard, TIMEOUT, Temp};
 use ExitStatus::{Exited, Signaled};
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{Read, Write},
     os::{fd::FromRawFd, unix::net::UnixStream},
-    thread,
-    time::Duration,
 };
 
-const TIMEOUT: Duration = Duration::from_secs(5);
-struct Guard(Child);
 impl Guard {
-    fn start(spawn: Spawn) -> Self {
-        Self(spawn.spawn().unwrap())
-    }
-    fn finish(&mut self) -> ExitStatus {
-        let start = monotonic_raw();
-        loop {
-            if let Some(status) = self.0.try_wait().unwrap() {
-                return status;
-            }
-            assert!(monotonic_raw() - start < TIMEOUT, "child timed out");
-            thread::sleep(Duration::from_millis(5));
-        }
-    }
     fn output(mut self) -> String {
         assert_eq!(self.finish(), Exited(0));
         let mut out = String::new();
@@ -33,16 +16,6 @@ impl Guard {
         assert_eq!(rc, 0);
         reader.take(4096).read_to_string(&mut out).unwrap();
         out
-    }
-}
-impl Drop for Guard {
-    fn drop(&mut self) {
-        let _ = self.0.signal_group(Signal::Kill);
-        let _ = self.0.signal(Signal::Kill);
-        let start = monotonic_raw();
-        while matches!(self.0.try_wait(), Ok(None)) && monotonic_raw() - start < TIMEOUT {
-            thread::sleep(Duration::from_millis(5));
-        }
     }
 }
 fn program(path: &str) -> Spawn {
@@ -186,23 +159,9 @@ fn streams_and_cwd() {
 }
 fn probe(label: &str, body: &str) -> (Temp, Spawn) {
     let temp = Temp::new(label);
-    let src = temp.0.join("test.c");
-    let exe = temp.0.join("test");
-    fs::write(
-        &src,
-        format!(
-            "#include <unistd.h>\n#include <fcntl.h>\nint main(int argc,char **argv){{{body}}}\n"
-        ),
-    )
-    .unwrap();
-    let mut cc = program("/usr/bin/xcrun");
-    cc.env("TMPDIR".as_ref(), temp.0.as_os_str()).unwrap();
-    cc.args(["clang", "-Wall", "-Werror", "-o"])
-        .unwrap()
-        .args([&exe, &src])
-        .unwrap()
-        .stderr(Io::Inherit);
-    assert_eq!(Guard::start(cc).finish(), Exited(0));
+    let exe = temp.compile(&format!(
+        "#include <unistd.h>\n#include <fcntl.h>\nint main(int argc,char **argv){{{body}}}\n"
+    ));
     (temp, Spawn::new(&exe).unwrap())
 }
 #[test]
