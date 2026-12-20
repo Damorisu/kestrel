@@ -23,6 +23,7 @@ pub enum Error {
     Invalid(&'static str),
     Limit(&'static str),
     Unsupported(&'static str),
+    Framework(&'static str),
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -31,6 +32,7 @@ impl fmt::Display for Error {
             Self::Invalid(s) => write!(f, "invalid {s}"),
             Self::Limit(s) => write!(f, "limit exceeded for {s}"),
             Self::Unsupported(s) => write!(f, "unsupported {s}"),
+            Self::Framework(s) => write!(f, "framework call failed in {s}"),
         }
     }
 }

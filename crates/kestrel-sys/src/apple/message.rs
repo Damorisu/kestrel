@@ -8,13 +8,13 @@ use std::{
 
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C-unwind" {
-    fn objc_msgSend();
-    fn objc_msgSendSuper();
+    pub(super) fn objc_msgSend();
+    pub(super) fn objc_msgSendSuper();
     fn objc_getClass(name: *const c_char) -> Raw;
     fn sel_registerName(name: *const c_char) -> Id;
 }
 
-type Dispatch = unsafe extern "C-unwind" fn();
+pub(super) type Dispatch = unsafe extern "C-unwind" fn();
 
 #[repr(C)]
 pub(super) struct Super {
@@ -22,11 +22,11 @@ pub(super) struct Super {
     pub(super) super_class: Id,
 }
 
-fn selector(name: &'static CStr) -> Id {
+pub(super) fn selector(name: &'static CStr) -> Id {
     unsafe { sel_registerName(name.as_ptr()) }
 }
 
-fn class(name: &'static CStr) -> Result<Id> {
+pub(super) fn class(name: &'static CStr) -> Result<Id> {
     let raw = unsafe { objc_getClass(name.as_ptr()) };
     Id::new(raw).ok_or(Error::Unsupported("Objective-C class"))
 }
