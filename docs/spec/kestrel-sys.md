@@ -213,6 +213,7 @@
 - 원시 핸들·임의 셀렉터·함수 포인터 변환은 비공개다. 수신자는 NonNull이다. nil이면 간접 구조체 반환 버퍼가 초기화되지 않을 수 있어 호출 전에 거부한다. nil 금지 인자, 색 공간, 범위를 먼저 검사한다. 메시지와 super 메시지는 각각 한 번만 `extern "C-unwind"`로 선언하고 고정 인자·반환 형별로 같은 ABI의 함수 포인터로 바꾼다. 가변 인자와 stret는 쓰지 않는다.
 - 값으로 오가는 Point·Size·Rect·Range16(location, length)·CFRange·변환 행렬은 C 배치다. BOOL은 bool, CF Boolean은 u8, CGFloat는 f64, NSInteger·CFIndex는 isize, NSUInteger는 usize다.
 - 기능마다 `objc.md` 11장·`drawing.md` 9.2의 사용 항목을 C 탐침(AppKit은 Objective-C 모드)으로 대조한다. 크기·정렬·전체 필드 위치·상수·외부 심볼과 메서드 형 부호화를 확인한다. unsafe 블록당 호출 하나, 변환과 호출은 별도 대장 행이다.
+- NSValue의 Range16 포장은 location과 length의 합이 usize를 넘으면 호출 전에 Invalid를 돌려준다.
 - 완료 조건은 NSValue의 Rect·Range16 왕복, nil 수신 시 호출 0회, 중첩 풀 밖에 유지한 객체의 최종 해제 1회, 빌린 값의 풀 밖 반출 컴파일 실패다.
 
 ### ② 메인 큐·클래스·콜백
