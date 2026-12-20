@@ -98,3 +98,23 @@ pub struct SigAction {
     pub mask: u32,
     pub flags: i32,
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct AuditToken([u32; 8]);
+pub type Kinfo = Buffer<648>;
+pub const START_SEC: usize = 0;
+pub const START_USEC: usize = 8;
+pub const PID: usize = 40;
+pub const PPID: usize = 560;
+pub const SOL_LOCAL: i32 = 0;
+pub const LOCAL_PEERPID: i32 = 2;
+pub const LOCAL_PEERTOKEN: i32 = 6;
+pub const LOCK_SH: i32 = 1;
+pub const LOCK_EX: i32 = 2;
+pub const LOCK_NB: i32 = 4;
+pub const EEXIST: i32 = 17;
+pub const EWOULDBLOCK: i32 = 35;
+pub const CTL_KERN: i32 = 1;
+pub const KERN_PROC: i32 = 14;
+pub const KERN_PROC_PID: i32 = 1;

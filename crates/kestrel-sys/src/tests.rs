@@ -1,22 +1,95 @@
 use crate::{
     Error,
     abi::*,
-    fs::{Dir, Kind},
+    fs::{Dir, Kind, ensure_private_dir},
+    lineage::*,
+    lock::LockFile,
+    peer::identity,
+    process::{Child, ExitStatus, Signal, Spawn},
     random, time,
+    time::monotonic_raw,
 };
 use std::{
     env, fs,
     io::{Read, Write},
-    os::unix::fs::{MetadataExt, symlink},
+    os::{
+        fd::AsFd,
+        unix::{
+            fs::{MetadataExt, PermissionsExt, symlink},
+            net::{UnixListener, UnixStream},
+        },
+    },
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+pub(super) const TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) struct Guard(pub(super) Child, Scope);
+enum Scope {
+    Group,
+    Single,
+}
+impl Guard {
+    pub(super) fn start(spawn: Spawn) -> Self {
+        Self(spawn.spawn().unwrap(), Scope::Group)
+    }
+    fn single(spawn: Spawn) -> Self {
+        Self(spawn.spawn().unwrap(), Scope::Single)
+    }
+    pub(super) fn finish(&mut self) -> ExitStatus {
+        let start = monotonic_raw();
+        loop {
+            if let Some(status) = self.0.try_wait().unwrap() {
+                return status;
+            }
+            assert!(monotonic_raw() - start < TIMEOUT, "child timed out");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let timeout = match self.1 {
+            Scope::Group => {
+                let _ = self.0.signal_group(Signal::Kill);
+                TIMEOUT
+            }
+            Scope::Single => Duration::from_secs(1),
+        };
+        let _ = self.0.signal(Signal::Kill);
+        let start = monotonic_raw();
+        while matches!(self.0.try_wait(), Ok(None)) && monotonic_raw() - start < timeout {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
 pub(super) struct Temp(pub(super) PathBuf);
 impl Temp {
+    pub(super) fn compile(&self, source: &str) -> PathBuf {
+        let src = self.0.join("probe.c");
+        let exe = self.0.join("probe");
+        fs::write(&src, source).unwrap();
+        let mut cc = Spawn::new(p("/usr/bin/xcrun")).unwrap();
+        cc.env("TMPDIR".as_ref(), self.0.as_os_str()).unwrap();
+        cc.args([
+            "clang",
+            "-arch",
+            "arm64",
+            "-mmacosx-version-min=14.2",
+            "-Wall",
+            "-Werror",
+            "-o",
+        ])
+        .unwrap()
+        .args([&exe, &src])
+        .unwrap()
+        .stderr(crate::process::Io::Inherit);
+        assert_eq!(Guard::start(cc).finish(), ExitStatus::Exited(0));
+        exe
+    }
     pub(super) fn new(label: &str) -> Self {
         let p = env::temp_dir().join(format!("kestrel-sys-{}-{label}", std::process::id()));
         fs::create_dir(&p).unwrap();
@@ -39,7 +112,7 @@ fn p(s: &str) -> &Path {
 fn abi_probe() {
     let temp = Temp::new("abi");
     let mut src = String::from(
-        "#include <poll.h>\n#include <spawn.h>\n#include <sys/wait.h>\n#include <signal.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <time.h>\n#include <fcntl.h>\n#include <errno.h>\n#include <sys/stat.h>\n#include <dirent.h>\nint main(void){\n",
+        "#include <sys/types.h>\n#include <sys/socket.h>\n#include <sys/un.h>\n#include <sys/sysctl.h>\n#include <sys/file.h>\n#include <mach/message.h>\n#include <poll.h>\n#include <spawn.h>\n#include <sys/wait.h>\n#include <signal.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <time.h>\n#include <fcntl.h>\n#include <errno.h>\n#include <sys/stat.h>\n#include <dirent.h>\nint main(void){\n",
     );
     let checks = [
         ("POSIX_SPAWN_SETPGROUP", POSIX_SPAWN_SETPGROUP as i64),
@@ -165,33 +238,40 @@ fn abi_probe() {
         ("_Alignof(struct dirent)", align_of::<Dirent>() as i64),
         ("offsetof(struct dirent,d_type)", TYPE as i64),
         ("offsetof(struct dirent,d_name)", NAME as i64),
-        ("EEXIST", 17),
+        ("sizeof(audit_token_t)", size_of::<AuditToken>() as i64),
+        ("_Alignof(audit_token_t)", align_of::<AuditToken>() as i64),
+        ("sizeof(socklen_t)", 4),
+        ("sizeof(struct kinfo_proc)", size_of::<Kinfo>() as i64),
+        ("_Alignof(struct kinfo_proc)", align_of::<Kinfo>() as i64),
+        (
+            "offsetof(struct kinfo_proc,kp_proc.p_starttime)",
+            START_SEC as i64,
+        ),
+        (
+            "offsetof(struct kinfo_proc,kp_proc.p_starttime.tv_usec)",
+            START_USEC as i64,
+        ),
+        ("offsetof(struct kinfo_proc,kp_proc.p_pid)", PID as i64),
+        ("offsetof(struct kinfo_proc,kp_eproc.e_ppid)", PPID as i64),
+        ("ELOOP", 62),
+        ("ENOTDIR", 20),
+        ("EEXIST", EEXIST as i64),
+        ("EWOULDBLOCK", EWOULDBLOCK as i64),
+        ("LOCK_EX", LOCK_EX as i64),
+        ("LOCK_SH", LOCK_SH as i64),
+        ("LOCK_NB", LOCK_NB as i64),
+        ("SOL_LOCAL", SOL_LOCAL as i64),
+        ("LOCAL_PEERPID", LOCAL_PEERPID as i64),
+        ("LOCAL_PEERTOKEN", LOCAL_PEERTOKEN as i64),
+        ("CTL_KERN", CTL_KERN as i64),
+        ("KERN_PROC", KERN_PROC as i64),
+        ("KERN_PROC_PID", KERN_PROC_PID as i64),
     ];
     for (expr, _) in checks {
         src.push_str(&format!("printf(\"%lld\\n\",(long long)({expr}));\n"))
     }
     src.push_str("return 0;}\n");
-    fs::write(temp.0.join("probe.c"), src).unwrap();
-    assert!(
-        Command::new("xcrun")
-            .current_dir(&temp.0)
-            .env("TMPDIR", &temp.0)
-            .args([
-                "clang",
-                "-arch",
-                "arm64",
-                "-mmacosx-version-min=14.2",
-                "-Wall",
-                "-Werror",
-                "probe.c",
-                "-o",
-                "probe"
-            ])
-            .status()
-            .unwrap()
-            .success()
-    );
-    let output = Command::new(temp.0.join("probe")).output().unwrap();
+    let output = Command::new(temp.compile(&src)).output().unwrap();
     assert!(output.status.success());
     let result = String::from_utf8(output.stdout).unwrap();
     assert_eq!(result.lines().count(), checks.len());
@@ -538,4 +618,250 @@ fn os_error_display() {
         errno: 2,
     };
     assert_eq!(error.to_string(), "openat: errno 2");
+}
+
+#[test]
+fn peer_pair() {
+    let (a, b) = UnixStream::pair().unwrap();
+    let me = identity(a.as_fd()).unwrap();
+    assert_eq!(me.uid, crate::fs::geteuid());
+    assert_eq!(me.pid, std::process::id() as i32);
+    assert_eq!(identity(b.as_fd()).unwrap(), me);
+}
+
+#[test]
+fn peer_child() {
+    let temp = Temp::new("peer");
+    let path = temp.0.join("s");
+    let listener = UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut spawn = Spawn::new(p("/usr/bin/nc")).unwrap();
+    spawn
+        .args(["-w", "1", "-U"])
+        .unwrap()
+        .arg(path.as_os_str())
+        .unwrap();
+    let mut child = Guard::single(spawn);
+    let pid = child.0.pid();
+    let start = Instant::now();
+    let stream = loop {
+        match listener.accept() {
+            Ok((sock, _)) => break sock,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    && start.elapsed() < Duration::from_secs(4) =>
+            {
+                if let Some(status) = child.0.try_wait().unwrap() {
+                    panic!("connect: {status:?}")
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => {
+                let _ = child.0.signal(Signal::Kill);
+                child.finish();
+                panic!("{e}")
+            }
+        }
+    };
+    let peer = identity(stream.as_fd());
+    drop(stream);
+    child.finish();
+    assert_eq!(peer.unwrap().pid, pid);
+}
+
+#[test]
+fn private_directory() {
+    let temp = Temp::new("private");
+    let dir = temp.dir();
+    let rel = p("socket");
+    ensure_private_dir(&dir, rel).unwrap();
+    let original = dir.metadata(rel).unwrap();
+    assert_eq!(original.mode, 0o700);
+    assert_eq!(original.uid, crate::fs::geteuid());
+    ensure_private_dir(&dir, rel).unwrap();
+    assert_eq!(dir.metadata(rel).unwrap().ino, original.ino);
+    fs::set_permissions(temp.0.join(rel), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(
+        ensure_private_dir(&dir, rel),
+        Err(Error::Invalid(_))
+    ));
+    symlink(rel, temp.0.join("link")).unwrap();
+    dir.create_file(p("file")).unwrap();
+    for (name, expected) in [("link", 62), ("file", 20)] {
+        assert!(
+            matches!(ensure_private_dir(&dir,p(name)),Err(Error::Os{call:"openat",errno}) if errno==expected)
+        );
+    }
+}
+
+#[test]
+fn lock_contention() {
+    let test = "tests::lock_contention";
+    if env::var("KESTREL_SYS_CHILD").as_deref() != Ok(test) {
+        let mut spawn = Spawn::new(&env::current_exe().unwrap()).unwrap();
+        spawn.args(["--exact", test]).unwrap();
+        spawn
+            .env("KESTREL_SYS_CHILD".as_ref(), test.as_ref())
+            .unwrap();
+        spawn.stderr(crate::process::Io::Inherit);
+        assert_eq!(Guard::single(spawn).finish(), ExitStatus::Exited(0));
+        return;
+    }
+    let temp = Temp::new("lock");
+    let dir = temp.dir();
+    let rel = p("lock");
+    let first = LockFile::try_exclusive(&dir, rel).unwrap().unwrap();
+    assert!(LockFile::try_exclusive(&dir, rel).unwrap().is_none());
+    assert!(LockFile::try_shared(&dir, rel).unwrap().is_none());
+    drop(first);
+    assert!(LockFile::try_exclusive(&dir, rel).unwrap().is_some());
+    let shared = LockFile::try_shared(&dir, rel).unwrap().unwrap();
+    assert!(LockFile::try_shared(&dir, rel).unwrap().is_some());
+    assert!(LockFile::try_exclusive(&dir, rel).unwrap().is_none());
+    drop(shared);
+    LockFile::exclusive(&dir, rel).unwrap();
+}
+
+#[test]
+fn lock_child() {
+    let temp = Temp::new("lock-child");
+    let exe = temp.compile(
+        r#"#include <unistd.h>
+#include <sys/stat.h>
+int main(void){
+struct stat lock, file;
+if(stat("lock",&lock)) return 2;
+int limit=getdtablesize();
+if(limit<=0) return 3;
+for(int i=0;i<limit;i++){
+if(!fstat(i,&file) && file.st_dev==lock.st_dev && file.st_ino==lock.st_ino) return 1;
+}
+return 0;
+}
+"#,
+    );
+    let _held = LockFile::exclusive(&temp.dir(), p("lock")).unwrap();
+    let mut spawn = Spawn::new(&exe).unwrap();
+    spawn.cwd(&temp.0).unwrap();
+    assert_eq!(Guard::single(spawn).finish(), ExitStatus::Exited(0));
+}
+
+#[test]
+fn real_lineage() {
+    let pid = std::process::id() as i32;
+    let tree = ancestors(pid, 256).unwrap();
+    assert_eq!(tree.end, End::Root);
+    assert_eq!(tree.chain[0].pid, pid);
+    assert_eq!(tree.chain.last().unwrap().pid, 1);
+    assert_eq!(
+        ancestors(i32::MAX, 256).unwrap().end,
+        End::Broken(Reason::NotFound)
+    );
+    for depth in [0, 257] {
+        assert!(matches!(
+            ancestors_with(pid, depth, |_| panic!()),
+            Err(Error::Invalid(_))
+        ))
+    }
+}
+
+#[test]
+fn synthetic_lineage() {
+    use Reason::*;
+    let child = ProcInfo {
+        pid: 3,
+        ppid: 2,
+        start: (5, 1),
+    };
+    let parent = ProcInfo {
+        pid: 2,
+        ppid: 1,
+        start: (5, 1),
+    };
+    let check = |depth, mut rows: std::vec::IntoIter<ProcInfo>, reason| {
+        let tree = ancestors_with(3, depth, |pid| {
+            let row = rows.next().ok_or(Error::Invalid("query"))?;
+            assert_eq!(row.pid, pid);
+            Ok(Some(row))
+        })
+        .unwrap();
+        assert_eq!(tree.end, End::Broken(reason));
+        assert_eq!(rows.len(), 0);
+    };
+    for changed in [
+        ProcInfo { ppid: 1, ..child },
+        ProcInfo {
+            start: (5, 2),
+            ..child
+        },
+    ] {
+        check(3, vec![child, parent, changed].into_iter(), Changed);
+    }
+    check(
+        3,
+        vec![
+            child,
+            ProcInfo {
+                start: (5, 2),
+                ..parent
+            },
+            child,
+        ]
+        .into_iter(),
+        StartOrder,
+    );
+    check(
+        3,
+        vec![child, ProcInfo { ppid: 3, ..parent }, child].into_iter(),
+        Cycle,
+    );
+    check(1, vec![child].into_iter(), TooDeep);
+    check(3, vec![child].into_iter(), QueryFailed);
+}
+
+#[test]
+fn lineage_at_depth_limit() {
+    let tree = ancestors_with(256, 256, |pid| {
+        Ok(Some(ProcInfo {
+            pid,
+            ppid: pid - 1,
+            start: (1, pid),
+        }))
+    })
+    .unwrap();
+    assert_eq!(tree.end, End::Root);
+    assert_eq!(tree.chain.len(), 256);
+    assert_eq!(tree.chain.last().unwrap().pid, 1);
+    assert_eq!(
+        ancestors_with(1, 1, |_| Ok(Some(tree.chain[0])))
+            .unwrap()
+            .end,
+        End::Broken(Reason::Changed)
+    );
+}
+
+#[test]
+fn peer_requires_socket() {
+    let (reader, _) = std::io::pipe().unwrap();
+    assert!(matches!(
+        identity(reader.as_fd()),
+        Err(Error::Os {
+            call: "getpeereid",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn peer_after_transfer() {
+    let (local, remote) = UnixStream::pair().unwrap();
+    let original = identity(local.as_fd()).unwrap();
+    let mut spawn = Spawn::new(p("/bin/cat")).unwrap();
+    spawn.stdin(crate::process::Io::Fd(remote.into()));
+    let mut child = Guard::single(spawn);
+    assert_eq!(child.0.try_wait().unwrap(), None);
+    assert_ne!(child.0.pid(), original.pid);
+    assert_eq!(identity(local.as_fd()).unwrap(), original);
+    drop(local);
+    assert_eq!(child.finish(), ExitStatus::Exited(0));
 }
