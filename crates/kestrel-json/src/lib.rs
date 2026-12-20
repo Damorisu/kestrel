@@ -1,5 +1,7 @@
+pub mod jsonl;
 mod output;
 mod parse;
+pub mod rpc;
 pub use output::{to_string, to_string_pretty, write};
 pub use parse::{parse, parse_with};
 

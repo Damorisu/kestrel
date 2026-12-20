@@ -43,6 +43,14 @@ Rust로 만드는 macOS 데스크톱 앱. 코딩 에이전트 워크스페이스
 
 ## 작업 기록
 
+### 2026-12-20 M1 ⑦ JSONL·JSON-RPC
+- 사용자 지시: "그래 계속 개발 진행해라.", "이어서 해라."(M1 진행)
+- 한 일: `kestrel-json`에 `jsonl::Reader`·`write`와 `rpc`(JSON-RPC 2.0 메시지, Strict·Omit 두 모드의 `encode`·`decode`, 응답을 기다리는 요청 표 `Pending`)를 더하고 JSONL·RPC 퍼즈 대상을 넣었다. 일반 시험 268개.
+- 결정: 한도를 넘는 줄은 쌓지 않고 줄 끝까지 버려 버퍼가 한도 + 64 KiB를 넘지 않는다. 일괄 요청, 실수·불 id, `result`와 `error`가 함께 있는 응답은 거부한다. 정수 id가 끝까지 가면 1부터 다시 쓰고, 같은 id와 길이 오류를 용량 오류보다 먼저 돌려준다.
+- 검토·보안 점검: 결과는 PR 댓글에 있다. 위반 주입 7건을 시험이 모두 잡았다.
+- 남은 문제: 없음.
+- PR: #54(이슈 #36).
+
 ### 2026-12-20 M1 ④ 유니코드 자료·gen-unicode·속성 표
 - 사용자 지시: "그래 계속 개발 진행해라.", "이어서 해라."(M1 진행)
 - 한 일: 유니코드 18.0.0 원본 자료 9개를 `tests/data/unicode-18.0.0/`에 원본 그대로 넣고(1 MiB를 넘는 `DerivedCoreProperties.txt`는 줄 경계에서 둘로 나눔) 해시를 시험으로 고정했다. `crates/kestrel-text`(속성 형과 이분 탐색 조회)와 `cargo xtask gen-unicode [--check]`를 만들고, `--check`를 `ci`의 test 다음 단계로 넣었다. 생성 결과는 gcb 1392, wb 1114, incb 483, extpict 156 범위로 조사 문서의 독립 집계와 같다. 일반 시험 264개.
