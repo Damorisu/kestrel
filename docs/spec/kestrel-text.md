@@ -68,10 +68,13 @@
   - `hangul::initial(char) -> Option<u8>`: 음절, 초성 자모, 초성인 호환 자모의 초성 번호(0~18)다.
   - `hangul::initials_query(&str) -> Option<Vec<u8>>`
     - 공백을 뺀 모든 글자가 초성인 호환 자모, 초성 자모, 겹받침 호환 자모 11자일 때만 `Some`이다.
+    - 검색어가 비었거나 공백만 있으면 `None`이다.
+    - `initials_query`와 `matches_initials`는 공백을 `char::is_whitespace`로 판정한다.
     - 겹받침은 둘로 편다: `ㄳ`→`ㄱㅅ`, `ㄵ`→`ㄴㅈ`, `ㄶ`→`ㄴㅎ`, `ㄺ`→`ㄹㄱ`, `ㄻ`→`ㄹㅁ`, `ㄼ`→`ㄹㅂ`, `ㄽ`→`ㄹㅅ`, `ㄾ`→`ㄹㅌ`, `ㄿ`→`ㄹㅍ`, `ㅀ`→`ㄹㅎ`, `ㅄ`→`ㅂㅅ`(2벌식 입력기가 이어 친 초성을 겹받침으로 합치기 때문이다).
   - `hangul::matches_initials(text: &str, query: &[u8]) -> bool`
     - 공백을 건너뛰고 이어진 글자들의 초성이 `query`와 같은 자리가 있으면 참이다. 초성이 없는 글자에서는 끊긴다.
     - 빈 `query`는 거짓이다. `text`는 `to_nfc`를 거친 글을 넘긴다.
+    - `query`에 0~18 범위 밖의 초성 번호가 있으면 거짓이다.
 - UTF-16 위치(AppKit의 `NSRange` 단위)
   - `utf16::len(&str) -> usize`
   - `utf16::from_utf8_offset(s, byte) -> Option<usize>`: 범위 밖이거나 글자 경계가 아니면 `None`이다.
