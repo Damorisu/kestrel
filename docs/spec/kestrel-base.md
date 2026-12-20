@@ -80,14 +80,18 @@
   - `to_days(&self) -> i64`(1970-01-01이 0), `Date::from_days(i64) -> Result<Date>`, `weekday(&self) -> u8`(0이 일요일).
 - `time::DateTime { date, hour, minute, second, nanos: u32, offset: i32 }`: 벽시계 시각과 그 오프셋(초, 동쪽이 양수, 절댓값 86,400 미만).
   - `DateTime::from_unix(secs: i64, nanos: u32, offset: i32) -> Result<DateTime>`, `to_unix(&self) -> (i64, u32)`. `nanos`는 10억 미만이다.
+    - 연도 범위는 오프셋을 더한 벽시계 날짜에 적용하며, 범위를 벗어나면 `Invalid`다.
   - `DateTime::local(secs, nanos)`: 오프셋을 `kestrel_sys::time::local_offset`으로 구한다. `now_utc()`·`now_local()`은 `SystemTime`을 쓴다.
   - `to_rfc3339(&self) -> Result<String>`
     - 꼴은 `YYYY-MM-DDTHH:MM:SS[.소수](Z|±HH:MM)`이다. 오프셋 0은 `Z`다.
     - 소수는 `nanos`가 0이면 쓰지 않는다. 그 밖에는 100만으로 나뉘면 3자리, 1,000으로 나뉘면 6자리, 아니면 9자리다.
     - 오프셋이 분 단위가 아니면 `Invalid`다.
+    - 공개 필드로 직접 만든 값도 날짜·시각·나노초·오프셋 중 하나라도 범위를 벗어나면 `Invalid`다.
   - `parse_rfc3339(&str) -> Result<DateTime>`
     - 64바이트 이하. `YYYY-MM-DD`, `T` 또는 `t`, `HH:MM:SS`, 선택 `.`과 1~9자리, `Z`·`z`·`±HH:MM`(시 23·분 59 이하)이다.
     - 날짜·시각 값 범위를 검사한다. 윤초 `60`은 `Invalid`다.
+    - 64바이트를 넘으면 `Limit`, 그 이내에서 형식이나 값이 잘못되면 `Invalid`다.
+    - `-00:00`과 `+00:00`은 모두 오프셋 0으로 읽는다.
 - `id::Id([u8; 16])`: 앞 48비트는 Unix 기준 밀리초(빅 엔디언), 뒤 80비트는 `getentropy` 난수다(PLAN 3.2).
   - `Id::new() -> Result<Id>`
     - 밀리초는 `SystemTime`에서 구한다. 1970년 전이거나 2^48 이상이면 `Invalid`다.

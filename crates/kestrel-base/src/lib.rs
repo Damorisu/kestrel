@@ -3,8 +3,10 @@ pub mod base64;
 pub mod fuzz;
 pub mod hash;
 pub mod hex;
+pub mod id;
 pub mod rng;
 pub mod sha256;
+pub mod time;
 
 #[derive(Debug)]
 pub enum Error {
