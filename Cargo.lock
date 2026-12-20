@@ -32,5 +32,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kestrel-ui"
+version = "0.0.0"
+dependencies = [
+ "kestrel-base",
+ "kestrel-text",
+]
+
+[[package]]
 name = "xtask"
 version = "0.0.0"
