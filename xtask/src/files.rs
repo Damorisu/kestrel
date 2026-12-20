@@ -9,7 +9,7 @@ compile_error!("xtask opens files with macOS open(2) flags");
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const HEAD_BYTES: u64 = 256;
 const MACOS_O_NONBLOCK: i32 = 0x0000_0004;
-const MACOS_O_NOFOLLOW_ANY: i32 = 0x2000_0000;
+pub(crate) const MACOS_O_NOFOLLOW_ANY: i32 = 0x2000_0000;
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Entry {
