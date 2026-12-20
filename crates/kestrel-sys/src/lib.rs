@@ -2,6 +2,7 @@
 compile_error!("requires arm64 macOS 14.2+");
 
 mod abi;
+pub mod apple;
 pub mod fs;
 pub mod lineage;
 pub mod lock;

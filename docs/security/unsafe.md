@@ -69,3 +69,32 @@
 | crates/kestrel-sys/src/peer.rs | identity | 3 | 지역 토큰은 정렬 4인 32바이트다. 호출마다 그 크기로 초기화한 별도 u32와 토큰을 호출 중 단독 보유한다. |
 | crates/kestrel-sys/src/lineage.rs | - | 1 | Darwin sysctl의 이름 개수는 u32, 바이트 길이는 usize이고 출력은 ABI 대조한 Kinfo 주소다. |
 | crates/kestrel-sys/src/lineage.rs | proc_info | 1 | 지역 i32 배열 길이 4와 정렬 8인 648바이트 출력 및 그 크기를 담은 usize를 호출 동안 독점한다. 새 값은 null과 길이 0이다. |
+| crates/kestrel-sys/src/apple/mod.rs | - | 1 | 풀 토큰은 불투명 포인터이며 retain은 살아 있는 객체와 동일한 비널 객체를 반환한다. 런타임 함수는 C-unwind ABI다. |
+| crates/kestrel-sys/src/apple/mod.rs | drop | 1 | 외부에 넘기지 않은 지역 풀의 토큰을 push한 스레드에서 역순으로 한 번만 pop한다. |
+| crates/kestrel-sys/src/apple/mod.rs | drop | 2 | Owned 하나가 갖는 +1을 같은 스레드에서 정확히 한 번 반납한다. |
+| crates/kestrel-sys/src/apple/mod.rs | pool | 1 | push의 토큰은 지역 가드에만 보관하며 콜백에는 공유 참조만 넘긴다. |
+| crates/kestrel-sys/src/apple/mod.rs | retain | 1 | 유효한 대여 중인 비널 객체에 +1을 얻어 새 Owned 하나에 넘긴다. |
+| crates/kestrel-sys/src/apple/message.rs | - | 1 | 런타임 조회는 NUL 종단 이름을 받고 두 메시지 심볼은 고정 형으로 바꾼 뒤에만 호출한다. |
+| crates/kestrel-sys/src/apple/message.rs | - | 2 | 원래 메시지 심볼은 인자와 반환이 없는 C-unwind 주소로만 취급한다. |
+| crates/kestrel-sys/src/apple/message.rs | selector | 1 | 정적 C 문자열로 등록한 셀렉터는 런타임이 계속 보유한다. |
+| crates/kestrel-sys/src/apple/message.rs | class | 1 | 정적 C 문자열로 조회하며 등록되지 않은 클래스의 nil을 거부한다. |
+| crates/kestrel-sys/src/apple/message.rs | with_rect | 1 | valueWithRect:의 고정 C-unwind 형은 id, SEL, CGRect → id다. |
+| crates/kestrel-sys/src/apple/message.rs | with_rect | 2 | objc_msgSend 주소를 valueWithRect:의 arm64 고정 형으로만 변환한다. |
+| crates/kestrel-sys/src/apple/message.rs | with_rect | 3 | NSValue 클래스와 C 배치 Rect를 넘기고 +0은 지역 풀 안에서만 빌린다. |
+| crates/kestrel-sys/src/apple/message.rs | with_range | 1 | valueWithRange:의 고정 C-unwind 형은 id, SEL, NSRange → id다. |
+| crates/kestrel-sys/src/apple/message.rs | with_range | 2 | objc_msgSend 주소를 valueWithRange:의 arm64 고정 형으로만 변환한다. |
+| crates/kestrel-sys/src/apple/message.rs | with_range | 3 | NSValue 클래스와 합을 확인한 Range16을 넘기고 +0은 지역 풀 안에서만 빌린다. |
+| crates/kestrel-sys/src/apple/message.rs | rect | 1 | rectValue의 고정 C-unwind 형은 id, SEL → CGRect다. |
+| crates/kestrel-sys/src/apple/message.rs | rect | 2 | objc_msgSend 주소를 rectValue의 arm64 고정 형으로만 변환한다. |
+| crates/kestrel-sys/src/apple/message.rs | rect | 3 | Rect를 포장한 살아 있는 비널 NSValue에서만 읽는다. |
+| crates/kestrel-sys/src/apple/message.rs | range | 1 | rangeValue의 고정 C-unwind 형은 id, SEL → NSRange다. |
+| crates/kestrel-sys/src/apple/message.rs | range | 2 | objc_msgSend 주소를 rangeValue의 arm64 고정 형으로만 변환한다. |
+| crates/kestrel-sys/src/apple/message.rs | range | 3 | Range16을 포장한 살아 있는 비널 NSValue에서만 읽는다. |
+| crates/kestrel-sys/src/apple/message.rs | super_identity | 1 | self의 고정 C-unwind 형은 objc_super 포인터, SEL → id다. |
+| crates/kestrel-sys/src/apple/message.rs | super_identity | 2 | objc_msgSendSuper 주소를 self의 arm64 고정 형으로만 변환한다. |
+| crates/kestrel-sys/src/apple/message.rs | super_identity | 3 | 살아 있는 NSValue와 조상 NSObject로 초기화한 지역 Super를 호출 동안 독점한다. |
+| crates/kestrel-sys/src/apple/tests.rs | - | 1 | 약한 참조 슬롯은 id 포인터이며 loadWeakRetained는 nil 또는 +1 객체를 반환한다. |
+| crates/kestrel-sys/src/apple/tests.rs | retained_across_pools_released_once | 1 | 주소가 고정된 빈 지역 슬롯에 풀 안의 살아 있는 객체를 등록한다. |
+| crates/kestrel-sys/src/apple/tests.rs | retained_across_pools_released_once | 2 | 등록한 슬롯에서 +1을 얻어 별도 Owned로 한 번 반납한다. |
+| crates/kestrel-sys/src/apple/tests.rs | retained_across_pools_released_once | 3 | 마지막 소유권 반납 뒤에도 슬롯은 유효하며 nil을 확인한다. |
+| crates/kestrel-sys/src/apple/tests.rs | retained_across_pools_released_once | 4 | 초기화한 슬롯을 같은 주소에서 한 번 파기한 뒤 사용하지 않는다. |
