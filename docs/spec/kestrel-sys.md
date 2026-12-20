@@ -229,6 +229,7 @@
 
 - `CfString::new(s: &str) -> Result<Self>`, `to_utf8(&self, max: usize) -> Result<String>`. 최대 4 MiB다. Create·Copy는 비널 확인 후 소유하고 Drop에서 CFRelease한다. Get은 빌리고 연장할 때만 CFRetain한다. CG 전용 해제 함수가 있는 형은 해당 함수로 한 번 놓는다.
 - CFStringCreateWithBytes로 복사한다. 역변환은 UTF-16 길이부터 제한하고 CFStringGetBytes로 필요량을 잰 뒤 복사한다. 두 번 모두 전체 단위를 변환하고 실제 바이트 수도 일치해야 한다. NSString 연결은 소유권을 늘리지 않는다.
+- `to_utf8`의 `max`가 4 MiB를 넘으면 조회 전에 Limit을, 짝 없는 대리는 Invalid를, 길이·변환·바이트 수 불일치는 Framework를 돌려준다.
 - 완료 조건은 빈 글·중간 NUL·한글·비BMP 왕복, 짝 없는 대리 거부, 정확히 4 MiB 성공과 1바이트 초과 시 복사 전 거부, NULL 해제 0회다.
 
 ### ④ 비트맵·그리기 기본형
