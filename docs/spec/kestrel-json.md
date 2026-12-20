@@ -44,6 +44,8 @@
 
 - `jsonl::Reader<R: Read>`
   - `new(r, max_line)`: 줄 한도는 64 MiB 이하이고 기본 8 MiB다.
+    - `Reader::from(r)`은 기본값을 쓰고, `new`는 0도 받으며 64 MiB를 넘으면 `LineTooLong`을 돌려준다.
+    - 줄 길이는 LF와 그 바로 앞의 CR 하나를 뺀 바이트 수로 세며, 공백 줄을 건너뛰기 전에 검사한다.
   - `next_line(&mut self) -> Result<Option<Line>>`: `Line { bytes: Vec<u8>, terminated: bool }`
     - `\n`으로 나누고, 바로 앞의 `\r` 하나는 뗀다.
     - 비었거나 JSON 공백만 있는 줄은 건너뛴다.
@@ -68,11 +70,14 @@
     - `error`는 `code`(정수)·`message`(문자열)·`data`(선택)를 갖는다.
     - 모르는 멤버는 무시한다.
   - `encode(&Message, Mode) -> Value`: 멤버 순서는 `jsonrpc`(Strict), `id`, `method`, `params`·`result`·`error`다.
+    - 호출자가 유효한 메시지를 구성하며 `encode`는 필드를 다시 검증하지 않는다.
   - 오류 코드 상수: `PARSE_ERROR` −32700, `INVALID_REQUEST` −32600, `METHOD_NOT_FOUND` −32601, `INVALID_PARAMS` −32602, `INTERNAL_ERROR` −32603.
   - `Pending<T>`: 응답을 기다리는 요청 표
     - `new(capacity: usize) -> Result<Pending<T>>`: 용량은 1~65,536이고, 밖이면 `Invalid`다. `Default`는 1,024다.
     - `next_id() -> Id`: 1부터 늘어나는 정수다.
+      - 표에 있는 번호도 건너뛰지 않으며 `i64::MAX` 다음에는 1로 돌아간다.
     - `insert(Id, T) -> Result<()>`: 가득 차면 `Limit`, 같은 id면 `Invalid`다.
+      - 중복이거나 문자열이 256바이트를 넘으면 표가 가득 찼어도 `Invalid`를 먼저 돌려준다.
     - `take(&Id) -> Option<T>`, `len()`
 - 완료 조건
   1. JSONL: CRLF, 빈 줄과 공백 줄, 줄바꿈 없는 끝 줄, 한도를 넘는 줄 뒤의 정상 줄, 읽기 조각 크기를 바꿔도 같은 줄이 나온다. 1 GiB짜리 줄을 흘려도 버퍼가 한도 + 64 KiB를 넘지 않는다.
