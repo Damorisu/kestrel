@@ -14,6 +14,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kestrel-json"
+version = "0.0.0"
+dependencies = [
+ "kestrel-base",
+]
+
+[[package]]
 name = "kestrel-sys"
 version = "0.0.0"
 
