@@ -1,4 +1,6 @@
+use crate::rng::Rng;
 use crate::{Error, base64::*, hash::*, hex, sha256};
+use std::{fs, path::PathBuf};
 
 #[test]
 fn fnv_vectors() {
@@ -158,5 +160,22 @@ fn error_display_and_sources() {
         Error::Io(std::io::Error::other("read")),
     ] {
         assert_eq!(error.to_string(), error.source().unwrap().to_string());
+    }
+}
+
+pub(crate) struct Temp(pub PathBuf);
+impl Temp {
+    pub fn new() -> Self {
+        let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "kestrel-check-{:016x}",
+            Rng::from_entropy().unwrap().next_u64()
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
     }
 }

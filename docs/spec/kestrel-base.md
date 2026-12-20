@@ -31,7 +31,7 @@
   - `from_entropy() -> Result<Rng>`: `kestrel_sys::random::fill`로 32바이트를 받는다. 상태가 모두 0이면 다시 받는다.
   - `next_u64`, `next_u32`(위 32비트), `fill(&mut [u8])`
   - `below(n: u64) -> u64`: 0 이상 `n` 미만을 치우침 없이 고른다(곱셈·거부 방식). `n == 0`이면 0이다.
-  - `pick(&[T]) -> Option<&T>`, `chance(num: u32, den: u32) -> bool`
+  - `pick(&[T]) -> Option<&T>`, `chance(num: u32, den: u32) -> bool`. `chance(_, 0)`은 `false`다.
   - 같은 시드는 같은 수열을 낸다.
 - `fuzz::run(name: &str, seeds: &[&[u8]], check: F) -> Result<Report, Failure>`
   - `F: Fn(&[u8]) -> Result<(), String> + Sync`. 퍼즈 대상은 각 crate의 `tests/fuzz.rs`에 있는 `#[test] #[ignore] fn fuzz_<대상>()`이고, 실패하면 시험이 실패한다.
@@ -42,7 +42,7 @@
     - `KESTREL_FUZZ_REPLAY`: 파일 경로를 주면 그 입력 하나만 검사한다.
   - 입력: 사례 번호마다 시드에서 정해진다. 무작위 바이트이거나, 씨앗 입력에 변형을 1~8번 한 것이다.
     - 변형은 비트 뒤집기, 특별한 바이트로 바꾸기(`0x00`·`0xFF`·`0x7F`·`0x80`·`"`·`\`·`{`·`}`·`[`·`]`·`,`·`:`·`0`·`-`·`e`·`.`·줄바꿈·CR·공백), 무작위 바이트 끼우기, 구간 지우기, 구간 되풀이, 다른 씨앗과 잇기다.
-    - 길이는 4,096바이트까지다.
+    - 길이는 4,096바이트까지다. 4,096바이트를 넘는 씨앗과 재생 입력은 거부한다.
   - 실패
     - `check`가 `Err`이거나 패닉하면(`catch_unwind`) 그 입력을 `<DIR>/<name>/<시드>-<사례>.bin`에 새 파일로 남기고 `Failure { path, seed, case, message }`를 돌려준다. 첫 실패에서 멈춘다.
     - 사례 하나가 2초를 넘으면 감시 스레드가 그 입력을 `<시드>-<사례>-timeout.bin`으로 남기고 경로를 표준 오류에 쓴 뒤 종료 코드 101로 프로세스를 끝낸다.
