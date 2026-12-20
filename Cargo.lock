@@ -25,5 +25,12 @@ name = "kestrel-sys"
 version = "0.0.0"
 
 [[package]]
+name = "kestrel-text"
+version = "0.0.0"
+dependencies = [
+ "kestrel-base",
+]
+
+[[package]]
 name = "xtask"
 version = "0.0.0"

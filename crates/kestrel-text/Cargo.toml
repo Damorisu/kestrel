@@ -1,0 +1,12 @@
+[package]
+name = "kestrel-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+kestrel-base = { path = "../kestrel-base" }
+
+[lints]
+workspace = true

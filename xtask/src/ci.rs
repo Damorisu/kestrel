@@ -62,6 +62,10 @@ const STEPS: &[Step] = &[
         },
     },
     Step {
+        name: "gen-unicode --check",
+        action: Action::Check(crate::unicode::check),
+    },
+    Step {
         name: "check-comments",
         action: Action::Check(crate::comments::run),
     },
@@ -245,6 +249,15 @@ mod tests {
             scan.feed(chunk);
         }
         scan.found
+    }
+
+    #[test]
+    fn unicode_check_follows_test() {
+        let names: Vec<_> = STEPS.iter().map(|step| step.name).collect();
+        assert_eq!(
+            &names[3..6],
+            ["test", "gen-unicode --check", "check-comments"]
+        );
     }
 
     #[test]
