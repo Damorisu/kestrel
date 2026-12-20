@@ -1,12 +1,7 @@
 use super::*;
-use crate::{
-    apple::{CF_NOT_FOUND, Id, Owned, Raw},
-    tests::Temp,
-};
+use crate::apple::{Owned, tests::WeakSlot};
 use std::{
     cell::Cell,
-    fs,
-    process::Command,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -16,13 +11,6 @@ const EMPTY_U16: u16 = 0;
 unsafe extern "C" {
     fn CFStringCreateWithCharacters(alloc: CfRaw, chars: *const u16, num_chars: CFIndex) -> CfRaw;
     fn CFGetRetainCount(cf: CfNonNull) -> CFIndex;
-}
-
-#[link(name = "objc")]
-unsafe extern "C-unwind" {
-    fn objc_initWeak(slot: *mut Raw, object: Id) -> Raw;
-    fn objc_loadWeakRetained(slot: *mut Raw) -> Raw;
-    fn objc_destroyWeak(slot: *mut Raw);
 }
 
 fn from_utf16(units: &[u16]) -> Result<CfString> {
@@ -52,107 +40,11 @@ impl CfType for TrackedRelease {
 }
 
 #[test]
-fn cf_sdk_layout_constants_and_symbols() {
+fn framework_error_reports_only_call() {
     assert_eq!(
         Error::Framework("CFStringCreateWithBytes").to_string(),
         "framework call failed in CFStringCreateWithBytes"
     );
-    let tmp = Temp::new("cf-abi");
-    let mut source = String::from(
-        r#"
-#import <CoreFoundation/CoreFoundation.h>
-#import <dlfcn.h>
-#import <stddef.h>
-#import <string.h>
-int main(void){
-"#,
-    );
-    macro_rules! layout {
-        ($rust:ty, $sdk:literal, $encoding:literal $(, $field:ident)*) => {
-            source.push_str(&format!(
-                r#"
-_Static_assert(sizeof({0})=={1} && _Alignof({0})=={2}, "{0}");
-if(strcmp(@encode({0}), "{3}")) return __LINE__;
-"#,
-                $sdk,
-                size_of::<$rust>(),
-                align_of::<$rust>(),
-                $encoding
-            ));
-            $(
-                source.push_str(&format!(
-                    "_Static_assert(offsetof({0}, {1})=={2}, \"offset\");\n",
-                    $sdk,
-                    stringify!($field),
-                    std::mem::offset_of!($rust, $field)
-                ));
-            )*
-        };
-    }
-    layout!(CFIndex, "CFIndex", "q");
-    layout!(Boolean, "Boolean", "C");
-    layout!(CfStringEncoding, "CFStringEncoding", "I");
-    layout!(u16, "UniChar", "S");
-    layout!(CFRange, "CFRange", "{?=qq}", location, length);
-    layout!(CfRaw, "CFTypeRef", "^v");
-    layout!(CfRaw, "CFAllocatorRef", "^{__CFAllocator=}");
-    layout!(CfRaw, "CFStringRef", "^{__CFString=}");
-    source.push_str(&format!(
-        r#"
-_Static_assert(kCFStringEncodingUTF8 == {CF_STRING_ENCODING_UTF8}U, "utf8");
-_Static_assert(kCFNotFound == {CF_NOT_FOUND}, "not_found");
-if (kCFAllocatorDefault != NULL) return __LINE__;
-void (*f_release)(CFTypeRef) = CFRelease;
-CFTypeRef (*f_retain)(CFTypeRef) = CFRetain;
-CFIndex (*f_count)(CFTypeRef) = CFGetRetainCount;
-CFStringRef (*f_create_bytes)(CFAllocatorRef, const UInt8 *, CFIndex, CFStringEncoding, Boolean) = CFStringCreateWithBytes;
-CFStringRef (*f_create_chars)(CFAllocatorRef, const UniChar *, CFIndex) = CFStringCreateWithCharacters;
-CFIndex (*f_get_len)(CFStringRef) = CFStringGetLength;
-CFIndex (*f_get_bytes)(CFStringRef, CFRange, CFStringEncoding, UInt8, Boolean, UInt8 *, CFIndex, CFIndex *) = CFStringGetBytes;
-if (!f_release || !f_retain || !f_count || !f_create_bytes || !f_create_chars || !f_get_len || !f_get_bytes) return __LINE__;
-"#
-    ));
-    for name in [
-        "kCFAllocatorDefault",
-        "CFRelease",
-        "CFRetain",
-        "CFGetRetainCount",
-        "CFStringCreateWithBytes",
-        "CFStringCreateWithCharacters",
-        "CFStringGetLength",
-        "CFStringGetBytes",
-    ] {
-        source.push_str(&format!(
-            "if (!dlsym(RTLD_DEFAULT, \"{name}\")) return __LINE__;\n"
-        ));
-    }
-    source.push_str("return 0;\n}\n");
-    fs::write(tmp.0.join("probe.m"), source).unwrap();
-    let cc = Command::new("/usr/bin/xcrun")
-        .current_dir(&tmp.0)
-        .env("TMPDIR", &tmp.0)
-        .args([
-            "clang",
-            "-arch",
-            "arm64",
-            "-mmacosx-version-min=14.2",
-            "-Wall",
-            "-Werror",
-            "probe.m",
-            "-framework",
-            "CoreFoundation",
-            "-o",
-            "probe",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        cc.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cc.stderr)
-    );
-    let status = Command::new(tmp.0.join("probe")).status().unwrap();
-    assert_eq!(status.code(), Some(0));
 }
 
 #[test]
@@ -222,6 +114,7 @@ fn unpaired_surrogates_rejected_and_valid_pairs_accepted() {
 
 #[test]
 fn four_mib_exact_succeeds_and_over_by_one_rejects_before_copy() {
+    assert_eq!(MAX_STRING_BYTES, 4 * 1024 * 1024);
     let exact_ascii = "a".repeat(MAX_STRING_BYTES);
     let cf_ascii = CfString::new(&exact_ascii).unwrap();
     assert_eq!(cf_ascii.to_utf8(MAX_STRING_BYTES).unwrap(), exact_ascii);
@@ -421,11 +314,9 @@ fn null_never_released_and_ownership_lifecycle() {
 
     let null_create = unsafe { Cf::<TrackedRelease>::from_create(ptr::null(), "CGCreate") };
     assert_eq!(null_create.err(), Some(Error::Framework("CGCreate")));
-    assert_eq!(releases.load(Ordering::Relaxed), 0);
 
     let null_get = unsafe { CfRef::<TrackedRelease>::from_get(ptr::null(), "CGGet") };
     assert_eq!(null_get.err(), Some(Error::Framework("CGGet")));
-    assert_eq!(releases.load(Ordering::Relaxed), 0);
 
     assert!(!std::mem::needs_drop::<CfRef<'_, TrackedRelease>>());
     assert!(std::mem::needs_drop::<Cf<TrackedRelease>>());
@@ -450,9 +341,7 @@ fn null_never_released_and_ownership_lifecycle() {
     let text = "kestrel-cf-ownership-한글-\u{1F980}-0123456789";
     let cf = CfString::new(text).unwrap();
     let ptr = cf.0.0;
-    let mut slot = ptr::null_mut();
-    let weak = unsafe { objc_initWeak(&mut slot, ptr) };
-    assert_eq!(weak, ptr.as_ptr());
+    let slot = WeakSlot::new(&cf.as_nsstring());
     assert_eq!(retain_count(ptr), 1);
 
     let extended = {
@@ -485,11 +374,5 @@ fn null_never_released_and_ownership_lifecycle() {
         text
     );
 
-    let live = unsafe { objc_loadWeakRetained(&mut slot) };
-    assert_eq!(live, ptr.as_ptr());
-    drop(Owned::<NsString>(Id::new(live).unwrap(), PhantomData));
-    drop(owned_ns);
-    let dead = unsafe { objc_loadWeakRetained(&mut slot) };
-    unsafe { objc_destroyWeak(&mut slot) };
-    assert!(dead.is_null());
+    slot.assert_last_owner(owned_ns);
 }

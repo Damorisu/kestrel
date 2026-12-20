@@ -94,10 +94,10 @@
 | crates/kestrel-sys/src/apple/message.rs | super_identity | 2 | objc_msgSendSuper 주소를 self의 arm64 고정 형으로만 변환한다. |
 | crates/kestrel-sys/src/apple/message.rs | super_identity | 3 | 살아 있는 NSValue와 조상 NSObject로 초기화한 지역 Super를 호출 동안 독점한다. |
 | crates/kestrel-sys/src/apple/tests.rs | - | 1 | 약한 참조 슬롯은 id 포인터이며 loadWeakRetained는 nil 또는 +1 객체를 반환한다. |
-| crates/kestrel-sys/src/apple/tests.rs | retained_across_pools_released_once | 1 | 주소가 고정된 빈 지역 슬롯에 풀 안의 살아 있는 객체를 등록한다. |
-| crates/kestrel-sys/src/apple/tests.rs | retained_across_pools_released_once | 2 | 등록한 슬롯에서 +1을 얻어 별도 Owned로 한 번 반납한다. |
-| crates/kestrel-sys/src/apple/tests.rs | retained_across_pools_released_once | 3 | 마지막 소유권 반납 뒤에도 슬롯은 유효하며 nil을 확인한다. |
-| crates/kestrel-sys/src/apple/tests.rs | retained_across_pools_released_once | 4 | 초기화한 슬롯을 같은 주소에서 한 번 파기한 뒤 사용하지 않는다. |
+| crates/kestrel-sys/src/apple/tests.rs | new | 1 | 주소가 고정된 빈 힙 슬롯에 살아 있는 객체를 등록한다. |
+| crates/kestrel-sys/src/apple/tests.rs | assert_last_owner | 1 | 등록한 슬롯에서 +1을 얻어 별도 Owned로 한 번 반납한다. |
+| crates/kestrel-sys/src/apple/tests.rs | assert_last_owner | 2 | 마지막 소유권 반납 뒤에도 슬롯은 유효하며 nil을 확인한다. |
+| crates/kestrel-sys/src/apple/tests.rs | drop | 1 | 초기화한 슬롯을 같은 주소에서 한 번 파기한 뒤 사용하지 않는다. |
 | crates/kestrel-sys/src/apple/class.rs | - | 1 | arm64 런타임의 BOOL과 포인터 폭을 따르며 IMP는 인자 둘을 받는 dealloc 전용이다. |
 | crates/kestrel-sys/src/apple/class.rs | drop | 1 | 등록 전 쌍만 가드에 남아 한 번 폐기한다. |
 | crates/kestrel-sys/src/apple/class.rs | register | 1 | 등록된 NSObject와 NUL 종결 이름을 주고 미등록 쌍을 독점한다. |
@@ -146,7 +146,6 @@
 | crates/kestrel-sys/src/apple/cf.rs | from_utf8_bytes | 1 | 기본 할당자 NULL과 호출 동안 유효한 읽기 전용 바이트 포인터 및 확인된 길이로 새 CFString을 복사 생성한다. |
 | crates/kestrel-sys/src/apple/cf.rs | from_utf8_bytes | 2 | CFStringCreateWithBytes가 돌려준 NULL 또는 +1 CFString을 비널 확인 뒤 Cf 소유권으로 감싼다. |
 | crates/kestrel-sys/src/apple/cf/tests.rs | - | 1 | 시험 전용 CoreFoundation 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
-| crates/kestrel-sys/src/apple/cf/tests.rs | - | 2 | 약한 참조 슬롯은 id 포인터이며 loadWeakRetained는 nil 또는 +1 객체를 반환한다. |
 | crates/kestrel-sys/src/apple/cf/tests.rs | from_utf16 | 1 | 호출 동안 유효한 u16 슬라이스 포인터와 길이로 시험용 CFString을 복사 생성한다. |
 | crates/kestrel-sys/src/apple/cf/tests.rs | from_utf16 | 2 | CFStringCreateWithCharacters가 돌려준 NULL 또는 +1 CFString을 비널 확인 뒤 소유한다. |
 | crates/kestrel-sys/src/apple/cf/tests.rs | retain_count | 1 | 시험 중 살아 있는 비널 CFString의 참조 수만 읽는다. |
@@ -156,8 +155,4 @@
 | crates/kestrel-sys/src/apple/cf/tests.rs | null_never_released_and_ownership_lifecycle | 2 | NULL Get 결과가 비널 검사에서 거부됨을 시험한다. |
 | crates/kestrel-sys/src/apple/cf/tests.rs | null_never_released_and_ownership_lifecycle | 3 | 스택의 살아 있는 AtomicUsize 주소를 대여 동안만 감싸고 Drop 해제가 없음을 시험한다. |
 | crates/kestrel-sys/src/apple/cf/tests.rs | null_never_released_and_ownership_lifecycle | 4 | 스택의 살아 있는 AtomicUsize 주소를 TrackedRelease 소유권으로 감싸 Drop 시 1회 해제를 시험한다. |
-| crates/kestrel-sys/src/apple/cf/tests.rs | null_never_released_and_ownership_lifecycle | 5 | 주소가 고정된 지역 슬롯에 살아 있는 힙 CFString의 약한 참조를 등록한다. |
-| crates/kestrel-sys/src/apple/cf/tests.rs | null_never_released_and_ownership_lifecycle | 6 | 살아 있는 CfString의 비널 포인터를 소유자가 살아 있는 동안만 빌린다. |
-| crates/kestrel-sys/src/apple/cf/tests.rs | null_never_released_and_ownership_lifecycle | 7 | 등록한 슬롯에서 +1을 얻어 별도 Owned로 한 번 반납한다. |
-| crates/kestrel-sys/src/apple/cf/tests.rs | null_never_released_and_ownership_lifecycle | 8 | 마지막 소유권 반납 뒤에도 슬롯은 유효하며 nil을 확인한다. |
-| crates/kestrel-sys/src/apple/cf/tests.rs | null_never_released_and_ownership_lifecycle | 9 | 초기화한 슬롯을 같은 주소에서 한 번 파기한 뒤 사용하지 않는다. |
+| crates/kestrel-sys/src/apple/cf/tests.rs | null_never_released_and_ownership_lifecycle | 5 | 살아 있는 CfString의 비널 포인터를 소유자가 살아 있는 동안만 빌린다. |

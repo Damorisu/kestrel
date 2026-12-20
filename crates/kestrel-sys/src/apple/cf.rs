@@ -96,12 +96,7 @@ impl<'a> CfRef<'a, CfStringTag> {
             || unsafe { CFStringGetLength(raw) },
             |range, buffer, used| {
                 let (ptr, cap) = match buffer {
-                    Some(slice) => {
-                        let Ok(len) = CFIndex::try_from(slice.len()) else {
-                            return -1;
-                        };
-                        (slice.as_mut_ptr(), len)
-                    }
+                    Some(slice) => (slice.as_mut_ptr(), slice.len() as CFIndex),
                     None => (ptr::null_mut(), 0),
                 };
                 unsafe {
@@ -135,7 +130,7 @@ impl CfString {
 
     fn from_utf8_bytes(bytes: &[u8]) -> Result<Self> {
         create_bytes(bytes, |checked| {
-            let len = CFIndex::try_from(checked.len()).map_err(|_| Error::Limit("cf string"))?;
+            let len = checked.len() as CFIndex;
             let ptr = if checked.is_empty() {
                 &EMPTY_BYTE
             } else {
