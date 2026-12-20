@@ -1,0 +1,57 @@
+# kestrel-macos 명세 (M2)
+
+- `m2.md` 1장의 안전한 Rust 백엔드다. OS 호출과 콜백 등록은 모두 kestrel-sys의 안전한 감싸개를 쓴다. 근거는 `objc.md` 5~10장, `appkit.md` 2~4장, `drawing.md` 1~7장, `text-render.md` 1·4장이다.
+- Result<T>의 Error는 Sys(sys 오류), Ui(ui 오류), Invalid(인자·범위·사건), Limit(한도), Clipboard(접근·쓰기 실패)다. 외부 글은 진단에 넣지 않는다. 창의 편집 실패는 직전 상태를 유지하고 이유를 상태 막대에 표시한다. 렌더 실패는 호출자에게 전달한다.
+
+## ⑨ 공용 그리기·PNG 렌더
+
+- `Renderer::new() -> Result<Self>`, `draw(&mut self, &mut Canvas<'_>, &DisplayList, scale: f64) -> Result<()>`, `png(&mut self, &DisplayList, scale: u8) -> Result<Vec<u8>>`. Canvas는 sys의 빌린 대상이다. 목록에서 논리 크기를 읽는다. PNG는 정수 200~4096pt, 배율 1·2, 화소 합 40,000,000까지다. 생성 전에 검사한다.
+- `CoreMeasure::new() -> Result<Self>`는 ui의 Measure를 구현한다. 글꼴은 CTFont의 System·EmphasizedSystem·UserFixedPitch를 쓴다. 한글 대체는 Core Text에 맡긴다. 줄 높이는 기준 글꼴 상승·하강·행간 합의 1.25배를 올림한다. 섞인 글의 실제 행간으로 행 위치를 바꾸지 않는다.
+- x는 문자소 경계를 확인하고 utf16::from_utf8_offset으로 바꿔 Line에 묻는다. hit는 Line의 UTF-16 결과를 to_utf8_offset으로 바꾸고 내부 위치라면 양쪽 문자소 경계의 x를 비교한다. 대리 쌍 내부는 이 조회에 한해 to_utf8_offset_floor로 앞 경계를 찾는다. 빈 줄은 0, 비어 있지 않은 줄의 조회 실패는 Measure 오류다.
+- 글꼴·크기·글이 같은 줄은 프레임 안에서 재사용한다. 최대 512줄·글 합 4 MiB, 오래 쓰지 않은 순으로 비운다. 조판 거부는 창에서 ‘표시할 수 없는 글’로 한 번 대체하고 편집을 막는다. 대체도 실패하거나 PNG를 만드는 중이면 오류다. 목록 한도 초과에는 대체하지 않는다.
+- 창은 이미 뒤집힌 pt 문맥을 빌린다. PNG는 sys ④ 비트맵에서 Canvas를 얻어 **같은 draw**를 부른 뒤 ⑥으로 인코딩한다. 창에서 배율이나 y 반전을 다시 적용하지 않는다. 첫 명령은 불투명 전체 배경이다. 명령 순서를 보존하며 클립은 저장·복원하고 글 행렬은 줄마다 재설정한다. 1화소 선은 폭 1/scale, 중심은 화소 중앙에 둔다.
+- 완료 조건
+  1. 고정 목록을 두 경로로 보내면 그리기 호출 순서와 pt 인자가 같다. 위·아래가 다른 색인 장면에서 클립 밖 색이 보존된다.
+  2. 960×600, 1440×900, 2560×1440pt를 각각 1·2배로 순차 실행한다. 디코딩한 폭·높이는 각 변에 배율을 곱한 값이다. 평탄한 영역의 sRGB 채널은 기대값에서 ±1 이내, 알파는 255다. 허용차는 시험 기준이며 OS 간 실측값은 아니다.
+  3. 한글·라틴·NFD·결합 악센트·끝 비BMP에서 삽입점이 문자소 경계다. 글꼴별 빈 줄과 혼합 줄 높이가 같다. 조판 실패를 주입해 대체 1회와 PNG 오류를 확인한다.
+
+## ⑩ 앱 수명·창 연결
+
+- `run(options: WindowOptions, client: Box<dyn Client>) -> Result<()>`. WindowOptions는 초기·최소 Size와 선택적 외관 강제값이다. Client의 `frame(&self, Size, dark: bool, &dyn Measure) -> Result<DisplayList>`는 입력 처리와 독립이다. ⑬에서 `event(&mut self, Event) -> Result<bool>`, `editor(&self) -> Option<EditorSnapshot>`을 더한다. true면 다시 그린다.
+- 메인에서 Main 획득과 풀 생성을 마친 뒤 sharedApplication, 필요하면 Regular 설정, 대리자 설치, run 순이다. 시작 통지에서 창 하나와 flipped 뷰를 만들고 첫 응답자·키 창을 확인한 뒤 activate한다. 앱·창·뷰는 강한 참조 순환을 만들지 않는다.
+- effectiveAppearance에서 Aqua·DarkAqua를 판정한다. viewDidChangeEffectiveAppearance와 viewDidChangeBackingProperties, 크기 변경 때 외관·배율·영역을 갱신하고 캐시를 비운 뒤 setNeedsDisplay를 요청한다. 부분 갱신도 전체 콘텐츠 크기로 배치한다.
+- 마지막 창을 닫으면 종료한다. applicationWillTerminate에서 새 작업을 막고 대리자 연결·보류 작업을 정리한다. terminate가 main으로 돌아온다고 가정하지 않는다. 화면 밖 실행은 앱·창·사건 고리를 만들지 않는다.
+- 완료 조건은 가짜 대리자에서 시작·종료 각 1회, 반복 draw에 상태 변화 없음, 배율 변경 후 같은 pt 배치와 새 선 폭, 실패한 시작의 오류 전달이다. 실창 활성화·닫기는 ⑭에서 확인한다.
+
+## ⑬ 사건 변환·한글 IME
+
+- `translate(NativeEvent) -> Result<Option<Event>>`, `Ime::handle(&EditorSnapshot, InputRequest, &dyn Measure) -> Result<(InputReply, Option<Edit>)>`. EditorSnapshot은 현재 글·선택·조합·글꼴·뷰 안 입력 영역·기준선·가로 이동량의 불변 사본이다. 변경 요청은 검증한 Edit로 만들어 Client에 한 번 전달한 뒤 다음 조회 전에 사본을 갱신한다. sys에는 결과 값만 돌려준다.
+- 마우스는 locationInWindow에서 뷰로 변환한다. 스크롤은 정밀하면 pt, 휠이면 행 단위로 보내고 ui에서 행 높이를 한 번 곱한다. 콘텐츠 위치는 전달된 델타를 뺀 값이다. 시스템의 자연 스크롤을 다시 반전하지 않는다. phase와 momentumPhase를 구분한다. 비유한 값은 거부한다.
+- 메뉴가 소비한 키는 재처리하지 않는다. keyDown에서 등록한 전역 명령, 편집 중이면 interpretKeyEvents, 그 밖은 초점 대상 순이다. 입력기에 넘긴 키의 characters를 직접 삽입하지 않는다. 입력기 호출 전 Client 대여를 푼다.
+- 모든 NSRange는 UTF-16 단위다. 시작과 길이 합을 검사하고 kestrel-text의 utf16::range_to_utf8을 쓴다. 역변환은 두 끝에 from_utf8_offset을 적용한다. 대리 쌍·문자소 내부, 넘침, 범위 밖은 거부한다. 편집에 내림 변환을 쓰지 않는다.
+
+| 필수 요청 | 처리 |
+|---|---|
+| setMarkedText:selectedRange:replacementRange: | 새 글 안의 상대 선택과 기존 글 안의 교체 범위를 분리해 Mark로 보낸다 |
+| insertText:replacementRange: | Insert로 확정한다. 두 교체 요청에서 NSNotFound는 조합 우선, 없으면 선택이다 |
+| unmarkText | 현재 글을 유지하고 조합 표시만 푼다 |
+| selectedRange | 전체 글 기준 선택을 반환한다 |
+| markedRange·hasMarkedText | 조합이 없으면 (NSNotFound, 0)과 false다 |
+| doCommandBySelector: | 삭제·이동·선택·확정·취소 명령만 해석한다. 알 수 없는 선택자를 직접 호출하지 않는다 |
+| attributedSubstringForProposedRange:actualRange: | 유효한 부분만 속성 없는 문자열로 반환한다. 잘못된 범위는 nil이다 |
+| validAttributesForMarkedText | 빈 배열을 반환한다 |
+| firstRectForCharacterRange:actualRange: | 시작점 x에서 가로 이동량을 빼고 입력 원점을 더한다. 폭 1pt·행 높이의 커서 사각형을 뷰→창→화면으로 바꾸고 실제 범위는 시작점 길이 0이다 |
+| characterIndexForPoint: | 화면→창→뷰 역변환 뒤 hit 결과를 UTF-16으로 돌려준다. 입력 영역 밖은 NSNotFound다 |
+
+- 초점 입력이 없거나 조회가 불가능하면 범위는 (NSNotFound, 0), 사각형은 영, 글은 nil이다. actualRange가 있으면 실제 결과 또는 미발견을 쓴다. 클릭·초점 이동 시 조합을 확정하고 discardMarkedText로 맞춘다. 스크롤·창 이동 뒤 invalidateCharacterCoordinates를 부른다.
+- 완료 조건
+  1. 합성 사건으로 버튼·수정 키·클릭 수·휠 한 칸·정밀 0.5pt·관성 종료가 보존된다. 알 수 없는 사건은 None이다.
+  2. 비BMP 뒤 한글을 두 번 갱신하고 확정해 중복 삽입이 없다. 명시 교체가 조합보다 우선한다. NSNotFound와 kCFNotFound를 구분하고 잘못된 범위에서 상태는 불변이다.
+  3. 음수 화면 원점과 가로 이동이 있는 후보 위치를 양방향 변환해 같은 삽입점을 얻는다. 실제 두벌식·한자 후보·방향키·Backspace·클릭은 중간 관문에서 별도 확인한다.
+
+## ㉕ 단축키·편집 명령
+
+- `install(&Main, &Application, &[Binding]) -> Result<()>`, `resolve(&[Binding], KeyChord) -> Option<u16>`. Binding은 명령 번호·메뉴·제목·키 조합·활성 여부다. `app.md`의 표에서 메뉴와 키를 함께 만든다. 같은 초점 범위에서 중복 조합은 Invalid다. Shift를 명시하고 Caps Lock은 비교에서 뺀다.
+- `paste(&Main, &EditState) -> Result<Option<Edit>>`는 명시적 붙여넣기에만 평문을 읽는다. 4 MiB를 넘으면 Limit, 글이 없으면 None이다. ui ㉒에 따라 끝 CR·LF를 없애고 내부 줄바꿈(CRLF는 한 번)·탭마다 공백 하나를 넣는다. 그 밖의 제어·방향 제어 문자와 줄 구분자, 교체 후 64 KiB 초과는 전체를 거부하고 이유를 화면에 표시한다. 성공하면 Insert 한 건으로 보낸다.
+- `copy(&Main, selected: &str) -> Result<()>`. M2의 복사와 잘라내기는 사용자가 입력한 선택 원문을 그대로 쓴다. 잘라내기는 쓰기 성공 후에만 선택을 삭제한다. 고정 명령 이름은 등록표에서 조회해 복사한다. 에이전트·노트에서 온 글의 비밀값은 M6부터 T-11에 따라 가린다. 입력 글은 진단에 남기지 않는다.
+- 완료 조건은 메뉴와 키의 동일 명령 1회, Shift 구분·비활성 무시, 빈 보드·접근 실패·4 MiB 경계·입력 한도 초과·줄바꿈·탭 변환, 제어·방향 제어 문자 거부, 합성 선택 원문과 보드의 일치, 잘라내기 실패 시 선택 보존, 진단에 원문 0건이다. 실창에서 합성 평문 붙여넣기와 거부 시 상태 보존을 확인한다.
