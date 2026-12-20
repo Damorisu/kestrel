@@ -1,5 +1,6 @@
 pub mod atomic;
 pub mod base64;
+pub mod cron;
 pub mod fuzz;
 pub mod hash;
 pub mod hex;
