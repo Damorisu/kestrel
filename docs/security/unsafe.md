@@ -156,3 +156,54 @@
 | crates/kestrel-sys/src/apple/cf/tests.rs | null_never_released_and_ownership_lifecycle | 3 | 스택의 살아 있는 AtomicUsize 주소를 대여 동안만 감싸고 Drop 해제가 없음을 시험한다. |
 | crates/kestrel-sys/src/apple/cf/tests.rs | null_never_released_and_ownership_lifecycle | 4 | 스택의 살아 있는 AtomicUsize 주소를 TrackedRelease 소유권으로 감싸 Drop 시 1회 해제를 시험한다. |
 | crates/kestrel-sys/src/apple/cf/tests.rs | null_never_released_and_ownership_lifecycle | 5 | 살아 있는 CfString의 비널 포인터를 소유자가 살아 있는 동안만 빌린다. |
+| crates/kestrel-sys/src/apple/draw.rs | - | 1 | CoreGraphics의 색 공간·비트맵 문맥·색·경로·그리기 함수와 sRGB 심볼 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/draw.rs | release | 1 | 호출자가 유효한 비널 +1 CGColorSpace 소유권을 반납할 때만 호출한다. |
+| crates/kestrel-sys/src/apple/draw.rs | release | 2 | 호출자로부터 넘겨받은 유효한 비널 CGColorSpace의 +1을 한 번 반납한다. |
+| crates/kestrel-sys/src/apple/draw.rs | release | 3 | 호출자가 유효한 비널 +1 CGContext 소유권을 반납할 때만 호출한다. |
+| crates/kestrel-sys/src/apple/draw.rs | release | 4 | 호출자로부터 넘겨받은 유효한 비널 CGContext의 +1을 한 번 반납한다. |
+| crates/kestrel-sys/src/apple/draw.rs | release | 5 | 호출자가 유효한 비널 +1 CGColor 소유권을 반납할 때만 호출한다. |
+| crates/kestrel-sys/src/apple/draw.rs | release | 6 | 호출자로부터 넘겨받은 유효한 비널 CGColor의 +1을 한 번 반납한다. |
+| crates/kestrel-sys/src/apple/draw.rs | release | 7 | 호출자가 유효한 비널 +1 CGPath 소유권을 반납할 때만 호출한다. |
+| crates/kestrel-sys/src/apple/draw.rs | release | 8 | 호출자로부터 넘겨받은 유효한 비널 CGPath의 +1을 한 번 반납한다. |
+| crates/kestrel-sys/src/apple/draw.rs | new | 1 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kCGColorSpaceSRGB의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/draw.rs | new | 2 | 비널 확인한 kCGColorSpaceSRGB 이름으로 sRGB CGColorSpace를 생성한다. |
+| crates/kestrel-sys/src/apple/draw.rs | new | 3 | CGColorSpaceCreateWithName의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/draw.rs | new | 4 | 할당 전 범위·넘침을 확인한 픽셀 크기와 NULL 버퍼·행 길이 0·유효한 sRGB 색 공간·0x2002 형식으로 비트맵 문맥을 만든다. |
+| crates/kestrel-sys/src/apple/draw.rs | new | 5 | CGBitmapContextCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/draw.rs | new | 6 | 방금 생성해 단독 소유한 유효한 CGBitmapContext의 버퍼 주소를 조회한다. |
+| crates/kestrel-sys/src/apple/draw.rs | new | 7 | 방금 생성해 단독 소유한 유효한 CGBitmapContext의 실제 행 바이트 길이를 조회한다. |
+| crates/kestrel-sys/src/apple/draw.rs | canvas | 1 | Bitmap을 가변 대여한 단독 소유 문맥에 기준 그래픽 상태를 한 번 저장한다. |
+| crates/kestrel-sys/src/apple/draw.rs | canvas | 2 | 단독 대여한 유효한 문맥에 검증된 배율 1 또는 2를 적용한다. |
+| crates/kestrel-sys/src/apple/draw.rs | canvas | 3 | 단독 대여한 유효한 문맥에 검증된 높이만큼 y 평행 이동을 적용한다. |
+| crates/kestrel-sys/src/apple/draw.rs | canvas | 4 | 단독 대여한 유효한 문맥에 y축 반전을 적용한다. |
+| crates/kestrel-sys/src/apple/draw.rs | canvas | 5 | 단독 대여한 유효한 문맥에 안티앨리어싱 허용을 켠다. |
+| crates/kestrel-sys/src/apple/draw.rs | canvas | 6 | 단독 대여한 유효한 문맥에 안티앨리어싱 사용을 켠다. |
+| crates/kestrel-sys/src/apple/draw.rs | canvas | 7 | 단독 대여한 유효한 문맥에 글자 부드럽게 하기 허용을 켠다. |
+| crates/kestrel-sys/src/apple/draw.rs | canvas | 8 | 단독 대여한 유효한 문맥에 글자 부드럽게 하기 사용을 켠다. |
+| crates/kestrel-sys/src/apple/draw.rs | canvas | 9 | 단독 대여한 유효한 문맥에 서브픽셀 위치 허용을 켠다. |
+| crates/kestrel-sys/src/apple/draw.rs | canvas | 10 | 단독 대여한 유효한 문맥에 서브픽셀 위치 사용을 켠다. |
+| crates/kestrel-sys/src/apple/draw.rs | canvas | 11 | 단독 대여한 유효한 문맥에 서브픽셀 양자화 허용을 켠다. |
+| crates/kestrel-sys/src/apple/draw.rs | canvas | 12 | 단독 대여한 유효한 문맥에 서브픽셀 양자화 사용을 켠다. |
+| crates/kestrel-sys/src/apple/draw.rs | pixels | 1 | 시험에서 Canvas 대여가 끝난 유효한 비트맵 문맥의 버퍼 주소를 읽는다. |
+| crates/kestrel-sys/src/apple/draw.rs | pixels | 2 | 시험에서 Canvas 대여가 끝난 유효한 비트맵 문맥의 행 바이트 길이를 읽는다. |
+| crates/kestrel-sys/src/apple/draw.rs | pixels | 3 | 비널과 넘침·isize 상한을 확인한 비트맵 버퍼를 Bitmap 공유 대여 동안 불변 u8 슬라이스로 빌린다. |
+| crates/kestrel-sys/src/apple/draw.rs | fill | 1 | 유한하고 양수 크기이며 짧은 변 절반 이하로 제한한 반지름과 NULL 변환으로 둥근 사각형 경로를 생성한다. |
+| crates/kestrel-sys/src/apple/draw.rs | fill | 2 | CGPathCreateWithRoundedRect의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/draw.rs | fill | 3 | 단독 가변 대여한 유효한 문맥에서 이전 경로를 비우고 새 경로를 시작한다. |
+| crates/kestrel-sys/src/apple/draw.rs | fill | 4 | 단독 가변 대여한 유효한 문맥에 호출 동안 살아 있는 유효한 sRGB CGColor를 채움 색으로 설정한다. |
+| crates/kestrel-sys/src/apple/draw.rs | fill | 5 | 단독 가변 대여한 유효한 문맥에 호출 동안 살아 있는 유효한 CGPath를 더한다. |
+| crates/kestrel-sys/src/apple/draw.rs | fill | 6 | 단독 가변 대여한 유효한 문맥의 현재 경로를 채우고 비운다. |
+| crates/kestrel-sys/src/apple/draw.rs | fill | 7 | 단독 가변 대여한 유효한 문맥에 유한한 사각형을 채운다. |
+| crates/kestrel-sys/src/apple/draw.rs | line | 1 | 단독 가변 대여한 유효한 문맥에서 이전 경로를 비우고 새 선 경로를 시작한다. |
+| crates/kestrel-sys/src/apple/draw.rs | line | 2 | 단독 가변 대여한 유효한 문맥에 호출 동안 살아 있는 유효한 sRGB CGColor를 선 색으로 설정한다. |
+| crates/kestrel-sys/src/apple/draw.rs | line | 3 | 단독 가변 대여한 유효한 문맥에 유한한 양의 선 폭을 설정한다. |
+| crates/kestrel-sys/src/apple/draw.rs | line | 4 | 단독 가변 대여한 유효한 문맥의 현재 경로 시작점을 유한한 좌표로 옮긴다. |
+| crates/kestrel-sys/src/apple/draw.rs | line | 5 | 단독 가변 대여한 유효한 문맥의 현재 경로에 유한한 끝점까지 선분을 더한다. |
+| crates/kestrel-sys/src/apple/draw.rs | line | 6 | 단독 가변 대여한 유효한 문맥의 현재 선 경로를 그리고 비운다. |
+| crates/kestrel-sys/src/apple/draw.rs | push_clip | 1 | 단독 가변 대여한 유효한 문맥에 클립 적용 전 그래픽 상태를 저장한다. |
+| crates/kestrel-sys/src/apple/draw.rs | push_clip | 2 | 단독 가변 대여한 유효한 문맥의 현재 경로를 비운다. |
+| crates/kestrel-sys/src/apple/draw.rs | push_clip | 3 | 단독 가변 대여한 유효한 문맥에 유한하고 음수가 아닌 크기의 클립 사각형을 적용한다. |
+| crates/kestrel-sys/src/apple/draw.rs | pop_clip | 1 | clip_depth가 1 이상일 때만 단독 가변 대여한 문맥의 저장된 클립 상태를 하나 복원한다. |
+| crates/kestrel-sys/src/apple/draw.rs | drop | 1 | Canvas가 저장한 남은 클립 상태와 기준 상태를 생성 시 저장한 횟수만큼만 정확히 복원한다. |
+| crates/kestrel-sys/src/apple/draw.rs | srgb_color | 1 | u8 채널을 0.0~1.0으로 정규화한 네 유한 값으로 sRGB CGColor를 생성한다. |
+| crates/kestrel-sys/src/apple/draw.rs | srgb_color | 2 | CGColorCreateSRGB의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |

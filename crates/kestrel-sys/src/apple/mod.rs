@@ -98,6 +98,9 @@ impl<T> Drop for Owned<T> {
 mod cf;
 pub use cf::CfString;
 
+mod draw;
+pub use draw::{Bitmap, Canvas, Rgba};
+
 #[cfg(test)]
 mod message;
 #[cfg(test)]
