@@ -1,4 +1,6 @@
 mod display;
+mod edit;
+mod event;
 mod geometry;
 mod measure;
 mod text;
@@ -6,6 +8,11 @@ mod text;
 pub use display::{
     Builder, Command, DisplayList, MAX_CLIP_DEPTH, MAX_COMMANDS, MAX_TEXT_BYTES,
     MAX_TOTAL_TEXT_BYTES,
+};
+pub use edit::{Edit, EditState};
+pub use event::{
+    Event, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerButton, PointerEvent, PointerKind,
+    ScrollPhase, ScrollUnit, WheelEvent,
 };
 pub use geometry::{Point, Rect, Size};
 pub use measure::{Face, Fixed, Font, MAX_FONT_PT, MIN_FONT_PT, Measure, Metrics};

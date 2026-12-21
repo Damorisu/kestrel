@@ -39,6 +39,7 @@ UTF-8, BOM 없이 LF로 끝낸다. 첫 줄은 `display 1 w h`다. 명령마다 �
 - `EditState::new(&str) -> Result<Self>`, `apply(&mut self, Edit) -> Result<()>`, `text(&self) -> &str`, `selection(&self) -> Range<usize>`, `marked(&self) -> Option<Range<usize>>`. 초기 커서는 끝이다. 임시 글을 포함한 한 줄 전체가 64 KiB까지다. 줄 구분자 U+2028·2029와 ⑧의 무해화 대상은 편집 단계에서 거부한다.
 - Edit의 Mark(글, 상대 선택, 선택적 교체 범위)와 Insert(글, 선택적 교체 범위)는 명시한 범위, 현재 조합, 선택 순으로 대상을 정한다. 범위는 반열린 UTF-8 바이트다. 입력·결과 양쪽에서 문자소 경계를 확인한다. Mark는 새 글 시작에 상대 선택을 더하고 빈 조합은 표시를 푼다. Insert는 삽입 끝에 커서를 두고 조합을 푼다.
 - Unmark는 글을 그대로 확정한다. Cancel은 첫 Mark 전 글과 선택을 되돌린다. Select·Left·Right·Backspace·Delete는 확정 뒤 문자소 단위로 움직인다. 선택이 있으면 삭제는 선택부터 지운다. Shift 이동은 기준점을 유지한다.
+- 경계: Key는 숨은 문자를 거부하는 Char와 13개 Named(Enter·Escape·Tab·Backspace·Delete·화살표 넷·Home·End·PageUp·PageDown)로 나누고 뗌의 반복을 거부한다. Pointer는 Down·Drag·Up에 버튼(Down은 클릭 수 1 이상), Move·Cancel에 버튼 없음·클릭 수 0을 요구하고 Wheel은 비유한 델타를 거부한다. 비조합 중 Unmark·Cancel은 변화 없이 성공하고, 선택 중 일반 좌우 이동은 끝으로 접히며, 삭제 뒤 인접 문자소가 합쳐져 커서가 경계 밖이면 상태를 보존한 채 Invalid다.
 - 완료 조건은 `ㅎ → 하 → 한` 갱신 뒤 확정이 한 글자, 선택 교체 후 취소가 원문, 빈 조합 뒤 marked가 None인 것이다. NFD·ZWJ·결합 문자 삭제, 잘못된 상대 선택·초과 시 상태 불변을 시험한다. 무작위 편집 뒤 모든 범위가 유효한지 퍼즈한다.
 
 ## ⑮ 테마·대비
