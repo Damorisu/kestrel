@@ -1,8 +1,9 @@
 use kestrel_text::segment::grapheme_indices;
 use kestrel_ui::{
-    Builder, Command, Error, Face, Fixed, Font, MAX_CLIP_DEPTH, MAX_TEXT_BYTES, Measure, Point,
-    Rect, Rgba, Size, visible,
+    Builder, Command, Edit, EditState, Error, Face, Fixed, Font, MAX_CLIP_DEPTH, MAX_TEXT_BYTES,
+    Measure, Point, Rect, Rgba, Size, visible,
 };
+use std::ops::Range;
 
 struct Cursor<'a> {
     bytes: &'a [u8],
@@ -412,6 +413,220 @@ fn fuzz_display_list() {
                 .map_err(|e| format!("clean finish failed: {e}"))?;
             let snap = clean_list.snapshot();
             check_snapshot(&snap, clean_list.commands())
+        },
+    )
+    .unwrap();
+}
+
+const EDIT_PIECES: &[&str] = &[
+    "",
+    "a",
+    "xy",
+    "ㅎ",
+    "하",
+    "한",
+    "한글",
+    "\u{1100}",
+    "\u{1161}",
+    "\u{11A8}",
+    "\u{1100}\u{1161}\u{11A8}",
+    "e\u{0301}",
+    "\u{0301}",
+    "\u{1F469}\u{200D}\u{1F4BB}",
+    "\u{200D}",
+    "\u{1F1F0}",
+    "\u{1F1F7}",
+    "\u{1F1F0}\u{1F1F7}",
+    "\u{200B}",
+    "\u{2028}",
+    "\u{2029}",
+    "\u{202E}",
+    "\0",
+    "\n",
+];
+
+fn edit_piece(cur: &mut Cursor<'_>) -> String {
+    let tag = cur.u8().unwrap_or(0);
+    if tag < 192 {
+        let idx = usize::from(tag) % EDIT_PIECES.len();
+        (*EDIT_PIECES.get(idx).unwrap_or(&"")).to_string()
+    } else if tag < 252 {
+        cur.text()
+    } else {
+        "a".repeat(MAX_TEXT_BYTES + 1)
+    }
+}
+
+fn edit_boundaries(text: &str) -> Vec<usize> {
+    grapheme_indices(text)
+        .map(|(offset, _)| offset)
+        .chain(std::iter::once(text.len()))
+        .collect()
+}
+
+fn pick_range(cur: &mut Cursor<'_>, text: &str) -> Range<usize> {
+    let mode = cur.u8().unwrap_or(0) % 3;
+    if mode == 1 || text.len() > 256 {
+        let max = text.len().saturating_add(3);
+        let a = usize::from(cur.u8().unwrap_or(0)) % (max + 1);
+        let b = usize::from(cur.u8().unwrap_or(0)) % (max + 1);
+        a..b
+    } else if mode == 0 {
+        let bounds = edit_boundaries(text);
+        let a = *bounds
+            .get(usize::from(cur.u8().unwrap_or(0)) % bounds.len())
+            .unwrap_or(&0);
+        let b = *bounds
+            .get(usize::from(cur.u8().unwrap_or(0)) % bounds.len())
+            .unwrap_or(&0);
+        a.min(b)..a.max(b)
+    } else {
+        let bounds = edit_boundaries(text);
+        let a = *bounds
+            .get(usize::from(cur.u8().unwrap_or(0)) % bounds.len())
+            .unwrap_or(&0);
+        let delta = usize::from(cur.u8().unwrap_or(0) % 5);
+        a..a.saturating_add(delta)
+    }
+}
+
+fn check_edit_invariants(state: &EditState) -> Result<(), String> {
+    let text = state.text();
+    if text.len() > MAX_TEXT_BYTES {
+        return Err("edit text exceeds limit".into());
+    }
+    if text.chars().any(is_hidden) {
+        return Err("edit text contains hidden char".into());
+    }
+    let sel = state.selection();
+    if sel.start > sel.end || sel.end > text.len() {
+        return Err("selection out of bounds or inverted".into());
+    }
+    let mark = state.marked();
+    if let Some(ref m) = mark
+        && (m.start >= m.end || m.end > text.len())
+    {
+        return Err("marked range empty, inverted, or out of bounds".into());
+    }
+    let mut sel_start_ok = sel.start == 0 || sel.start == text.len();
+    let mut sel_end_ok = sel.end == 0 || sel.end == text.len();
+    let mut mark_start_ok = mark
+        .as_ref()
+        .is_none_or(|m| m.start == 0 || m.start == text.len());
+    let mut mark_end_ok = mark
+        .as_ref()
+        .is_none_or(|m| m.end == 0 || m.end == text.len());
+    if !(sel_start_ok && sel_end_ok && mark_start_ok && mark_end_ok) {
+        for (offset, _) in grapheme_indices(text) {
+            if offset == sel.start {
+                sel_start_ok = true;
+            }
+            if offset == sel.end {
+                sel_end_ok = true;
+            }
+            if let Some(ref m) = mark {
+                if offset == m.start {
+                    mark_start_ok = true;
+                }
+                if offset == m.end {
+                    mark_end_ok = true;
+                }
+            }
+            if sel_start_ok && sel_end_ok && mark_start_ok && mark_end_ok {
+                break;
+            }
+        }
+    }
+    if !sel_start_ok || !sel_end_ok {
+        return Err("selection off grapheme boundary".into());
+    }
+    if !mark_start_ok || !mark_end_ok {
+        return Err("marked range off grapheme boundary".into());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore]
+fn fuzz_edit_state() {
+    kestrel_base::fuzz::run(
+        "edit_state",
+        &[
+            b"",
+            b"\x00\x03\x00\x01\x00\x04\x00\x05\x00\x02\x05",
+            b"\x01\x04\x03\x00\x02\x06\x07\x08\x09\x0a\x0b",
+            b"\x0a\x00\x0b\x00\x0c\x01\x0d\x01\x0e\x02\x0f\x03",
+            b"\x10\x11\x12\x13\x14\x15\x16\x17\x00\x00\x01\x02\x03\x04\x05\x06\x07\x08",
+        ],
+        |bytes| {
+            let raw_init = String::from_utf8_lossy(bytes);
+            let init_res = EditState::new(&raw_init);
+            if raw_init.chars().any(is_hidden) {
+                if !matches!(init_res, Err(Error::Invalid(_))) {
+                    return Err("hidden EditState::new did not return Invalid".into());
+                }
+            } else {
+                let s = init_res.map_err(|e| format!("valid EditState::new failed: {e}"))?;
+                check_edit_invariants(&s)?;
+                if s.selection() != (raw_init.len()..raw_init.len()) || s.marked().is_some() {
+                    return Err("initial cursor or marked wrong".into());
+                }
+            }
+
+            let mut cur = Cursor::new(bytes);
+            let seed_text = edit_piece(&mut cur);
+            let mut state = EditState::new(&seed_text).unwrap_or_default();
+            check_edit_invariants(&state)?;
+
+            for _ in 0..128 {
+                let Some(op) = cur.u8() else {
+                    break;
+                };
+                let edit = match op % 11 {
+                    0 | 1 => {
+                        let text = edit_piece(&mut cur);
+                        let selected = pick_range(&mut cur, &text);
+                        let replace = if cur.u8().unwrap_or(0).is_multiple_of(2) {
+                            None
+                        } else {
+                            Some(pick_range(&mut cur, state.text()))
+                        };
+                        Edit::Mark {
+                            text,
+                            selected,
+                            replace,
+                        }
+                    }
+                    2 | 3 => {
+                        let text = edit_piece(&mut cur);
+                        let replace = if cur.u8().unwrap_or(0).is_multiple_of(2) {
+                            None
+                        } else {
+                            Some(pick_range(&mut cur, state.text()))
+                        };
+                        Edit::Insert { text, replace }
+                    }
+                    4 => Edit::Unmark,
+                    5 => Edit::Cancel,
+                    6 => Edit::Select(pick_range(&mut cur, state.text())),
+                    7 => Edit::Left {
+                        shift: cur.u8().unwrap_or(0) % 2 == 1,
+                    },
+                    8 => Edit::Right {
+                        shift: cur.u8().unwrap_or(0) % 2 == 1,
+                    },
+                    9 => Edit::Backspace,
+                    _ => Edit::Delete,
+                };
+
+                let before = state.clone();
+                let res = state.apply(edit);
+                if res.is_err() && state != before {
+                    return Err("failed edit mutated state".into());
+                }
+                check_edit_invariants(&state)?;
+            }
+            Ok(())
         },
     )
     .unwrap();
