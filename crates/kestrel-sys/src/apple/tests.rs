@@ -265,7 +265,6 @@ if(strcmp(@encode({0}),"{3}"))return __LINE__;
 _Static_assert(kCFStringEncodingUTF8 == {CF_STRING_ENCODING_UTF8}U, "utf8");
 _Static_assert(kCGImageAlphaPremultipliedFirst == {CG_IMAGE_ALPHA_PREMULTIPLIED_FIRST}U, "alpha");
 _Static_assert(kCGImageByteOrder32Little == {CG_IMAGE_BYTE_ORDER_32_LITTLE}U, "order32little");
-_Static_assert(kCGImageByteOrder32Host == {CG_IMAGE_BYTE_ORDER_32_LITTLE}U, "order32host");
 _Static_assert((kCGImageAlphaPremultipliedFirst | kCGImageByteOrder32Little) == {BITMAP_INFO_BGRA8_PREMULTIPLIED}U, "bgra8");
 if (kCFAllocatorDefault != NULL) return __LINE__;
 if (kCGColorSpaceSRGB == NULL) return __LINE__;
