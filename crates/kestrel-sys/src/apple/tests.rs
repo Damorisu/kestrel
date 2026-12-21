@@ -1,4 +1,8 @@
 use super::cf::{CF_STRING_ENCODING_UTF8, CfRaw, CfStringEncoding};
+use super::draw::{
+    BITMAP_INFO_BGRA8_PREMULTIPLIED, CG_IMAGE_ALPHA_PREMULTIPLIED_FIRST,
+    CG_IMAGE_BYTE_ORDER_32_LITTLE, CgBitmapInfo,
+};
 use super::{message::*, *};
 use crate::{Error, tests::Temp};
 use std::{fs, path::Path, process::Command, ptr};
@@ -163,6 +167,7 @@ fn sdk_layout_symbols_and_encodings() {
     let mut source = String::from(
         r#"
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
@@ -247,10 +252,22 @@ if(strcmp(@encode({0}),"{3}"))return __LINE__;
     layout!(CfRaw, "CFTypeRef", "^v");
     layout!(CfRaw, "CFAllocatorRef", "^{__CFAllocator=}");
     layout!(CfRaw, "CFStringRef", "^{__CFString=}");
+    layout!(bool, "bool", "B");
+    layout!(CgBitmapInfo, "CGBitmapInfo", "I");
+    layout!(u32, "CGImageAlphaInfo", "I");
+    layout!(u32, "CGImageByteOrderInfo", "I");
+    layout!(CfRaw, "CGColorSpaceRef", "^{CGColorSpace=}");
+    layout!(CfRaw, "CGContextRef", "^{CGContext=}");
+    layout!(CfRaw, "CGColorRef", "^{CGColor=}");
+    layout!(CfRaw, "CGPathRef", "^{CGPath=}");
     source.push_str(&format!(
         r#"
 _Static_assert(kCFStringEncodingUTF8 == {CF_STRING_ENCODING_UTF8}U, "utf8");
+_Static_assert(kCGImageAlphaPremultipliedFirst == {CG_IMAGE_ALPHA_PREMULTIPLIED_FIRST}U, "alpha");
+_Static_assert(kCGImageByteOrder32Little == {CG_IMAGE_BYTE_ORDER_32_LITTLE}U, "order32little");
+_Static_assert((kCGImageAlphaPremultipliedFirst | kCGImageByteOrder32Little) == {BITMAP_INFO_BGRA8_PREMULTIPLIED}U, "bgra8");
 if (kCFAllocatorDefault != NULL) return __LINE__;
+if (kCGColorSpaceSRGB == NULL) return __LINE__;
 void (*f_release)(CFTypeRef) = CFRelease;
 CFTypeRef (*f_retain)(CFTypeRef) = CFRetain;
 CFIndex (*f_count)(CFTypeRef) = CFGetRetainCount;
@@ -258,7 +275,47 @@ CFStringRef (*f_create_bytes)(CFAllocatorRef, const UInt8 *, CFIndex, CFStringEn
 CFStringRef (*f_create_chars)(CFAllocatorRef, const UniChar *, CFIndex) = CFStringCreateWithCharacters;
 CFIndex (*f_get_len)(CFStringRef) = CFStringGetLength;
 CFIndex (*f_get_bytes)(CFStringRef, CFRange, CFStringEncoding, UInt8, Boolean, UInt8 *, CFIndex, CFIndex *) = CFStringGetBytes;
+CGColorSpaceRef (*f_cs_create)(CFStringRef) = CGColorSpaceCreateWithName;
+void (*f_cs_release)(CGColorSpaceRef) = CGColorSpaceRelease;
+CGContextRef (*f_bmp_create)(void *, size_t, size_t, size_t, size_t, CGColorSpaceRef, uint32_t) = CGBitmapContextCreate;
+void *(*f_bmp_data)(CGContextRef) = CGBitmapContextGetData;
+size_t (*f_bmp_bpr)(CGContextRef) = CGBitmapContextGetBytesPerRow;
+void (*f_ctx_release)(CGContextRef) = CGContextRelease;
+void (*f_save)(CGContextRef) = CGContextSaveGState;
+void (*f_restore)(CGContextRef) = CGContextRestoreGState;
+void (*f_scale)(CGContextRef, CGFloat, CGFloat) = CGContextScaleCTM;
+void (*f_translate)(CGContextRef, CGFloat, CGFloat) = CGContextTranslateCTM;
+void (*f_allow_aa)(CGContextRef, bool) = CGContextSetAllowsAntialiasing;
+void (*f_should_aa)(CGContextRef, bool) = CGContextSetShouldAntialias;
+void (*f_allow_smooth)(CGContextRef, bool) = CGContextSetAllowsFontSmoothing;
+void (*f_should_smooth)(CGContextRef, bool) = CGContextSetShouldSmoothFonts;
+void (*f_allow_subpos)(CGContextRef, bool) = CGContextSetAllowsFontSubpixelPositioning;
+void (*f_should_subpos)(CGContextRef, bool) = CGContextSetShouldSubpixelPositionFonts;
+void (*f_allow_subq)(CGContextRef, bool) = CGContextSetAllowsFontSubpixelQuantization;
+void (*f_should_subq)(CGContextRef, bool) = CGContextSetShouldSubpixelQuantizeFonts;
+CGColorRef (*f_color_srgb)(CGFloat, CGFloat, CGFloat, CGFloat) = CGColorCreateSRGB;
+void (*f_color_release)(CGColorRef) = CGColorRelease;
+CGPathRef (*f_path_round)(CGRect, CGFloat, CGFloat, const CGAffineTransform *) = CGPathCreateWithRoundedRect;
+void (*f_path_release)(CGPathRef) = CGPathRelease;
+void (*f_begin_path)(CGContextRef) = CGContextBeginPath;
+void (*f_fill_color)(CGContextRef, CGColorRef) = CGContextSetFillColorWithColor;
+void (*f_stroke_color)(CGContextRef, CGColorRef) = CGContextSetStrokeColorWithColor;
+void (*f_line_width)(CGContextRef, CGFloat) = CGContextSetLineWidth;
+void (*f_fill_rect)(CGContextRef, CGRect) = CGContextFillRect;
+void (*f_add_path)(CGContextRef, CGPathRef) = CGContextAddPath;
+void (*f_fill_path)(CGContextRef) = CGContextFillPath;
+void (*f_move_to)(CGContextRef, CGFloat, CGFloat) = CGContextMoveToPoint;
+void (*f_line_to)(CGContextRef, CGFloat, CGFloat) = CGContextAddLineToPoint;
+void (*f_stroke_path)(CGContextRef) = CGContextStrokePath;
+void (*f_clip_rect)(CGContextRef, CGRect) = CGContextClipToRect;
 if (!f_release || !f_retain || !f_count || !f_create_bytes || !f_create_chars || !f_get_len || !f_get_bytes) return __LINE__;
+if (!f_cs_create || !f_cs_release || !f_bmp_create || !f_bmp_data || !f_bmp_bpr || !f_ctx_release) return __LINE__;
+if (!f_save || !f_restore || !f_scale || !f_translate) return __LINE__;
+if (!f_allow_aa || !f_should_aa || !f_allow_smooth || !f_should_smooth) return __LINE__;
+if (!f_allow_subpos || !f_should_subpos || !f_allow_subq || !f_should_subq) return __LINE__;
+if (!f_color_srgb || !f_color_release || !f_path_round || !f_path_release) return __LINE__;
+if (!f_begin_path || !f_fill_color || !f_stroke_color || !f_line_width || !f_fill_rect) return __LINE__;
+if (!f_add_path || !f_fill_path || !f_move_to || !f_line_to || !f_stroke_path || !f_clip_rect) return __LINE__;
 "#
     ));
     for name in [
@@ -270,6 +327,40 @@ if (!f_release || !f_retain || !f_count || !f_create_bytes || !f_create_chars ||
         "CFStringCreateWithCharacters",
         "CFStringGetLength",
         "CFStringGetBytes",
+        "kCGColorSpaceSRGB",
+        "CGColorSpaceCreateWithName",
+        "CGColorSpaceRelease",
+        "CGBitmapContextCreate",
+        "CGBitmapContextGetData",
+        "CGBitmapContextGetBytesPerRow",
+        "CGContextRelease",
+        "CGContextSaveGState",
+        "CGContextRestoreGState",
+        "CGContextScaleCTM",
+        "CGContextTranslateCTM",
+        "CGContextSetAllowsAntialiasing",
+        "CGContextSetShouldAntialias",
+        "CGContextSetAllowsFontSmoothing",
+        "CGContextSetShouldSmoothFonts",
+        "CGContextSetAllowsFontSubpixelPositioning",
+        "CGContextSetShouldSubpixelPositionFonts",
+        "CGContextSetAllowsFontSubpixelQuantization",
+        "CGContextSetShouldSubpixelQuantizeFonts",
+        "CGColorCreateSRGB",
+        "CGColorRelease",
+        "CGPathCreateWithRoundedRect",
+        "CGPathRelease",
+        "CGContextBeginPath",
+        "CGContextSetFillColorWithColor",
+        "CGContextSetStrokeColorWithColor",
+        "CGContextSetLineWidth",
+        "CGContextFillRect",
+        "CGContextAddPath",
+        "CGContextFillPath",
+        "CGContextMoveToPoint",
+        "CGContextAddLineToPoint",
+        "CGContextStrokePath",
+        "CGContextClipToRect",
         "pthread_main_np",
         "dispatch_async_f",
         "_dispatch_main_q",
@@ -328,6 +419,8 @@ return check(class_getClassMethod(value,@selector(valueWithRect:)),"@48@0:8{CGRe
             "Foundation",
             "-framework",
             "CoreFoundation",
+            "-framework",
+            "CoreGraphics",
             "-o",
             "probe",
         ])

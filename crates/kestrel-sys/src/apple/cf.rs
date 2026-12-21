@@ -57,6 +57,10 @@ impl<T: CfType> Cf<T> {
         Ok(Self(ptr, PhantomData))
     }
 
+    pub(super) fn as_ptr(&self) -> CfNonNull {
+        self.0
+    }
+
     pub(super) fn borrow(&self) -> CfRef<'_, T> {
         CfRef(self.0, PhantomData)
     }
