@@ -112,6 +112,11 @@ impl<B: MeasureBackend> CoreMeasureInner<B> {
         }
     }
 
+    fn clear_cache(&mut self) {
+        self.fonts.clear();
+        self.lines.clear();
+    }
+
     fn cached_font(&mut self, font: UiFont) -> UiResult<Rc<CachedFont<B::Font>>> {
         let backend = &mut self.backend;
         self.fonts.get_or_try_insert(font, || {
@@ -247,6 +252,15 @@ impl CoreMeasure {
         Ok(Self {
             inner: RefCell::new(CoreMeasureInner::new(SystemMeasureBackend)),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cached_lines(&self) -> usize {
+        self.inner.borrow().lines.len()
+    }
+
+    pub(crate) fn clear_cache(&self) {
+        self.inner.borrow_mut().clear_cache();
     }
 }
 

@@ -297,7 +297,7 @@
 | crates/kestrel-sys/src/apple/app.rs | get | 3 | 풀 안에서 조회하며 alloc의 +1은 init에 이전한다. |
 | crates/kestrel-sys/src/apple/app.rs | set | 1 | arm64 객체 한 개와 void 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | set | 2 | objc_msgSend를 SDK와 대조한 객체 한 개와 void 반환 형으로 변환한다. |
-| crates/kestrel-sys/src/apple/app.rs | set | 3 | nil은 대리자 해제나 선택적 sender에만 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | set | 3 | nil은 대리자 해제, 시스템 외관 복원이나 선택적 sender에만 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | flag | 1 | arm64 BOOL 인자와 void 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | flag | 2 | objc_msgSend를 SDK와 대조한 BOOL 인자와 void 반환 형으로 변환한다. |
 | crates/kestrel-sys/src/apple/app.rs | flag | 3 | 창과 뷰의 불 속성에만 bool을 넘긴다. |
@@ -396,3 +396,23 @@
 | crates/kestrel-sys/tests/app.rs | launched | 7 | 종료 통지는 객체 인자 하나와 void 반환이다. |
 | crates/kestrel-sys/tests/app.rs | launched | 8 | 종료 통지 원형으로 주소를 변환한다. |
 | crates/kestrel-sys/tests/app.rs | launched | 9 | 실행 중인 대리자에 합성 종료 통지를 전달한다. |
+| crates/kestrel-sys/src/apple/app/control.rs | activation_policy | 1 | arm64 무인자 NSInteger 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app/control.rs | activation_policy | 2 | objc_msgSend를 SDK와 대조한 activationPolicy 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app/control.rs | activation_policy | 3 | 메인에서 살아 있는 공유 앱의 활성화 정책만 조회한다. |
+| crates/kestrel-sys/src/apple/app/control.rs | set_activation_policy | 1 | arm64 NSInteger 인자와 BOOL 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app/control.rs | set_activation_policy | 2 | objc_msgSend를 SDK와 대조한 setActivationPolicy: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app/control.rs | set_activation_policy | 3 | 메인에서 살아 있는 공유 앱에 SDK와 대조한 Regular 정책 값을 전달한다. |
+| crates/kestrel-sys/src/apple/app/control.rs | activate_app | 1 | arm64 무인자 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app/control.rs | activate_app | 2 | objc_msgSend를 SDK와 대조한 무인자 void 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app/control.rs | activate_app | 3 | 메인에서 살아 있는 공유 앱에 activate만 보낸다. |
+| crates/kestrel-sys/src/apple/app/control.rs | is_key_window | 1 | arm64 무인자 BOOL 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app/control.rs | is_key_window | 2 | objc_msgSend를 SDK와 대조한 무인자 BOOL 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app/control.rs | is_key_window | 3 | 메인에서 살아 있는 창의 isKeyWindow만 조회한다. |
+| crates/kestrel-sys/src/apple/app/control.rs | application_event | 1 | arm64 응용 프로그램 사건 생성 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app/control.rs | application_event | 2 | objc_msgSend를 SDK와 대조한 NSEvent 생성 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app/control.rs | application_event | 3 | 풀 안에서 NSEvent 클래스에 대조한 사건 상수와 nil 문맥으로 깨우기 사건을 만든다. |
+| crates/kestrel-sys/src/apple/app/control.rs | post_event | 1 | arm64 객체와 BOOL 인자 및 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app/control.rs | post_event | 2 | objc_msgSend를 SDK와 대조한 postEvent:atStart: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app/control.rs | post_event | 3 | 풀 안에서 비널 확인한 사건을 살아 있는 공유 앱의 큐에 게시한다. |
+| crates/kestrel-sys/src/apple/app/control.rs | appearance | 1 | AppKit의 영속 NSAppearanceNameDarkAqua 포인터를 읽는다. |
+| crates/kestrel-sys/src/apple/app/control.rs | appearance | 2 | AppKit의 영속 NSAppearanceNameAqua 포인터를 읽는다. |

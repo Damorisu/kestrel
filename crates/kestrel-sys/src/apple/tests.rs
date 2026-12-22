@@ -586,6 +586,21 @@ if(check(class_getInstanceMethod([NSView class],sel_registerName("display")),"v1
 if(check(class_getClassMethod([NSGraphicsContext class],sel_registerName("currentContext")),"@16@0:8"))return __LINE__;
 if(check(class_getInstanceMethod([NSGraphicsContext class],sel_registerName("CGContext")),"^{CGContext=}16@0:8"))return __LINE__;
 "#);
+    layout!(i16, "short", "s");
+    source.push_str(&format!(
+        "_Static_assert(sizeof(NSApplicationActivationPolicy)==8 && NSApplicationActivationPolicyRegular=={} && NSEventTypeApplicationDefined=={},\"control\");\n",
+        app::control::ACTIVATION_POLICY_REGULAR,
+        app::control::EVENT_TYPE_APPLICATION_DEFINED
+    ));
+    source.push_str(r#"
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("activationPolicy")),"q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("setActivationPolicy:")),"B24@0:8q16"))return __LINE__;
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("activate")),"v16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("setAppearance:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getClassMethod([NSAppearance class],sel_registerName("appearanceNamed:")),"@24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("setTitle:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("isKeyWindow")),"B16@0:8"))return __LINE__;
+"#);
     source.push_str(r#"
 Class value=[NSValue class];
 return check(class_getClassMethod(value,@selector(valueWithRect:)),"@48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")

@@ -14,23 +14,23 @@ const YELLOW: Rgba = Rgba::rgb(240, 200, 15);
 const CYAN: Rgba = Rgba::rgb(20, 180, 210);
 const INK: Rgba = Rgba::rgb(15, 15, 15);
 
-fn pt(x: f64, y: f64) -> Point {
+pub(crate) fn pt(x: f64, y: f64) -> Point {
     Point::new(x, y).unwrap()
 }
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect::new(x, y, w, h).unwrap()
 }
 
-fn size(w: f64, h: f64) -> Size {
+pub(crate) fn size(w: f64, h: f64) -> Size {
     Size::new(w, h).unwrap()
 }
 
-fn font(face: Face, size_pt: f64) -> Font {
+pub(crate) fn font(face: Face, size_pt: f64) -> Font {
     Font::new(face, size_pt).unwrap()
 }
 
-fn assert_rgba_near(actual: [u8; 4], expected: Rgba, label: &str) {
+pub(crate) fn assert_rgba_near(actual: [u8; 4], expected: Rgba, label: &str) {
     assert_eq!(actual[3], 255, "{label}: alpha {}", actual[3]);
     assert!(
         actual[0].abs_diff(expected.r) <= 1,

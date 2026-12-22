@@ -1,0 +1,936 @@
+use super::*;
+use crate::png_decode::{DecodedPng, decode_png};
+use crate::render::tests::{assert_rgba_near, font, pt, rect, size};
+use kestrel_sys::apple::Bitmap;
+use kestrel_ui::{Builder, Command, Face, Rgba};
+use std::cell::Cell;
+
+const LIGHT_BG: Rgba = Rgba::rgb(255, 255, 255);
+const DARK_BG: Rgba = Rgba::rgb(11, 11, 11);
+const GREEN: Rgba = Rgba::rgb(20, 180, 60);
+const BLUE: Rgba = Rgba::rgb(30, 110, 230);
+const RED: Rgba = Rgba::rgb(220, 40, 20);
+const INK: Rgba = Rgba::rgb(15, 15, 15);
+
+fn solid_list(s: Size, bg: Rgba) -> DisplayList {
+    let mut b = Builder::new(s).unwrap();
+    b.push(Command::Fill {
+        rect: rect(0.0, 0.0, s.w(), s.h()),
+        radius: 0.0,
+        color: bg,
+    })
+    .unwrap();
+    b.finish().unwrap()
+}
+
+fn scene_list(s: Size, dark: bool, measure: &dyn Measure) -> Result<DisplayList> {
+    let bg = if dark { DARK_BG } else { LIGHT_BG };
+    let fg = if dark { LIGHT_BG } else { INK };
+    let text_font = font(Face::System, 14.0);
+    let _ = measure.metrics(text_font, "합성 화면")?;
+    let mut b = Builder::new(s)?;
+    b.push(Command::Fill {
+        rect: rect(0.0, 0.0, s.w(), s.h()),
+        radius: 0.0,
+        color: bg,
+    })?;
+    b.push(Command::Line {
+        from: pt(10.0, 40.0),
+        to: pt(s.w() - 10.0, 40.0),
+        width: 1.0,
+        color: RED,
+    })?;
+    b.push(Command::Line {
+        from: pt(60.0, 10.0),
+        to: pt(60.0, s.h() - 10.0),
+        width: 1.0,
+        color: BLUE,
+    })?;
+    b.push(Command::Line {
+        from: pt(10.0, 100.0),
+        to: pt(120.0, 100.0),
+        width: 2.0,
+        color: GREEN,
+    })?;
+    b.push(Command::Text {
+        origin: pt(16.0, 72.0),
+        font: text_font,
+        color: fg,
+        text: "합성 화면".to_owned(),
+    })?;
+    Ok(b.finish()?)
+}
+
+fn draw_to_png(
+    controller: &Controller<FakeHost>,
+    token: &FakeToken,
+    w: u32,
+    h: u32,
+    scale: u8,
+) -> DecodedPng {
+    let mut bitmap = Bitmap::new(w, h, scale).unwrap();
+    {
+        let mut canvas = bitmap.canvas();
+        controller.draw(token, &mut canvas);
+    }
+    let bytes = bitmap.png().unwrap();
+    decode_png(&bytes).unwrap()
+}
+
+struct FakeToken;
+
+struct FakeView {
+    controller: Weak<Controller<FakeHost>>,
+    drops: Rc<Cell<usize>>,
+}
+
+impl Drop for FakeView {
+    fn drop(&mut self) {
+        self.drops.set(self.drops.get() + 1);
+    }
+}
+
+#[derive(Clone)]
+struct FakeWin(Rc<FakeView>);
+
+type RunScript = Box<dyn Fn(&FakeToken, &Rc<Controller<FakeHost>>) -> Result<()>>;
+type ShowHook = Box<dyn Fn(&FakeToken, &Rc<Controller<FakeHost>>) -> Result<()>>;
+
+struct FakeState {
+    events: Vec<String>,
+
+    initial_dark: bool,
+    is_key: bool,
+    fail_new_window: Option<&'static str>,
+    fail_title: Option<&'static str>,
+    fail_regular: bool,
+    stop_calls: usize,
+    redraw_calls: usize,
+    view_drops: Rc<Cell<usize>>,
+    script: Option<RunScript>,
+    show_hook: Option<ShowHook>,
+}
+
+impl FakeState {
+    fn new(script: impl Fn(&FakeToken, &Rc<Controller<FakeHost>>) -> Result<()> + 'static) -> Self {
+        Self {
+            events: Vec::new(),
+
+            initial_dark: false,
+            is_key: true,
+            fail_new_window: None,
+            fail_title: None,
+            fail_regular: false,
+            stop_calls: 0,
+            redraw_calls: 0,
+            view_drops: Rc::new(Cell::new(0)),
+            script: Some(Box::new(script)),
+            show_hook: None,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct FakeHost(Rc<RefCell<FakeState>>);
+
+impl FakeHost {
+    fn new(script: impl Fn(&FakeToken, &Rc<Controller<FakeHost>>) -> Result<()> + 'static) -> Self {
+        Self(Rc::new(RefCell::new(FakeState::new(script))))
+    }
+}
+
+impl Host for FakeHost {
+    type Token = FakeToken;
+    type App = ();
+    type Win = FakeWin;
+
+    fn main(&self) -> Result<Self::Token> {
+        self.0.borrow_mut().events.push("main".to_owned());
+        Ok(FakeToken)
+    }
+
+    fn pool<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.0.borrow_mut().events.push("pool_enter".to_owned());
+        let out = f();
+        self.0.borrow_mut().events.push("pool_exit".to_owned());
+        out
+    }
+
+    fn new_app(&self, _main: &Self::Token) -> Result<Self::App> {
+        self.0.borrow_mut().events.push("new_app".to_owned());
+        Ok(())
+    }
+
+    fn regular(&self, _app: &Self::App, _main: &Self::Token) -> Result<()> {
+        let mut st = self.0.borrow_mut();
+        st.events.push("regular".to_owned());
+        if st.fail_regular {
+            return Err(Error::Sys(kestrel_sys::Error::Framework(
+                "setActivationPolicy",
+            )));
+        }
+        Ok(())
+    }
+
+    fn activate(&self, _app: &Self::App, _main: &Self::Token) {
+        self.0.borrow_mut().events.push("activate".to_owned());
+    }
+
+    fn appearance(&self, _app: &Self::App, _main: &Self::Token, dark: Option<bool>) -> Result<()> {
+        let mut st = self.0.borrow_mut();
+        st.events.push(format!("appearance:{dark:?}"));
+        if let Some(forced) = dark {
+            st.initial_dark = forced;
+        }
+        Ok(())
+    }
+
+    fn stop(&self, _app: &Self::App, _main: &Self::Token) -> Result<()> {
+        let mut st = self.0.borrow_mut();
+        st.stop_calls += 1;
+        st.events.push("stop".to_owned());
+        Ok(())
+    }
+
+    fn run_app(
+        &self,
+        _app: &Self::App,
+        main: &Self::Token,
+        controller: Rc<Controller<Self>>,
+    ) -> Result<()> {
+        let script = {
+            let mut st = self.0.borrow_mut();
+            st.events.push("run_app".to_owned());
+            st.script.take()
+        };
+        if let Some(run_script) = script {
+            run_script(main, &controller)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn new_window(
+        &self,
+        main: &Self::Token,
+        initial: SysSize,
+        _min: SysSize,
+        controller: Weak<Controller<Self>>,
+    ) -> Result<Self::Win> {
+        let (fail, dark, drops) = {
+            let mut st = self.0.borrow_mut();
+            st.events.push("new_window".to_owned());
+            (
+                st.fail_new_window,
+                st.initial_dark,
+                Rc::clone(&st.view_drops),
+            )
+        };
+        if let Some(call) = fail {
+            return Err(Error::Sys(kestrel_sys::Error::Framework(call)));
+        }
+        let view = Rc::new(FakeView { controller, drops });
+        if let Some(ctrl) = view.controller.upgrade() {
+            ctrl.changed(main, initial, 1.0, dark);
+        }
+        Ok(FakeWin(view))
+    }
+
+    fn set_title(&self, _win: &Self::Win, _main: &Self::Token, title: &str) -> Result<()> {
+        let mut st = self.0.borrow_mut();
+        st.events.push(format!("title:{title}"));
+        if let Some(call) = st.fail_title {
+            return Err(Error::Sys(kestrel_sys::Error::Framework(call)));
+        }
+        Ok(())
+    }
+
+    fn show_window(&self, win: &Self::Win, main: &Self::Token) -> Result<()> {
+        let hook = {
+            let mut st = self.0.borrow_mut();
+            st.events.push("show".to_owned());
+            st.show_hook.take()
+        };
+        if let Some(hook) = hook
+            && let Some(ctrl) = win.0.controller.upgrade()
+        {
+            hook(main, &ctrl)?;
+        }
+        Ok(())
+    }
+
+    fn is_key(&self, _win: &Self::Win, _main: &Self::Token) -> bool {
+        let mut st = self.0.borrow_mut();
+        st.events.push("is_key".to_owned());
+        st.is_key
+    }
+
+    fn redraw(&self, _win: &Self::Win, _main: &Self::Token) {
+        let mut st = self.0.borrow_mut();
+        st.redraw_calls += 1;
+        st.events.push("redraw".to_owned());
+    }
+}
+
+struct RecordingClient {
+    calls: Rc<RefCell<Vec<(Size, bool)>>>,
+    snapshots: Rc<RefCell<Vec<String>>>,
+    drops: Rc<Cell<usize>>,
+}
+
+impl Client for RecordingClient {
+    fn frame(&self, size: Size, dark: bool, measure: &dyn Measure) -> Result<DisplayList> {
+        self.calls.borrow_mut().push((size, dark));
+        let list = scene_list(size, dark, measure)?;
+        self.snapshots.borrow_mut().push(list.snapshot());
+        Ok(list)
+    }
+}
+
+impl Drop for RecordingClient {
+    fn drop(&mut self) {
+        self.drops.set(self.drops.get() + 1);
+    }
+}
+
+#[test]
+fn fake_delegate_handles_launch_and_terminate_once_and_ignores_draw_after_terminate() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let snapshots = Rc::new(RefCell::new(Vec::new()));
+    let client_drops = Rc::new(Cell::new(0));
+    let client = Box::new(RecordingClient {
+        calls: Rc::clone(&calls),
+        snapshots: Rc::clone(&snapshots),
+        drops: Rc::clone(&client_drops),
+    });
+
+    let calls_script = Rc::clone(&calls);
+    let host = FakeHost::new(move |token, ctrl| {
+        let _ = draw_to_png(ctrl, token, 320, 240, 1);
+        assert!(calls_script.borrow().is_empty());
+
+        ctrl.launched(token);
+        ctrl.launched(token);
+        assert!(ctrl.quit_on_close());
+
+        let _ = draw_to_png(ctrl, token, 320, 240, 1);
+        assert_eq!(calls_script.borrow().len(), 1);
+
+        ctrl.terminating();
+        ctrl.terminating();
+        ctrl.launched(token);
+        ctrl.changed(
+            token,
+            SysSize {
+                width: 400.0,
+                height: 300.0,
+            },
+            2.0,
+            true,
+        );
+        let _ = draw_to_png(ctrl, token, 320, 240, 1);
+        assert_eq!(calls_script.borrow().len(), 1);
+        Ok(())
+    });
+
+    let options = WindowOptions {
+        initial: size(320.0, 240.0),
+        min: size(200.0, 200.0),
+        dark: Some(false),
+    };
+    run_with(host.clone(), options, client).unwrap();
+
+    assert_eq!(snapshots.borrow().len(), 1);
+    let st = host.0.borrow();
+    assert_eq!(
+        st.events,
+        [
+            "main",
+            "pool_enter",
+            "new_app",
+            "regular",
+            "appearance:Some(false)",
+            "run_app",
+            "new_window",
+            "title:Kestrel",
+            "show",
+            "is_key",
+            "activate",
+            "pool_exit",
+        ]
+    );
+    assert_eq!(st.redraw_calls, 0);
+    assert_eq!(st.stop_calls, 0);
+    assert_eq!(client_drops.get(), 1);
+    assert_eq!(st.view_drops.get(), 1);
+}
+
+struct NoFrame;
+impl Client for NoFrame {
+    fn frame(&self, _: Size, _: bool, _: &dyn Measure) -> Result<DisplayList> {
+        unreachable!()
+    }
+}
+#[test]
+fn foreground_startup_order_calls_regular_and_activate_and_reshows_when_not_key() {
+    for is_key in [true, false] {
+        let client = Box::new(NoFrame);
+        let host = FakeHost::new(|token, ctrl| {
+            ctrl.launched(token);
+            ctrl.terminating();
+            Ok(())
+        });
+        host.0.borrow_mut().is_key = is_key;
+
+        let options = WindowOptions {
+            initial: size(320.0, 240.0),
+            min: size(200.0, 200.0),
+            dark: None,
+        };
+        run_with(host.clone(), options, client).unwrap();
+
+        let mut expected = vec![
+            "main",
+            "pool_enter",
+            "new_app",
+            "regular",
+            "appearance:None",
+            "run_app",
+            "new_window",
+            "title:Kestrel",
+            "show",
+            "is_key",
+            "activate",
+        ];
+        if !is_key {
+            expected.push("show");
+        }
+        expected.push("pool_exit");
+        assert_eq!(host.0.borrow().events, expected, "is_key={is_key}");
+    }
+
+    let host_fail = FakeHost::new(|_, _| Ok(()));
+    host_fail.0.borrow_mut().fail_regular = true;
+    let client = Box::new(NoFrame);
+    let err = run_with(
+        host_fail,
+        WindowOptions {
+            initial: size(320.0, 240.0),
+            min: size(200.0, 200.0),
+            dark: None,
+        },
+        client,
+    );
+    assert_eq!(
+        err,
+        Err(Error::Sys(kestrel_sys::Error::Framework(
+            "setActivationPolicy"
+        )))
+    );
+}
+
+#[test]
+fn repeated_draw_in_same_state_produces_identical_pixels_and_frame_args() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let snapshots = Rc::new(RefCell::new(Vec::new()));
+    let client_drops = Rc::new(Cell::new(0));
+    let client = Box::new(RecordingClient {
+        calls: Rc::clone(&calls),
+        snapshots: Rc::clone(&snapshots),
+        drops: Rc::clone(&client_drops),
+    });
+
+    let first_png = Rc::new(RefCell::new(None));
+    let second_png = Rc::new(RefCell::new(None));
+    let first_slot = Rc::clone(&first_png);
+    let second_slot = Rc::clone(&second_png);
+
+    let host = FakeHost::new(move |token, ctrl| {
+        ctrl.launched(token);
+        *first_slot.borrow_mut() = Some(draw_to_png(ctrl, token, 320, 240, 1));
+        *second_slot.borrow_mut() = Some(draw_to_png(ctrl, token, 320, 240, 1));
+        ctrl.terminating();
+        Ok(())
+    });
+
+    let options = WindowOptions {
+        initial: size(320.0, 240.0),
+        min: size(200.0, 200.0),
+        dark: Some(true),
+    };
+    run_with(host, options, client).unwrap();
+
+    assert_eq!(client_drops.get(), 1);
+    let recorded = calls.borrow();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[0], (size(320.0, 240.0), true));
+    assert_eq!(recorded[0], recorded[1]);
+    assert_eq!(snapshots.borrow()[0], snapshots.borrow()[1]);
+
+    let a = first_png.borrow();
+    let b = second_png.borrow();
+    let a = a.as_ref().unwrap();
+    let b = b.as_ref().unwrap();
+    assert_eq!((a.width, a.height), (320, 240));
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    assert_eq!(a.rgba, b.rgba);
+}
+
+#[test]
+fn scale_change_preserves_pt_layout_and_updates_one_pixel_line_width() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let snapshots = Rc::new(RefCell::new(Vec::new()));
+    let client_drops = Rc::new(Cell::new(0));
+    let client = Box::new(RecordingClient {
+        calls: Rc::clone(&calls),
+        snapshots: Rc::clone(&snapshots),
+        drops: Rc::clone(&client_drops),
+    });
+
+    let png_1x = Rc::new(RefCell::new(None));
+    let png_2x = Rc::new(RefCell::new(None));
+    let slot_1x = Rc::clone(&png_1x);
+    let slot_2x = Rc::clone(&png_2x);
+
+    let host = FakeHost::new(move |token, ctrl| {
+        ctrl.launched(token);
+        *slot_1x.borrow_mut() = Some(draw_to_png(ctrl, token, 320, 240, 1));
+        assert!(ctrl.renderer.borrow().cached_lines() > 0);
+        assert!(ctrl.measure.cached_lines() > 0);
+
+        ctrl.changed(
+            token,
+            SysSize {
+                width: 320.0,
+                height: 240.0,
+            },
+            1.0,
+            false,
+        );
+        ctrl.changed(
+            token,
+            SysSize {
+                width: 0.0,
+                height: 240.0,
+            },
+            2.0,
+            false,
+        );
+        ctrl.changed(
+            token,
+            SysSize {
+                width: 320.0,
+                height: 240.0,
+            },
+            0.0,
+            false,
+        );
+        ctrl.changed(
+            token,
+            SysSize {
+                width: 320.0,
+                height: 240.0,
+            },
+            2.0,
+            false,
+        );
+        assert_eq!(ctrl.renderer.borrow().cached_lines(), 0);
+        assert_eq!(ctrl.measure.cached_lines(), 0);
+        *slot_2x.borrow_mut() = Some(draw_to_png(ctrl, token, 320, 240, 2));
+
+        ctrl.changed(
+            token,
+            SysSize {
+                width: 320.0,
+                height: 240.0,
+            },
+            2.0,
+            true,
+        );
+        let dark_png = draw_to_png(ctrl, token, 320, 240, 2);
+        assert_rgba_near(dark_png.pixel(10, 10).unwrap(), DARK_BG, "dark-bg");
+
+        ctrl.changed(
+            token,
+            SysSize {
+                width: 360.0,
+                height: 260.0,
+            },
+            2.0,
+            true,
+        );
+        let resized = draw_to_png(ctrl, token, 360, 260, 2);
+        assert_eq!((resized.width, resized.height), (720, 520));
+
+        ctrl.terminating();
+        Ok(())
+    });
+
+    let options = WindowOptions {
+        initial: size(320.0, 240.0),
+        min: size(200.0, 200.0),
+        dark: Some(false),
+    };
+    run_with(host.clone(), options, client).unwrap();
+
+    assert_eq!(client_drops.get(), 1);
+    assert_eq!(host.0.borrow().redraw_calls, 3);
+    assert_eq!(calls.borrow()[0], (size(320.0, 240.0), false));
+    assert_eq!(calls.borrow()[1], (size(320.0, 240.0), false));
+    assert_eq!(calls.borrow()[2], (size(320.0, 240.0), true));
+    assert_eq!(calls.borrow()[3], (size(360.0, 260.0), true));
+    assert_eq!(snapshots.borrow()[0], snapshots.borrow()[1]);
+
+    let d1 = png_1x.borrow();
+    let d1 = d1.as_ref().unwrap();
+    assert_eq!((d1.width, d1.height), (320, 240));
+    assert_rgba_near(d1.pixel(100, 39).unwrap(), LIGHT_BG, "1x above hline");
+    assert_rgba_near(d1.pixel(100, 40).unwrap(), RED, "1x on hline");
+    assert_rgba_near(d1.pixel(100, 41).unwrap(), LIGHT_BG, "1x below hline");
+    assert_rgba_near(d1.pixel(59, 150).unwrap(), LIGHT_BG, "1x left vline");
+    assert_rgba_near(d1.pixel(60, 150).unwrap(), BLUE, "1x on vline");
+    assert_rgba_near(d1.pixel(61, 150).unwrap(), LIGHT_BG, "1x right vline");
+
+    let d2 = png_2x.borrow();
+    let d2 = d2.as_ref().unwrap();
+    assert_eq!((d2.width, d2.height), (640, 480));
+    assert_rgba_near(d2.pixel(200, 79).unwrap(), LIGHT_BG, "2x above hline");
+    assert_rgba_near(d2.pixel(200, 80).unwrap(), RED, "2x on hline (1px)");
+    assert_rgba_near(d2.pixel(200, 81).unwrap(), LIGHT_BG, "2x below hline");
+    assert_rgba_near(d2.pixel(119, 300).unwrap(), LIGHT_BG, "2x left vline");
+    assert_rgba_near(d2.pixel(120, 300).unwrap(), BLUE, "2x on vline (1px)");
+    assert_rgba_near(d2.pixel(121, 300).unwrap(), LIGHT_BG, "2x right vline");
+    assert_rgba_near(d2.pixel(100, 198).unwrap(), GREEN, "2x thick line top");
+    assert_rgba_near(d2.pixel(100, 201).unwrap(), GREEN, "2x thick line bottom");
+}
+
+enum ScriptStep {
+    Ok(Rgba),
+    WrongSize,
+    InvalidBackground,
+    Err(Error),
+}
+
+struct ScriptedClient {
+    steps: RefCell<Vec<ScriptStep>>,
+    drops: Rc<Cell<usize>>,
+}
+
+impl ScriptedClient {
+    fn new(steps: Vec<ScriptStep>, drops: Rc<Cell<usize>>) -> Box<Self> {
+        let mut reversed = steps;
+        reversed.reverse();
+        Box::new(Self {
+            steps: RefCell::new(reversed),
+            drops,
+        })
+    }
+}
+
+impl Client for ScriptedClient {
+    fn frame(&self, s: Size, _dark: bool, _measure: &dyn Measure) -> Result<DisplayList> {
+        let step = self
+            .steps
+            .borrow_mut()
+            .pop()
+            .unwrap_or(ScriptStep::Err(Error::Invalid("exhausted")));
+        match step {
+            ScriptStep::Ok(bg) => Ok(solid_list(s, bg)),
+            ScriptStep::WrongSize => Ok(solid_list(size(s.w() + 10.0, s.h()), RED)),
+            ScriptStep::InvalidBackground => Ok(Builder::new(s)?.finish()?),
+            ScriptStep::Err(err) => Err(err),
+        }
+    }
+}
+
+impl Drop for ScriptedClient {
+    fn drop(&mut self) {
+        self.drops.set(self.drops.get() + 1);
+    }
+}
+
+#[test]
+fn startup_failures_stop_loop_and_return_error() {
+    for (initial, min) in [
+        (size(200.0, 200.0), size(200.0, 0.0)),
+        (size(199.0, 200.0), size(200.0, 200.0)),
+        (size(200.0, 199.0), size(200.0, 200.0)),
+        (size(0.0, 200.0), size(0.0, 200.0)),
+        (size(200.0, 200.0), size(0.0, 200.0)),
+    ] {
+        let drops = Rc::new(Cell::new(0));
+        let host = FakeHost::new(|token, ctrl| {
+            ctrl.launched(token);
+            Ok(())
+        });
+        let err = run_with(
+            host.clone(),
+            WindowOptions {
+                initial,
+                min,
+                dark: None,
+            },
+            ScriptedClient::new(vec![], Rc::clone(&drops)),
+        );
+        assert_eq!(err, Err(Error::Invalid("window size")));
+        assert_eq!(host.0.borrow().stop_calls, 1);
+        assert_eq!(drops.get(), 1);
+        assert_eq!(host.0.borrow().view_drops.get(), 0);
+    }
+
+    let drops = Rc::new(Cell::new(0));
+    let host_win = FakeHost::new(|token, ctrl| {
+        ctrl.launched(token);
+        Ok(())
+    });
+    host_win.0.borrow_mut().fail_new_window = Some("makeFirstResponder");
+    let err = run_with(
+        host_win.clone(),
+        WindowOptions {
+            initial: size(320.0, 240.0),
+            min: size(200.0, 200.0),
+            dark: None,
+        },
+        ScriptedClient::new(vec![], Rc::clone(&drops)),
+    );
+    assert_eq!(
+        err,
+        Err(Error::Sys(kestrel_sys::Error::Framework(
+            "makeFirstResponder"
+        )))
+    );
+    assert_eq!(host_win.0.borrow().stop_calls, 1);
+    assert_eq!(drops.get(), 1);
+
+    let drops = Rc::new(Cell::new(0));
+    let host_title = FakeHost::new(|token, ctrl| {
+        ctrl.launched(token);
+        Ok(())
+    });
+    host_title.0.borrow_mut().fail_title = Some("setTitle");
+    let err = run_with(
+        host_title.clone(),
+        WindowOptions {
+            initial: size(320.0, 240.0),
+            min: size(200.0, 200.0),
+            dark: None,
+        },
+        ScriptedClient::new(vec![], Rc::clone(&drops)),
+    );
+    assert_eq!(
+        err,
+        Err(Error::Sys(kestrel_sys::Error::Framework("setTitle")))
+    );
+    assert_eq!(host_title.0.borrow().stop_calls, 1);
+    assert_eq!(drops.get(), 1);
+    assert_eq!(host_title.0.borrow().view_drops.get(), 1);
+
+    for (step, expected) in [
+        (
+            ScriptStep::Err(Error::Invalid("first frame")),
+            Error::Invalid("first frame"),
+        ),
+        (ScriptStep::WrongSize, Error::Invalid("display list size")),
+        (ScriptStep::InvalidBackground, Error::Invalid("background")),
+    ] {
+        let drops = Rc::new(Cell::new(0));
+        let host = FakeHost::new(|token, ctrl| {
+            ctrl.launched(token);
+            let _ = draw_to_png(ctrl, token, 320, 240, 1);
+            Ok(())
+        });
+        let err = run_with(
+            host.clone(),
+            WindowOptions {
+                initial: size(320.0, 240.0),
+                min: size(200.0, 200.0),
+                dark: None,
+            },
+            ScriptedClient::new(vec![step], Rc::clone(&drops)),
+        );
+        assert_eq!(err, Err(expected));
+        assert_eq!(host.0.borrow().stop_calls, 1);
+        assert_eq!(drops.get(), 1);
+        assert_eq!(host.0.borrow().view_drops.get(), 1);
+    }
+
+    let drops = Rc::new(Cell::new(0));
+    let host_sync = FakeHost::new(|token, ctrl| {
+        ctrl.launched(token);
+        Ok(())
+    });
+    host_sync.0.borrow_mut().show_hook = Some(Box::new(|token, ctrl| {
+        let _ = draw_to_png(ctrl, token, 320, 240, 1);
+        Err(Error::Sys(kestrel_sys::Error::Framework("show")))
+    }));
+    let err = run_with(
+        host_sync.clone(),
+        WindowOptions {
+            initial: size(320.0, 240.0),
+            min: size(200.0, 200.0),
+            dark: None,
+        },
+        ScriptedClient::new(
+            vec![ScriptStep::Err(Error::Invalid("sync first draw"))],
+            Rc::clone(&drops),
+        ),
+    );
+    assert_eq!(err, Err(Error::Invalid("sync first draw")));
+    assert_eq!(host_sync.0.borrow().stop_calls, 1);
+    assert!(!host_sync.0.borrow().events.iter().any(|e| e == "activate"));
+    assert_eq!(drops.get(), 1);
+    assert_eq!(host_sync.0.borrow().view_drops.get(), 1);
+}
+
+#[test]
+fn subsequent_frame_and_draw_failures_redraw_last_successful_list() {
+    let drops = Rc::new(Cell::new(0));
+    let client = ScriptedClient::new(
+        vec![
+            ScriptStep::Ok(GREEN),
+            ScriptStep::Err(Error::Invalid("transient")),
+            ScriptStep::WrongSize,
+            ScriptStep::InvalidBackground,
+            ScriptStep::Ok(BLUE),
+        ],
+        Rc::clone(&drops),
+    );
+
+    let frames = Rc::new(RefCell::new(Vec::new()));
+    let frames_script = Rc::clone(&frames);
+    let host = FakeHost::new(move |token, ctrl| {
+        ctrl.launched(token);
+        for _ in 0..5 {
+            frames_script
+                .borrow_mut()
+                .push(draw_to_png(ctrl, token, 320, 240, 1));
+        }
+        ctrl.terminating();
+        Ok(())
+    });
+
+    let options = WindowOptions {
+        initial: size(320.0, 240.0),
+        min: size(200.0, 200.0),
+        dark: None,
+    };
+    run_with(host.clone(), options, client).unwrap();
+
+    assert_eq!(host.0.borrow().stop_calls, 0);
+    assert_eq!(drops.get(), 1);
+    let frames = frames.borrow();
+    assert_eq!(frames.len(), 5);
+    assert_rgba_near(frames[0].pixel(160, 120).unwrap(), GREEN, "initial green");
+    assert_rgba_near(frames[1].pixel(160, 120).unwrap(), GREEN, "after frame err");
+    assert_rgba_near(frames[2].pixel(160, 120).unwrap(), GREEN, "after size err");
+    assert_rgba_near(frames[3].pixel(160, 120).unwrap(), GREEN, "after draw err");
+    assert_rgba_near(frames[4].pixel(160, 120).unwrap(), BLUE, "recovered blue");
+    assert_eq!(frames[0].rgba, frames[1].rgba);
+    assert_eq!(frames[0].rgba, frames[2].rgba);
+    assert_eq!(frames[0].rgba, frames[3].rgba);
+}
+
+#[test]
+fn client_and_view_drop_exactly_once_without_reference_cycles() {
+    let client_drops = Rc::new(Cell::new(0));
+    let client_drops_check = Rc::clone(&client_drops);
+    let view_drops_in_script = Rc::new(RefCell::new(None::<Rc<Cell<usize>>>));
+    let view_drops_slot = Rc::clone(&view_drops_in_script);
+
+    let host = FakeHost::new(move |token, ctrl| {
+        ctrl.launched(token);
+        let _ = draw_to_png(ctrl, token, 320, 240, 1);
+        assert_eq!(client_drops_check.get(), 0);
+        let view_drops = view_drops_slot.borrow().as_ref().unwrap().clone();
+        assert_eq!(view_drops.get(), 0);
+
+        ctrl.terminating();
+        assert_eq!(client_drops_check.get(), 1);
+        assert_eq!(view_drops.get(), 1);
+        Ok(())
+    });
+    *view_drops_in_script.borrow_mut() = Some(Rc::clone(&host.0.borrow().view_drops));
+
+    let client = ScriptedClient::new(vec![ScriptStep::Ok(GREEN)], Rc::clone(&client_drops));
+    run_with(
+        host.clone(),
+        WindowOptions {
+            initial: size(320.0, 240.0),
+            min: size(200.0, 200.0),
+            dark: None,
+        },
+        client,
+    )
+    .unwrap();
+
+    assert_eq!(client_drops.get(), 1);
+    assert_eq!(host.0.borrow().view_drops.get(), 1);
+
+    struct ReentrantTerminateClient {
+        controller: Rc<RefCell<Option<Weak<Controller<FakeHost>>>>>,
+        drops: Rc<Cell<usize>>,
+    }
+
+    impl Client for ReentrantTerminateClient {
+        fn frame(&self, s: Size, _dark: bool, _measure: &dyn Measure) -> Result<DisplayList> {
+            if let Some(ctrl) = self.controller.borrow().as_ref().and_then(Weak::upgrade) {
+                ctrl.terminating();
+            }
+            Ok(solid_list(s, RED))
+        }
+    }
+
+    impl Drop for ReentrantTerminateClient {
+        fn drop(&mut self) {
+            self.drops.set(self.drops.get() + 1);
+        }
+    }
+
+    let reentrant_drops = Rc::new(Cell::new(0));
+    let ctrl_slot = Rc::new(RefCell::new(None));
+    let ctrl_slot_script = Rc::clone(&ctrl_slot);
+    let host_reentrant = FakeHost::new(move |token, ctrl| {
+        *ctrl_slot_script.borrow_mut() = Some(Rc::downgrade(ctrl));
+        ctrl.launched(token);
+        let decoded = draw_to_png(ctrl, token, 320, 240, 1);
+        assert_eq!(decoded.pixel(160, 120), Some([0, 0, 0, 0]));
+        Ok(())
+    });
+    run_with(
+        host_reentrant.clone(),
+        WindowOptions {
+            initial: size(320.0, 240.0),
+            min: size(200.0, 200.0),
+            dark: None,
+        },
+        Box::new(ReentrantTerminateClient {
+            controller: ctrl_slot,
+            drops: Rc::clone(&reentrant_drops),
+        }),
+    )
+    .unwrap();
+    assert_eq!(reentrant_drops.get(), 1);
+    assert_eq!(host_reentrant.0.borrow().view_drops.get(), 1);
+}
+
+#[test]
+fn equal_minimum_reaches_show_and_propagates_failure() {
+    let host = FakeHost::new(|token, ctrl| {
+        ctrl.launched(token);
+        Ok(())
+    });
+    host.0.borrow_mut().show_hook = Some(Box::new(|_, _| Err(Error::Invalid("show"))));
+    let min = size(200.0, 200.0);
+    let result = run_with(
+        host.clone(),
+        WindowOptions {
+            initial: min,
+            min,
+            dark: None,
+        },
+        Box::new(NoFrame),
+    );
+    assert_eq!(result, Err(Error::Invalid("show")));
+    assert_eq!(host.0.borrow().stop_calls, 1);
+    assert_eq!(host.0.borrow().view_drops.get(), 1);
+}

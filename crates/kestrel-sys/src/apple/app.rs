@@ -156,6 +156,12 @@ extern "C" fn terminating(this: Id, _: Id, _: Raw) {
     callback(|| {
         let main = main_thread();
         if let Some(handler) = unsafe { state::<Handler>(this) } {
+            if let Ok(cls) = class(c"NSApplication")
+                && let Some(app) = Id::new(get(cls, c"sharedApplication"))
+                && get(app, c"delegate") == this.as_ptr()
+            {
+                set(app, c"setDelegate:", ptr::null_mut());
+            }
             handler.terminating(&main)
         }
     })
@@ -378,5 +384,6 @@ impl Window {
         pool(|_| flag(self.view.0, c"setNeedsDisplay:", true))
     }
 }
+pub(super) mod control;
 #[cfg(test)]
 mod tests;

@@ -22,6 +22,7 @@
 - 메인에서 Main 획득과 풀 생성을 마친 뒤 sharedApplication, 필요하면 Regular 설정, 대리자 설치, run 순이다. 시작 통지에서 창 하나와 flipped 뷰를 만들고 첫 응답자·키 창을 확인한 뒤 activate한다. 앱·창·뷰는 강한 참조 순환을 만들지 않는다.
 - effectiveAppearance에서 Aqua·DarkAqua를 판정한다. viewDidChangeEffectiveAppearance와 viewDidChangeBackingProperties, 크기 변경 때 외관·배율·영역을 갱신하고 캐시를 비운 뒤 setNeedsDisplay를 요청한다. 부분 갱신도 전체 콘텐츠 크기로 배치한다.
 - 마지막 창을 닫으면 종료한다. applicationWillTerminate에서 새 작업을 막고 대리자 연결·보류 작업을 정리한다. terminate가 main으로 돌아온다고 가정하지 않는다. 화면 밖 실행은 앱·창·사건 고리를 만들지 않는다.
+- 경계: 초기·최소 크기가 0 이하이거나 초기 크기가 최소보다 작으면 Invalid이며, `frame`이 넘긴 크기와 다른 목록을 돌려주면 Invalid로 실패 처리한다. `frame`이나 그리기가 실패했을 때 앞서 성공한 목록이 있으면 그것을 다시 그리고, 첫 성공 전 실패나 창 생성·제목·표시 실패는 오류를 보관하고 `stop`으로 고리를 멈춰 `run`이 그 오류를 돌려준다. 중복 시작·종료 통지와 종료 뒤의 변경·그리기는 무시한다.
 - 완료 조건은 가짜 대리자에서 시작·종료 각 1회, 반복 draw에 상태 변화 없음, 배율 변경 후 같은 pt 배치와 새 선 폭, 실패한 시작의 오류 전달이다. 실창 활성화·닫기는 ⑭에서 확인한다.
 
 ## ⑬ 사건 변환·한글 IME
