@@ -5,5 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[dependencies]
+kestrel-base = { path = "../crates/kestrel-base" }
+kestrel-macos = { path = "../crates/kestrel-macos" }
+kestrel-sys = { path = "../crates/kestrel-sys" }
+kestrel-ui = { path = "../crates/kestrel-ui" }
+
 [lints]
 workspace = true

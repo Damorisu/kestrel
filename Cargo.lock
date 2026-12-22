@@ -5,6 +5,12 @@ version = 4
 [[package]]
 name = "kestrel"
 version = "0.0.0"
+dependencies = [
+ "kestrel-base",
+ "kestrel-macos",
+ "kestrel-sys",
+ "kestrel-ui",
+]
 
 [[package]]
 name = "kestrel-base"
