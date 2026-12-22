@@ -1,26 +1,40 @@
 mod display;
+mod divider;
 mod edit;
 mod event;
+mod field;
 mod geometry;
 mod layout;
 mod measure;
+mod scroll;
+mod tabs;
+mod target;
 mod text;
 mod theme;
+mod tree;
+mod widget;
 
 pub use display::{
     Builder, Command, DisplayList, MAX_CLIP_DEPTH, MAX_COMMANDS, MAX_TEXT_BYTES,
     MAX_TOTAL_TEXT_BYTES,
 };
+pub use divider::Divider;
 pub use edit::{Edit, EditState};
 pub use event::{
     Event, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerButton, PointerEvent, PointerKind,
     ScrollPhase, ScrollUnit, WheelEvent,
 };
+pub use field::{Field, FieldView};
 pub use geometry::{Point, Rect, Size};
 pub use layout::{Axis, Node, layout};
 pub use measure::{Face, Fixed, Font, MAX_FONT_PT, MIN_FONT_PT, Measure, Metrics};
-pub use text::visible;
+pub use scroll::Scroll;
+pub use tabs::Tabs;
+pub use target::{Capture, Target, Targets};
+pub use text::{single_line, visible};
 pub use theme::{Mode, Role, Theme, contrast};
+pub use tree::{Row, Tree};
+pub use widget::{Action, Button, Label, Widget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {

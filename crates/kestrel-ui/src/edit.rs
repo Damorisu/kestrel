@@ -16,6 +16,7 @@ pub enum Edit {
     Unmark,
     Cancel,
     Select(Range<usize>),
+    Extend(usize),
     Left {
         shift: bool,
     },
@@ -68,6 +69,10 @@ impl EditState {
         self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
     }
 
+    pub const fn cursor(&self) -> usize {
+        self.cursor
+    }
+
     pub fn marked(&self) -> Option<Range<usize>> {
         self.marked.clone()
     }
@@ -100,6 +105,14 @@ impl EditState {
                 self.clear_mark();
                 self.anchor = range.start;
                 self.cursor = range.end;
+                Ok(())
+            }
+            Edit::Extend(cursor) => {
+                if !is_grapheme_range(&self.text, &(cursor..cursor)) {
+                    return Err(Error::Invalid("selection range"));
+                }
+                self.clear_mark();
+                self.cursor = cursor;
                 Ok(())
             }
             Edit::Left { shift } => {

@@ -2,7 +2,7 @@
 
 - `m2.md` 1장을 따른다. 실행 의존은 kestrel-text 하나다. 플랫폼 형과 실제 글꼴 이름을 모른다.
 - Result<T>의 Error는 Invalid(수치·범위·중복 ID·구조), Limit(한도), Measure(조판 실패)다. 변경에 실패하면 직전 상태를 보존한다. Id는 화면 안에서 고유하고 프레임 사이에 안정적인 u64다.
-- ⑱부터 화면에 그리는 위젯은 공통으로 `Widget::event(&mut self, &Event, &dyn Measure) -> Result<Option<Action>>`, `paint(&self, Rect, &Theme, &dyn Measure, &mut Builder) -> Result<()>`를 쓴다. Action은 활성화·선택·펼침·편집·너비 변경을 대상 Id와 값으로 돌려준다. 그리기는 상태를 바꾸지 않는다.
+- ⑱부터 화면에 그리는 위젯은 공통으로 `Widget::event(&mut self, &Event, Rect, &dyn Measure) -> Result<Option<Action>>`, `paint(&self, Rect, &Theme, &dyn Measure, &mut Builder) -> Result<()>`를 쓴다. 두 함수는 같은 영역을 받고 위젯은 영역을 간직하지 않는다. Action은 활성화·선택·펼침·편집·너비 변경을 대상 Id와 값으로 돌려준다. 그리기는 상태를 바꾸지 않는다.
 
 ## ⑧ 좌표·측정·표시 목록
 
@@ -36,9 +36,9 @@ UTF-8, BOM 없이 LF로 끝낸다. 첫 줄은 `display 1 w h`다. 명령마다 �
 ## ⑫ 사건·조합 상태
 
 - Event는 Key(키·누름/뗌·반복·수정 키), Modifiers, Pointer(Down·Move·Drag·Up·Cancel, 위치·버튼·클릭 수), Wheel(위치·두 축·단위·접촉·관성), Edit, Focus, Command다. 수정 키는 Command·Shift·Option·Control을 독립 비트로 둔다.
-- `EditState::new(&str) -> Result<Self>`, `apply(&mut self, Edit) -> Result<()>`, `text(&self) -> &str`, `selection(&self) -> Range<usize>`, `marked(&self) -> Option<Range<usize>>`. 초기 커서는 끝이다. 임시 글을 포함한 한 줄 전체가 64 KiB까지다. 줄 구분자 U+2028·2029와 ⑧의 무해화 대상은 편집 단계에서 거부한다.
+- `EditState::new(&str) -> Result<Self>`, `apply(&mut self, Edit) -> Result<()>`, `text(&self) -> &str`, `selection(&self) -> Range<usize>`, `cursor(&self) -> usize`, `marked(&self) -> Option<Range<usize>>`. 초기 커서는 끝이다. 임시 글을 포함한 한 줄 전체가 64 KiB까지다. 줄 구분자 U+2028·2029와 ⑧의 무해화 대상은 편집 단계에서 거부한다.
 - Edit의 Mark(글, 상대 선택, 선택적 교체 범위)와 Insert(글, 선택적 교체 범위)는 명시한 범위, 현재 조합, 선택 순으로 대상을 정한다. 범위는 반열린 UTF-8 바이트다. 입력·결과 양쪽에서 문자소 경계를 확인한다. Mark는 새 글 시작에 상대 선택을 더하고 빈 조합은 표시를 푼다. Insert는 삽입 끝에 커서를 두고 조합을 푼다.
-- Unmark는 글을 그대로 확정한다. Cancel은 첫 Mark 전 글과 선택을 되돌린다. Select·Left·Right·Backspace·Delete는 확정 뒤 문자소 단위로 움직인다. 선택이 있으면 삭제는 선택부터 지운다. Shift 이동은 기준점을 유지한다.
+- Unmark는 글을 그대로 확정한다. Cancel은 첫 Mark 전 글과 선택을 되돌린다. Select·Left·Right·Backspace·Delete는 확정 뒤 문자소 단위로 움직인다. 선택이 있으면 삭제는 선택부터 지운다. Shift 이동은 기준점을 유지한다. Extend(위치)는 기준점을 두고 커서만 그 위치로 옮긴다.
 - 경계: Key는 숨은 문자를 거부하는 Char와 13개 Named(Enter·Escape·Tab·Backspace·Delete·화살표 넷·Home·End·PageUp·PageDown)로 나누고 뗌의 반복을 거부한다. Pointer는 Down·Drag·Up에 버튼(Down은 클릭 수 1 이상), Move·Cancel에 버튼 없음·클릭 수 0을 요구하고 Wheel은 비유한 델타를 거부한다. 비조합 중 Unmark·Cancel은 변화 없이 성공하고, 선택 중 일반 좌우 이동은 끝으로 접히며, 삭제 뒤 인접 문자소가 합쳐져 커서가 경계 밖이면 상태를 보존한 채 Invalid다.
 - 완료 조건은 `ㅎ → 하 → 한` 갱신 뒤 확정이 한 글자, 선택 교체 후 취소가 원문, 빈 조합 뒤 marked가 None인 것이다. NFD·ZWJ·결합 문자 삭제, 잘못된 상대 선택·초과 시 상태 불변을 시험한다. 무작위 편집 뒤 모든 범위가 유효한지 퍼즈한다.
 
@@ -91,33 +91,53 @@ pub enum Node {
 
 - `Targets::new(&[Target]) -> Result<Self>`, `hit(&self, Point) -> Option<Id>`, `step(&self, Option<Id>, reverse: bool) -> Option<Id>`. Target은 Id·영역·누적 클립·활성·초점 가능 여부를 가진다. 100,000개까지다.
 - 그리기의 역순으로 클립 안에서 첫 활성 대상을 찾는다. Tab·Shift Tab은 배치 순·역순으로 순환한다. 모달은 자체 목록만 쓴다. 끌기는 누른 대상이 Up·Cancel·초점 상실까지 받는다.
+- Target의 필드는 `id`·`area`·`clip`·`enabled`·`focusable`다. 목록은 배치 순서이고 뒤에 있을수록 위에 그린다. 중복 Id는 Invalid, 개수 초과는 Limit다.
+- `step`은 활성이고 초점을 받을 수 있으며 폭과 높이가 0보다 큰 대상만 돈다. 지금 대상이 없거나 목록에 없으면 처음(역순이면 마지막)부터 찾는다. 클립에 가려진 대상은 건너뛰지 않는다. 초점을 받은 쪽이 보이게 스크롤한다.
+- `Capture::route(&mut self, &Targets, &Event) -> Option<Id>`가 포인터 사건을 받을 대상을 정한다. 누른 대상이 같은 버튼을 놓을 때까지 이동·끌기·다른 버튼을 받고, 놓기·Cancel·초점 상실을 마지막으로 받으면 포획을 푼다. 같은 버튼을 다시 누르면 앞의 놓기를 놓친 것으로 보고 새로 찾는다. 빈 곳을 누른 끌기는 아무도 받지 않는다. 새 목록에 없는 대상의 포획은 푼다. 휠은 포획과 관계없이 포인터 아래 대상이 받는다. 키·편집·명령 사건은 다루지 않는다.
 - 완료 조건은 겹친 두 대상의 위쪽 우선, 가려진 부분 제외, 비활성 건너뛰기, 빈 목록 None, 영역 밖에서 놓은 뒤 포획 해제다.
 
 ## ⑱ 글자·단추
 
 - `Label::new(&str, Font) -> Result<Self>`, `Button::new(Id, Label, enabled: bool) -> Self`. 글은 ⑧을 거쳐 영역에 클립한다. 단추는 기본·눌림·초점·비활성을 구분한다.
 - 완료 조건은 같은 단추 안에서 누르고 놓기 또는 Enter·Space 한 번에 활성화 한 번, 반복 키·밖에서 놓기·비활성은 0회다. 네 상태의 글·초점선 스냅숏을 비교한다.
+- 글은 세로 가운데에 놓고 기준선을 1pt 단위로 맞춘다. Label은 왼쪽부터, 단추는 가운데에 쓰며 넘치면 왼쪽부터 보인다. 단추는 반지름 6pt이고 테두리는 1pt 트랙, 초점일 때 2pt 초점색이다. 바닥은 패널, 눌린 동안 포인터가 안에 있을 때만 선택 배경이다. 비활성 글은 보조색이다.
+- 경계: 왼쪽 버튼만 받는다. 누른 채 밖으로 나갔다가 돌아와 놓으면 활성화한다. Cancel과 초점 상실은 누름을 푼다. Enter·Space는 수정 키가 없을 때만 받는다. 비활성 단추는 초점도 받지 않는다.
 
 ## ⑲ 스크롤
 
-- `Scroll::new(content: Size, viewport: Size) -> Result<Self>`, `move_by(&mut self, dx: f64, dy: f64) -> Result<Point>`, `rows(&self, height: f64, count: usize) -> Result<Range<usize>>`. 양의 행 높이와 최대 100,000행이다.
+- `Scroll::new(content: Size, viewport: Size) -> Self`, `move_by(&mut self, dx: f64, dy: f64) -> Result<Point>`, `rows(&self, height: f64, count: usize) -> Result<Range<usize>>`. 양의 행 높이와 최대 100,000행이다.
 - 두 축은 0부터 콘텐츠와 창 차이의 양수 부분까지다. 크기 변경 때 다시 제한한다. 부분 행을 포함한 보이는 행만 그린다.
 - 정밀 델타는 pt 그대로, 일반 휠은 행 높이를 곱해 위치에서 뺀다. 완료 조건은 20pt 행, 높이 40, 위치 5에서 0..3, 끝에서 추가 이동 없음, 축소 뒤 위치 복귀, 관성 종료 뒤 인공 이동 0회다.
+- `position(&self) -> Point`, `resize(&mut self, content: Size, viewport: Size) -> Result<Point>`, `wheel(&mut self, &WheelEvent, row_height: f64) -> Result<Point>`. 위치를 바꾸는 함수는 모두 새 위치를 돌려준다.
+- 경계: 비유한 이동량과 0 이하·비유한 행 높이는 Invalid, 100,000행 초과는 Limit이고 위치는 그대로다. 창 높이가 0이면 보이는 행이 없다. 관성은 운영체제가 보낸 휠 사건만 따르고 스스로 만들지 않는다.
 
 ## ⑳ 목록·트리
 
 - `Tree::new(&[Row]) -> Result<Self>`, `toggle(&mut self, Id) -> Result<()>`, `selected(&self) -> Option<Id>`. Row는 Id·깊이·제목·활성이다. 깊이 0부터 전위 순서로 64단, 100,000행, 제목 합 4 MiB까지다. 모두 깊이 0이면 목록이다.
 - 위아래는 보이는 활성 행만 이동하고 오른쪽은 펼침·첫 자식, 왼쪽은 접기·부모 이동이다. 선택을 보이도록 스크롤한다.
 - 완료 조건은 깊이 도약·중복 거부, 선택된 자손을 접으면 부모 선택, 빈 목록 이동 무효, 1만 행에서 가시 행만 Text 생성이다.
+- Row의 필드는 `id`·`depth`·`title`·`enabled`다. 처음에는 모두 펼치고 첫 활성 행을 고른다. 활성 행이 없으면 고른 행도 없다. 제목은 ⑧의 `visible`을 거친 길이로 센다.
+- 행은 28pt, 글은 시스템 13pt다. 들여쓰기는 단마다 16pt이고 폭의 절반에서 멈춘다. 자식이 있는 행은 제목 앞 20pt에 접힘 화살표를 선으로 그린다. 고른 행은 선택 배경이고 초점이 있으면 2pt 초점선을 두른다. 비활성 글은 보조색이다.
+- 활성 행을 누르면 고르고 같은 행에서 놓으면 활성화한다. 화살표를 누르면 고르지 않고 접거나 펼친다. Enter·Space는 고른 행을 한 번 활성화한다. 위아래는 끝에서 멈추고 반복 키를 받는다. 수정 키가 있으면 받지 않는다.
+- 경계: `toggle`은 자식이 있는 활성 행만 받고 그 밖은 Invalid다. 왼쪽 키의 부모는 가장 가까운 활성 조상이다. 접었다 펴도 안쪽의 접힘은 그대로다. 깊이 도약과 중복 Id는 Invalid, 단·행·제목 합 초과는 Limit다.
+- `Scroll::reveal(&mut self, Rect) -> Result<Point>`은 영역이 보일 만큼만 움직이고, 영역이 창보다 크면 시작점에 맞춘다.
 
 ## ㉑ 탭
 
 - `Tabs::new(&[(Id, String)]) -> Result<Self>`, `select(&mut self, Id) -> Result<()>`, `close(&mut self, Id) -> Result<Option<Id>>`. 256개, 제목당 256바이트다. 처음은 첫 탭, 빈 경우 None이다.
 - 완료 조건은 좌우 순환과 클릭의 동일 선택, 선택 탭 닫기 뒤 오른쪽 우선·없으면 왼쪽, 마지막 닫기 뒤 빈 본문, 알 수 없는 Id 거부다.
+- `selected(&self) -> Option<Id>`. `close`는 닫은 뒤 고른 탭을 돌려준다. 고르지 않은 탭을 닫으면 선택은 그대로다.
+- 탭 폭은 영역을 탭 수로 나눈 값을 96~200pt로 제한하고 1pt 단위로 내린다. 넘치면 가로로 스크롤하고, 고른 탭이 바뀌면 그 탭이 보이게 움직인다. 휠로도 움직인다.
+- 바닥은 막대색이고 고른 탭은 바탕색에 위쪽 2pt 초점색 표시와 본문색 글을 쓴다. 나머지 글은 보조색이다. 글은 좌우 8pt를 비우고 그 안에서 자른다. 초점이 있으면 고른 탭에 2pt 초점선을 두른다.
+- 경계: 왼쪽 버튼을 누르는 순간 고른다. 방향키는 반복을 받고 수정 키가 있으면 받지 않는다. 중복·미지 Id는 Invalid, 개수·제목 초과는 Limit다.
 
 ## ㉒ 한 줄 입력 위젯
 
 - `Field::new(Id, EditState) -> Self`, `state(&self) -> &EditState`, `caret(&self, Rect, &dyn Measure) -> Result<Rect>`. ⑫를 공유하며 선택 배경·글·조합 밑줄·초점 커서 순으로 그린다. 긴 글은 가로로 이동해 커서를 노출하고 클릭은 이동량을 더해 hit에 넘긴다.
+- `view(&self, Rect, &dyn Measure) -> Result<FieldView>`는 글꼴·글 영역·기준선·가로 이동량을 돌려준다. 입력기 사본이 이 값을 쓴다. `caret`은 폭 2pt, 높이는 글꼴의 위아래 길이다.
+- `Field`는 Event::Edit·Pointer·Focus를 받고 글이 바뀌면 `Action::Edit`을 돌려준다. 왼쪽 버튼을 누르면 커서를 두고, 끌면 기준점을 두고 넓힌다. 초점이 바뀌면 조합을 확정한다. 좌우 8pt를 비우고, 테두리는 초점색 1pt, 초점이 있으면 2pt다. 커서는 초점이 있고 선택이 없을 때만 그린다.
+- 편집이 거부되거나 잴 수 없는 글이 되면 오류를 돌려주고 상태를 그대로 둔다. 호출자가 그 이유를 화면에 보인다.
+- `single_line(&str) -> Result<String>`이 아래의 붙여넣기 변환을 한다.
 - 붙여넣기는 원문 4 MiB까지 받는다. 끝의 CR·LF를 모두 지운 뒤 내부 CRLF 한 쌍, 단독 CR·LF, 탭을 각각 공백 하나로 바꾼다. 나머지 ⑫ 금지 문자나 교체 후 64 KiB 초과는 전체를 거부하고 화면에 이유를 보인다. 글·선택·조합은 유지한다.
 - 완료 조건은 `가\r\n나\t다\n`이 ‘가 나 다’가 되고 NUL·U+202E가 섞이면 전체 거부되는 것, 한글 조합 밑줄의 두 끝과 확정 뒤 제거, Shift 선택·끌기, 좁은 칸의 끝 커서 클릭 왕복, 붙여넣기 초과 뒤 원문 유지 스냅숏이다.
 
@@ -125,6 +145,11 @@ pub enum Node {
 
 - `Divider::new(Id, width: f64, min: f64, max: f64) -> Result<Self>`, `resize(&mut self, delta: f64) -> Result<f64>`, `toggle(&mut self) -> f64`. 펼친 너비를 기억한다. 범위 역전은 Invalid다.
 - 완료 조건은 드래그와 방향키 8pt 이동의 동일 결과, 양 끝 제한, 접으면 0, 다시 열면 직전 폭, 축소 후 새 상한 준수다.
+- `width(&self) -> f64`는 보이는 폭이고 접으면 0이다. `limit(&mut self, min: f64, max: f64) -> Result<f64>`는 범위를 바꾼다. 범위가 줄면 보이는 폭만 줄이고, 다시 늘면 사용자가 정한 폭까지 돌아온다. 줄어든 채로 끌거나 키로 옮기면 그 폭이 새로 정한 폭이다.
+- `before_right_panel(self) -> Self`는 오른쪽 패널의 왼쪽 경계다. 경계를 오른쪽으로 옮기면 폭이 준다.
+- 끌기는 누른 점에서 움직인 거리로 폭을 구해, 끝을 넘은 포인터가 돌아와야 다시 움직인다. 왼쪽·오른쪽 키는 8pt씩 옮기고 반복을 받는다. Enter는 반복이 아닐 때 접거나 편다. 폭이 바뀌면 새 폭을 Action으로 돌려준다.
+- 막대는 트랙색이고 초점이 있거나 끄는 동안 초점색이다. 접힌 막대는 끌거나 방향키로 움직이지 않는다.
+- 경계: 음수·비유한 값과 범위 역전은 Invalid이고 상태는 그대로다. 처음 폭이 범위 밖이면 가까운 끝으로 맞춘다. 누른 자리가 막대 안인지는 적중에서 정한다.
 
 ## ㉗ 명령 팔레트
 
