@@ -4,6 +4,10 @@ use super::draw::{
     CG_IMAGE_BYTE_ORDER_32_LITTLE, CgBitmapInfo,
 };
 use super::png::OsStatus;
+use super::text::{
+    CT_FONT_UI_FONT_EMPHASIZED_SYSTEM, CT_FONT_UI_FONT_SYSTEM, CT_FONT_UI_FONT_USER_FIXED_PITCH,
+    CtFontUiFontType,
+};
 use super::{message::*, *};
 use crate::{Error, tests::Temp};
 use std::{fs, path::Path, process::Command, ptr};
@@ -170,6 +174,7 @@ fn sdk_layout_symbols_and_encodings() {
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
+#import <CoreText/CoreText.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
@@ -270,6 +275,12 @@ if(strcmp(@encode({0}),"{3}"))return __LINE__;
     layout!(CfRaw, "CGImageRef", "^{CGImage=}");
     layout!(CfRaw, "CGImageDestinationRef", "^{CGImageDestination=}");
     layout!(CfRaw, "CGImageSourceRef", "^{CGImageSource=}");
+    layout!(CtFontUiFontType, "CTFontUIFontType", "I");
+    layout!(CfRaw, "CFBooleanRef", "^{__CFBoolean=}");
+    layout!(CfRaw, "CFAttributedStringRef", "^{__CFAttributedString=}");
+    layout!(CfRaw, "CTFontRef", "^{__CTFont=}");
+    layout!(CfRaw, "CTTypesetterRef", "^{__CTTypesetter=}");
+    layout!(CfRaw, "CTLineRef", "^{__CTLine=}");
     source.push_str(&format!(
         r#"
 _Static_assert(kCFStringEncodingUTF8 == {CF_STRING_ENCODING_UTF8}U, "utf8");
@@ -277,10 +288,21 @@ _Static_assert(kCGImageAlphaPremultipliedFirst == {CG_IMAGE_ALPHA_PREMULTIPLIED_
 _Static_assert(kCGImageByteOrder32Little == {CG_IMAGE_BYTE_ORDER_32_LITTLE}U, "order32little");
 _Static_assert((kCGImageAlphaPremultipliedFirst | kCGImageByteOrder32Little) == {BITMAP_INFO_BGRA8_PREMULTIPLIED}U, "bgra8");
 _Static_assert(noErr == 0, "noErr");
+_Static_assert(kCTFontUIFontUserFixedPitch == {CT_FONT_UI_FONT_USER_FIXED_PITCH}U, "ui_fixed");
+_Static_assert(kCTFontUIFontSystem == {CT_FONT_UI_FONT_SYSTEM}U, "ui_system");
+_Static_assert(kCTFontUIFontEmphasizedSystem == {CT_FONT_UI_FONT_EMPHASIZED_SYSTEM}U, "ui_emphasis");
+_Static_assert(sizeof(kCFTypeDictionaryKeyCallBacks) > 0 && sizeof(kCFTypeDictionaryValueCallBacks) > 0, "dict_cb");
 if (kCFAllocatorDefault != NULL) return __LINE__;
 if (kCGColorSpaceSRGB == NULL) return __LINE__;
 const CFArrayCallBacks *f_array_cb = &kCFTypeArrayCallBacks;
 if (!f_array_cb) return __LINE__;
+if (kCFBooleanTrue == NULL || kCFBooleanFalse == NULL) return __LINE__;
+if (kCTFontAttributeName == NULL || kCTForegroundColorFromContextAttributeName == NULL) return __LINE__;
+if (kCTTypesetterOptionAllowUnboundedLayout == NULL) return __LINE__;
+const CFDictionaryKeyCallBacks *kcb = &kCFTypeDictionaryKeyCallBacks;
+const CFDictionaryValueCallBacks *vcb = &kCFTypeDictionaryValueCallBacks;
+(void)kcb;
+(void)vcb;
 void (*f_release)(CFTypeRef) = CFRelease;
 CFTypeRef (*f_retain)(CFTypeRef) = CFRetain;
 CFIndex (*f_count)(CFTypeRef) = CFGetRetainCount;
@@ -339,6 +361,20 @@ CGImageSourceRef (*f_src_create)(CFDataRef, CFDictionaryRef) = CGImageSourceCrea
 CFStringRef (*f_src_type)(CGImageSourceRef) = CGImageSourceGetType;
 size_t (*f_src_count)(CGImageSourceRef) = CGImageSourceGetCount;
 CGImageRef (*f_src_img)(CGImageSourceRef, size_t, CFDictionaryRef) = CGImageSourceCreateImageAtIndex;
+CFDictionaryRef (*f_dict_create)(CFAllocatorRef, const void **, const void **, CFIndex, const CFDictionaryKeyCallBacks *, const CFDictionaryValueCallBacks *) = CFDictionaryCreate;
+const void *(*f_dict_get)(CFDictionaryRef, const void *) = CFDictionaryGetValue;
+CFAttributedStringRef (*f_attr_create)(CFAllocatorRef, CFStringRef, CFDictionaryRef) = CFAttributedStringCreate;
+CTFontRef (*f_font_ui)(CTFontUIFontType, CGFloat, CFStringRef) = CTFontCreateUIFontForLanguage;
+CGFloat (*f_font_ascent)(CTFontRef) = CTFontGetAscent;
+CGFloat (*f_font_descent)(CTFontRef) = CTFontGetDescent;
+CGFloat (*f_font_leading)(CTFontRef) = CTFontGetLeading;
+CTTypesetterRef (*f_ts_create)(CFAttributedStringRef, CFDictionaryRef) = CTTypesetterCreateWithAttributedStringAndOptions;
+CTLineRef (*f_ts_line)(CTTypesetterRef, CFRange) = CTTypesetterCreateLine;
+double (*f_line_bounds)(CTLineRef, CGFloat *, CGFloat *, CGFloat *) = CTLineGetTypographicBounds;
+CGFloat (*f_line_offset)(CTLineRef, CFIndex, CGFloat *) = CTLineGetOffsetForStringIndex;
+CFIndex (*f_line_index)(CTLineRef, CGPoint) = CTLineGetStringIndexForPosition;
+void (*f_line_draw)(CTLineRef, CGContextRef) = CTLineDraw;
+void (*f_text_matrix)(CGContextRef, CGAffineTransform) = CGContextSetTextMatrix;
 if (!f_release || !f_retain || !f_count || !f_create_bytes || !f_create_chars || !f_get_len || !f_get_bytes) return __LINE__;
 if (!f_cs_create || !f_cs_release || !f_bmp_create || !f_bmp_data || !f_bmp_bpr || !f_ctx_release) return __LINE__;
 if (!f_save || !f_restore || !f_scale || !f_translate) return __LINE__;
@@ -351,6 +387,8 @@ if (!f_data_create || !f_data_mut || !f_data_len || !f_data_ptr || !f_array_crea
 if (!f_bmp_image || !f_img_release || !f_img_w || !f_img_h || !f_draw_img) return __LINE__;
 if (!f_dst_create || !f_dst_add || !f_dst_fin) return __LINE__;
 if (!f_src_allow || !f_src_create || !f_src_type || !f_src_count || !f_src_img) return __LINE__;
+if (!f_dict_create || !f_dict_get || !f_attr_create || !f_font_ui || !f_font_ascent || !f_font_descent || !f_font_leading) return __LINE__;
+if (!f_ts_create || !f_ts_line || !f_line_bounds || !f_line_offset || !f_line_index || !f_line_draw || !f_text_matrix) return __LINE__;
 "#
     ));
     for name in [
@@ -415,6 +453,27 @@ if (!f_src_allow || !f_src_create || !f_src_type || !f_src_count || !f_src_img) 
         "CGImageSourceGetType",
         "CGImageSourceGetCount",
         "CGImageSourceCreateImageAtIndex",
+        "kCFBooleanTrue",
+        "kCFBooleanFalse",
+        "kCFTypeDictionaryKeyCallBacks",
+        "kCFTypeDictionaryValueCallBacks",
+        "CFDictionaryCreate",
+        "CFDictionaryGetValue",
+        "CFAttributedStringCreate",
+        "kCTFontAttributeName",
+        "kCTForegroundColorFromContextAttributeName",
+        "kCTTypesetterOptionAllowUnboundedLayout",
+        "CTFontCreateUIFontForLanguage",
+        "CTFontGetAscent",
+        "CTFontGetDescent",
+        "CTFontGetLeading",
+        "CTTypesetterCreateWithAttributedStringAndOptions",
+        "CTTypesetterCreateLine",
+        "CTLineGetTypographicBounds",
+        "CTLineGetOffsetForStringIndex",
+        "CTLineGetStringIndexForPosition",
+        "CTLineDraw",
+        "CGContextSetTextMatrix",
         "pthread_main_np",
         "dispatch_async_f",
         "_dispatch_main_q",
@@ -477,6 +536,8 @@ return check(class_getClassMethod(value,@selector(valueWithRect:)),"@48@0:8{CGRe
             "CoreGraphics",
             "-framework",
             "ImageIO",
+            "-framework",
+            "CoreText",
             "-o",
             "probe",
         ])
