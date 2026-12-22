@@ -296,7 +296,7 @@ fn fixed_line_metrics(raw: SysMetrics) -> UiResult<UiMetrics> {
     })
 }
 
-fn is_grapheme_boundary(text: &str, offset: usize) -> bool {
+pub(crate) fn is_grapheme_boundary(text: &str, offset: usize) -> bool {
     if offset == 0 || offset == text.len() {
         return true;
     }

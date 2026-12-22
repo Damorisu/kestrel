@@ -1,8 +1,11 @@
-use crate::{CoreMeasure, Error, Renderer, Result};
-use kestrel_sys::apple::{
-    Application, Canvas, Delegate, Main, Rect as SysRect, Size as SysSize, View, Window, pool,
+use crate::{
+    CoreMeasure, EditorSnapshot, Error, Ime, Renderer, Result, event::modifiers, translate,
 };
-use kestrel_ui::{DisplayList, Measure, Size};
+use kestrel_sys::apple::{
+    Application, Canvas, Delegate, Disposition, InputReply, InputRequest, Main, NativeEvent,
+    Point as SysPoint, Rect as SysRect, Size as SysSize, View, Window, pool,
+};
+use kestrel_ui::{DisplayList, Edit, Event, Key, Measure, NamedKey, PointerKind, Size};
 use std::{
     cell::RefCell,
     rc::{Rc, Weak},
@@ -18,6 +21,13 @@ pub struct WindowOptions {
 }
 
 pub trait Client {
+    fn event(&mut self, _: Event, _: &dyn Measure) -> Result<bool> {
+        Ok(false)
+    }
+    fn rejected(&mut self, _: &Error) {}
+    fn editor(&self) -> Option<EditorSnapshot> {
+        None
+    }
     fn frame(&self, size: Size, dark: bool, measure: &dyn Measure) -> Result<DisplayList>;
 }
 
@@ -61,6 +71,9 @@ trait Host: Clone + Sized + 'static {
     fn show_window(&self, win: &Self::Win, main: &Self::Token) -> Result<()>;
     fn is_key(&self, win: &Self::Win, main: &Self::Token) -> bool;
     fn redraw(&self, win: &Self::Win, main: &Self::Token);
+    fn to_screen(&self, win: &Self::Win, main: &Self::Token, rect: SysRect) -> Result<SysRect>;
+    fn to_view(&self, win: &Self::Win, main: &Self::Token, point: SysPoint) -> Result<SysPoint>;
+    fn sync_input(&self, win: &Self::Win, main: &Self::Token, discard: bool) -> Result<()>;
 }
 
 #[derive(Clone, Copy)]
@@ -136,6 +149,18 @@ impl Host for SystemHost {
     fn redraw(&self, win: &Self::Win, main: &Self::Token) {
         win.redraw(main)
     }
+
+    fn to_screen(&self, win: &Self::Win, main: &Self::Token, rect: SysRect) -> Result<SysRect> {
+        win.to_screen(main, rect).map_err(Error::Sys)
+    }
+
+    fn to_view(&self, win: &Self::Win, main: &Self::Token, point: SysPoint) -> Result<SysPoint> {
+        win.from_screen(main, point).map_err(Error::Sys)
+    }
+
+    fn sync_input(&self, win: &Self::Win, main: &Self::Token, discard: bool) -> Result<()> {
+        win.sync_input(main, discard).map_err(Error::Sys)
+    }
 }
 
 struct AppDelegate(Rc<Controller<SystemHost>>);
@@ -157,6 +182,21 @@ impl Delegate for AppDelegate {
 struct ContentView(Weak<Controller<SystemHost>>);
 
 impl View for ContentView {
+    fn event(&self, main: &Main, event: NativeEvent) -> Disposition {
+        self.0
+            .upgrade()
+            .map_or(Disposition::Consume, |c| c.event(main, event))
+    }
+    fn input(
+        &self,
+        main: &Main,
+        request: InputRequest,
+    ) -> std::result::Result<InputReply, kestrel_sys::Error> {
+        Ok(self
+            .0
+            .upgrade()
+            .map_or(InputReply::None, |c| c.input(main, request)))
+    }
     fn draw(&self, main: &Main, canvas: &mut Canvas<'_>, _dirty: SysRect) {
         if let Some(controller) = self.0.upgrade() {
             controller.draw(main, canvas);
@@ -170,13 +210,14 @@ impl View for ContentView {
     }
 }
 
+type SharedClient = Rc<RefCell<Box<dyn Client>>>;
 struct State<W> {
     launched: bool,
     terminated: bool,
     window: Option<W>,
     metrics: Option<ViewMetrics>,
     last_good: Option<Rc<DisplayList>>,
-    client: Option<Rc<dyn Client>>,
+    client: Option<SharedClient>,
     startup_error: Option<Error>,
 }
 
@@ -190,6 +231,135 @@ struct Controller<H: Host> {
 }
 
 impl<H: Host> Controller<H> {
+    fn active(&self) -> Option<(H::Win, SharedClient)> {
+        let state = self.state.borrow();
+        if state.terminated {
+            return None;
+        }
+        Some((state.window.clone()?, state.client.clone()?))
+    }
+    fn editor(&self) -> Option<Option<EditorSnapshot>> {
+        let (_, client) = self.active()?;
+        Some(client.try_borrow().ok()?.editor())
+    }
+    fn send(&self, main: &H::Token, event: Event) -> bool {
+        let Some((win, client)) = self.active() else {
+            return false;
+        };
+        let result = {
+            let Ok(mut client) = client.try_borrow_mut() else {
+                return false;
+            };
+            client.event(event, &self.measure)
+        };
+        if !matches!(result, Ok(false)) && !self.state.borrow().terminated {
+            self.host.redraw(&win, main);
+        }
+        result.is_ok()
+    }
+    fn event(&self, main: &H::Token, native: NativeEvent) -> Disposition {
+        let Some(editor) = self.editor() else {
+            return Disposition::Consume;
+        };
+        if let NativeEvent::Key {
+            down,
+            modifiers: flags,
+            ..
+        } = &native
+        {
+            if editor.is_some() {
+                return if *down {
+                    Disposition::Interpret
+                } else {
+                    Disposition::Consume
+                };
+            }
+            if *down && modifiers(*flags).command() {
+                return Disposition::Forward;
+            }
+        }
+        let event = match translate(native) {
+            Ok(Some(event)) => event,
+            Ok(None) => return Disposition::Forward,
+            Err(_) => return Disposition::Consume,
+        };
+        let marked = editor.is_some_and(|e| e.marked());
+        let click = marked && matches!(&event, Event::Pointer(p) if p.kind() == PointerKind::Down);
+        if click && !self.commit(main) {
+            return Disposition::Consume;
+        }
+        let scroll = matches!(event, Event::Wheel(_));
+        self.send(main, event);
+        if marked && !click && self.editor().is_some_and(|e| e.is_none_or(|s| !s.marked())) {
+            self.sync(main, true);
+        }
+        if scroll {
+            self.sync(main, false)
+        }
+        Disposition::Consume
+    }
+    fn commit(&self, main: &H::Token) -> bool {
+        let committed = self.send(main, Event::Edit(Edit::Unmark));
+        if committed {
+            self.sync(main, true);
+        }
+        committed
+    }
+    fn reject(&self, main: &H::Token, error: &Error) {
+        let Some((win, client)) = self.active() else {
+            return;
+        };
+        if let Ok(mut client) = client.try_borrow_mut() {
+            client.rejected(error);
+        }
+        self.host.redraw(&win, main);
+    }
+    fn sync(&self, main: &H::Token, discard: bool) {
+        if let Some((w, _)) = self.active() {
+            let _ = self.host.sync_input(&w, main, discard);
+        }
+    }
+    fn input(&self, main: &H::Token, mut request: InputRequest) -> InputReply {
+        let (Some((win, _)), Some(Some(editor))) = (self.active(), self.editor()) else {
+            return InputReply::None;
+        };
+        if let InputRequest::CharacterIndex(p) = &mut request {
+            let Ok(point) = self.host.to_view(&win, main, *p) else {
+                return InputReply::None;
+            };
+            *p = point;
+        }
+        let edits = matches!(
+            request,
+            InputRequest::Insert { .. } | InputRequest::SetMarked { .. } | InputRequest::Command(_)
+        );
+        let (reply, event) = match Ime::handle(&editor, request, &self.measure) {
+            Ok(handled) => handled,
+            Err(error) => {
+                if edits {
+                    self.reject(main, &error);
+                }
+                return InputReply::None;
+            }
+        };
+        if let Some(event) = event {
+            let tab = matches!(&event, Event::Key(k) if k.key() == Key::Named(NamedKey::Tab));
+            if tab && editor.marked() && !self.commit(main) {
+                return InputReply::None;
+            }
+            self.send(main, event);
+        }
+        if let InputReply::FirstRect { screen, actual } = reply {
+            return self
+                .host
+                .to_screen(&win, main, screen)
+                .map_or(InputReply::None, |screen| InputReply::FirstRect {
+                    screen,
+                    actual,
+                });
+        }
+        reply
+    }
     fn launched(self: &Rc<Self>, main: &H::Token) {
         let should_start = {
             let mut state = self.state.borrow_mut();
@@ -276,20 +446,24 @@ impl<H: Host> Controller<H> {
             };
             (metrics, client)
         };
-        let rendered = client
-            .frame(metrics.size, metrics.dark, &self.measure)
-            .and_then(|list| {
-                if list.size() != metrics.size {
-                    return Err(Error::Invalid("display list size"));
-                }
-                if self.state.borrow().terminated {
-                    return Ok(None);
-                }
-                self.renderer
-                    .borrow_mut()
-                    .draw(canvas, &list, metrics.scale)?;
-                Ok(Some(list))
-            });
+        let frame = {
+            let Ok(client) = client.try_borrow() else {
+                return;
+            };
+            client.frame(metrics.size, metrics.dark, &self.measure)
+        };
+        let rendered = frame.and_then(|list| {
+            if list.size() != metrics.size {
+                return Err(Error::Invalid("display list size"));
+            }
+            if self.state.borrow().terminated {
+                return Ok(None);
+            }
+            self.renderer
+                .borrow_mut()
+                .draw(canvas, &list, metrics.scale)?;
+            Ok(Some(list))
+        });
         match rendered {
             Ok(Some(list)) => {
                 self.state.borrow_mut().last_good = Some(Rc::new(list));
@@ -372,7 +546,7 @@ fn run_with<H: Host>(host: H, options: WindowOptions, client: Box<dyn Client>) -
                 window: None,
                 metrics: None,
                 last_good: None,
-                client: Some(Rc::from(client)),
+                client: Some(Rc::new(RefCell::new(client))),
                 startup_error: None,
             }),
         });

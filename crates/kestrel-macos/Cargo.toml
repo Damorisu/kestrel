@@ -13,5 +13,9 @@ kestrel-ui = { path = "../kestrel-ui" }
 [dev-dependencies]
 kestrel-base = { path = "../kestrel-base" }
 
+[[test]]
+name = "ime"
+harness = false
+
 [lints]
 workspace = true

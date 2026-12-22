@@ -18,7 +18,7 @@
 
 ## ⑩ 앱 수명·창 연결
 
-- `run(options: WindowOptions, client: Box<dyn Client>) -> Result<()>`. WindowOptions는 초기·최소 Size와 선택적 외관 강제값이다. Client의 `frame(&self, Size, dark: bool, &dyn Measure) -> Result<DisplayList>`는 입력 처리와 독립이다. ⑬에서 `event(&mut self, Event) -> Result<bool>`, `editor(&self) -> Option<EditorSnapshot>`을 더한다. true면 다시 그린다.
+- `run(options: WindowOptions, client: Box<dyn Client>) -> Result<()>`. WindowOptions는 초기·최소 Size와 선택적 외관 강제값이다. Client의 `frame(&self, Size, dark: bool, &dyn Measure) -> Result<DisplayList>`는 입력 처리와 독립이다. ⑬에서 `event(&mut self, Event, &dyn Measure) -> Result<bool>`, `editor(&self) -> Option<EditorSnapshot>`을 더한다. true면 다시 그린다.
 - 메인에서 Main 획득과 풀 생성을 마친 뒤 sharedApplication, 필요하면 Regular 설정, 대리자 설치, run 순이다. 시작 통지에서 창 하나와 flipped 뷰를 만들고 첫 응답자·키 창을 확인한 뒤 activate한다. 앱·창·뷰는 강한 참조 순환을 만들지 않는다.
 - effectiveAppearance에서 Aqua·DarkAqua를 판정한다. viewDidChangeEffectiveAppearance와 viewDidChangeBackingProperties, 크기 변경 때 외관·배율·영역을 갱신하고 캐시를 비운 뒤 setNeedsDisplay를 요청한다. 부분 갱신도 전체 콘텐츠 크기로 배치한다.
 - 마지막 창을 닫으면 종료한다. applicationWillTerminate에서 새 작업을 막고 대리자 연결·보류 작업을 정리한다. terminate가 main으로 돌아온다고 가정하지 않는다. 화면 밖 실행은 앱·창·사건 고리를 만들지 않는다.
@@ -27,7 +27,11 @@
 
 ## ⑬ 사건 변환·한글 IME
 
-- `translate(NativeEvent) -> Result<Option<Event>>`, `Ime::handle(&EditorSnapshot, InputRequest, &dyn Measure) -> Result<(InputReply, Option<Edit>)>`. EditorSnapshot은 현재 글·선택·조합·글꼴·뷰 안 입력 영역·기준선·가로 이동량의 불변 사본이다. 변경 요청은 검증한 Edit로 만들어 Client에 한 번 전달한 뒤 다음 조회 전에 사본을 갱신한다. sys에는 결과 값만 돌려준다.
+- Client에 더하는 메서드는 `event`(기본 Ok(false)), `editor`(기본 None), `rejected(&mut self, &Error)`(기본은 아무것도 하지 않음)다. 입력기가 보낸 변경을 거부하면 상태를 그대로 두고 이유를 `rejected`로 알린 뒤 다시 그린다. 상태 막대 표시는 ㉖에서 한다. 잘못된 조회는 알리지 않는다. `EditorSnapshot::new(&EditState, Font, Rect, f64, f64) -> Result<Self>`는 입력 영역·기준선·가로 이동을 뷰 좌표로 받는다.
+- Ime는 뷰 좌표만 쓴다. 창이 요청 전에 from_screen, 응답 뒤에 to_screen을 적용한다. 편집 이외의 확정·취소·탭·상하·쪽 이동 명령은 Event::Key 누름 한 건이다.
+- 부분 문자열은 끝만 글 길이로 자르고 넘침이나 문자소 내부 경계는 nil이다. 알 수 없는 스크롤 단계, 글자가 없는 키와 기능 키(U+F700~F8FF)는 사건을 전달하지 않고 상위로 넘긴다.
+
+- `translate(NativeEvent) -> Result<Option<Event>>`, `Ime::handle(&EditorSnapshot, InputRequest, &dyn Measure) -> Result<(InputReply, Option<Event>)>`. EditorSnapshot은 현재 글·선택·조합·글꼴·뷰 안 입력 영역·기준선·가로 이동량의 불변 사본이다. 변경 요청은 검증한 Event::Edit로 만들어 Client에 한 번 전달한 뒤 다음 조회 전에 사본을 갱신한다. sys에는 결과 값만 돌려준다.
 - 마우스는 locationInWindow에서 뷰로 변환한다. 스크롤은 정밀하면 pt, 휠이면 행 단위로 보내고 ui에서 행 높이를 한 번 곱한다. 콘텐츠 위치는 전달된 델타를 뺀 값이다. 시스템의 자연 스크롤을 다시 반전하지 않는다. phase와 momentumPhase를 구분한다. 비유한 값은 거부한다.
 - 메뉴가 소비한 키는 재처리하지 않는다. keyDown에서 등록한 전역 명령, 편집 중이면 interpretKeyEvents, 그 밖은 초점 대상 순이다. 입력기에 넘긴 키의 characters를 직접 삽입하지 않는다. 입력기 호출 전 Client 대여를 푼다.
 - 모든 NSRange는 UTF-16 단위다. 시작과 길이 합을 검사하고 kestrel-text의 utf16::range_to_utf8을 쓴다. 역변환은 두 끝에 from_utf8_offset을 적용한다. 대리 쌍·문자소 내부, 넘침, 범위 밖은 거부한다. 편집에 내림 변환을 쓰지 않는다.
