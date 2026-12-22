@@ -128,6 +128,10 @@ impl CfString {
         Self::from_utf8_bytes(s.as_bytes())
     }
 
+    pub(super) fn as_ptr(&self) -> CfNonNull {
+        self.0.as_ptr()
+    }
+
     pub fn to_utf8(&self, max: usize) -> Result<String> {
         self.0.borrow().to_utf8(max)
     }

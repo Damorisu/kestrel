@@ -188,6 +188,10 @@ impl Bitmap {
             _marker: PhantomData,
         }
     }
+
+    pub(super) fn context(&self) -> CfNonNull {
+        self.ctx.as_ptr()
+    }
 }
 
 #[cfg(test)]
