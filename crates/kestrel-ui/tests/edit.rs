@@ -998,3 +998,27 @@ fn rejected_delete_preserves_composition_and_reverse_selection() -> Result<()> {
     assert_eq!(state, original);
     Ok(())
 }
+
+#[test]
+fn extending_keeps_the_anchor_and_refuses_broken_positions() -> Result<()> {
+    let mut state = EditState::new("가나e\u{301}")?;
+    state.apply(Edit::Select(3..3))?;
+    for (to, selection) in [(9, 3..9), (0, 0..3), (3, 3..3), (6, 3..6)] {
+        state.apply(Edit::Extend(to))?;
+        assert_eq!((state.cursor(), state.selection()), (to, selection));
+    }
+    state.apply(Edit::Mark {
+        text: "다".into(),
+        selected: 0..3,
+        replace: None,
+    })?;
+    let before = state.clone();
+    for bad in [1, 7, 10] {
+        let refused = state.apply(Edit::Extend(bad));
+        assert_eq!(refused, Err(Error::Invalid("selection range")), "{bad}");
+        assert_eq!(state, before);
+    }
+    state.apply(Edit::Extend(0))?;
+    assert_eq!((state.selection(), state.marked()), (0..3, None));
+    Ok(())
+}

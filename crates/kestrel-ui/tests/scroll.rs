@@ -1,0 +1,159 @@
+#![cfg(test)]
+
+use kestrel_base::rng::Rng;
+use kestrel_ui::{
+    Error, Point, Rect, Scroll,
+    ScrollPhase::{self, *},
+    ScrollUnit::{self, *},
+    Size, WheelEvent,
+};
+
+fn at(x: f64, y: f64) -> Point {
+    Point::new(x, y).unwrap()
+}
+fn size(w: f64, h: f64) -> Size {
+    Size::new(w, h).unwrap()
+}
+fn scroll(content: f64, viewport: f64) -> Scroll {
+    Scroll::new(size(content, content), size(viewport, viewport))
+}
+fn turn(dx: f64, dy: f64, unit: ScrollUnit, momentum: ScrollPhase) -> WheelEvent {
+    WheelEvent::new(at(0., 0.), dx, dy, unit, None, momentum).unwrap()
+}
+
+#[test]
+fn partly_visible_rows_are_included() {
+    let mut s = scroll(200., 40.);
+    for (step, rows) in [
+        (0., 0..2),
+        (5., 0..3),
+        (15., 1..3),
+        (15., 1..4),
+        (500., 8..10),
+    ] {
+        s.move_by(0., step).unwrap();
+        assert_eq!(s.rows(20., 10), Ok(rows), "{step}");
+    }
+    assert_eq!(s.rows(20., 9), Ok(8..9));
+    assert_eq!(s.rows(20., 3), Ok(3..3));
+    assert_eq!(s.rows(f64::MIN_POSITIVE, 7), Ok(7..7));
+    s.resize(size(200., 200.), size(40., 0.)).unwrap();
+    assert_eq!(s.rows(50., 10).unwrap().len(), 0);
+}
+
+#[test]
+fn both_axes_stop_at_their_ends() {
+    let mut s = Scroll::new(size(300., 200.), size(100., 150.));
+    assert_eq!(s.move_by(-1., -1.), Ok(at(0., 0.)));
+    assert_eq!(s.move_by(30., 20.), Ok(at(30., 20.)));
+    assert_eq!(s.move_by(f64::MAX, f64::MAX), Ok(at(200., 50.)));
+    assert_eq!(s.move_by(1., 1.), Ok(at(200., 50.)));
+    assert_eq!(s.move_by(-f64::MAX, 0.), Ok(at(0., 50.)));
+    let mut small = scroll(10., 40.);
+    assert_eq!(small.move_by(5., 5.), Ok(at(0., 0.)));
+}
+
+#[test]
+fn a_smaller_document_or_a_larger_window_pulls_the_position_back() {
+    let mut s = scroll(200., 40.);
+    s.move_by(160., 160.).unwrap();
+    assert_eq!(
+        s.resize(size(200., 100.), size(40., 40.)),
+        Ok(at(160., 60.))
+    );
+    assert_eq!(
+        s.resize(size(200., 100.), size(90., 70.)),
+        Ok(at(110., 30.))
+    );
+    assert_eq!(
+        s.resize(size(900., 900.), size(40., 40.)),
+        Ok(at(110., 30.))
+    );
+    assert_eq!(s.resize(size(20., 20.), size(40., 40.)), Ok(at(0., 0.)));
+    assert_eq!(s.position(), at(0., 0.));
+}
+
+#[test]
+fn precise_deltas_are_points_and_wheel_lines_are_rows() {
+    let mut s = scroll(1_000., 100.);
+    assert_eq!(
+        s.wheel(&turn(-3., -7.5, Points, None), 20.),
+        Ok(at(3., 7.5))
+    );
+    assert_eq!(
+        s.wheel(&turn(-1., -2., Lines, None), 20.),
+        Ok(at(23., 47.5))
+    );
+    assert_eq!(s.wheel(&turn(1., 1., Lines, None), 20.), Ok(at(3., 27.5)));
+    let far = turn(f64::MAX, -f64::MAX, Lines, None);
+    assert_eq!(s.wheel(&far, f64::MAX), Ok(at(0., 900.)));
+}
+
+#[test]
+fn nothing_moves_after_the_inertia_ends() {
+    let mut s = scroll(1_000., 100.);
+    s.wheel(&turn(0., -40., Points, Changed), 20.).unwrap();
+    for _ in 0..3 {
+        assert_eq!(s.wheel(&turn(0., 0., Points, Ended), 20.), Ok(at(0., 40.)));
+    }
+    assert_eq!(s.position(), at(0., 40.));
+}
+
+#[test]
+fn revealing_moves_only_as_far_as_needed() {
+    let mut s = scroll(1_000., 100.);
+    let part = |x, y, w, h| Rect::new(x, y, w, h).unwrap();
+    for (part, x, y) in [
+        (part(20., 0., 10., 100.), 0., 0.),
+        (part(95., 250., 10., 20.), 5., 170.),
+        (part(5., 170., 100., 100.), 5., 170.),
+        (part(4., 169., 1., 1.), 4., 169.),
+        (part(300., 400., 101., 500.), 300., 400.),
+        (part(5_000., 5_000., 1., 1.), 900., 900.),
+    ] {
+        assert_eq!(s.reveal(part), Ok(at(x, y)));
+    }
+}
+
+#[test]
+fn refused_values_leave_the_position_alone() {
+    let mut s = scroll(200., 40.);
+    s.move_by(5., 5.).unwrap();
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(s.move_by(bad, 0.), Err(Error::Invalid("scroll delta")));
+        assert_eq!(s.move_by(0., bad), Err(Error::Invalid("scroll delta")));
+    }
+    for bad in [f64::NAN, f64::INFINITY, 0., -20.] {
+        let height = Err(Error::Invalid("row height"));
+        assert_eq!(s.rows(bad, 1), height);
+        for unit in [Points, Lines] {
+            let moved = s.wheel(&turn(0., 1., unit, None), bad);
+            assert_eq!(moved.map(|_| 0..0), height);
+        }
+    }
+    assert_eq!(s.rows(20., 100_000), Ok(0..3));
+    assert_eq!(s.rows(20., 100_001), Err(Error::Limit("rows")));
+    assert_eq!(s.position(), at(5., 5.));
+}
+
+#[test]
+fn random_positions_agree_with_checking_every_row() {
+    let mut rng = Rng::from_seed(19);
+    let mut quarters = |n| rng.below(n) as f64 / 4.;
+    for _ in 0..5_000 {
+        let (viewport, height) = (quarters(200), quarters(80) + 0.25);
+        let count = quarters(160) as usize;
+        let content = count as f64 * height;
+        let mut s = scroll(content, viewport);
+        let y = s.move_by(0., quarters(4_000)).unwrap().y();
+        assert!(y >= 0. && y <= (content - viewport).max(0.));
+        let seen: Vec<_> = (0..count)
+            .filter(|&row| {
+                let top = row as f64 * height;
+                top < y + viewport && top + height > y && viewport > 0.
+            })
+            .collect();
+        let rows = s.rows(height, count).unwrap();
+        assert_eq!(rows.clone().collect::<Vec<_>>(), seen, "{y} {rows:?}");
+    }
+}

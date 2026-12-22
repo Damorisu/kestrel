@@ -1,7 +1,7 @@
 use kestrel_text::segment::grapheme_indices;
 use kestrel_ui::{
     Builder, Command, Edit, EditState, Error, Face, Fixed, Font, MAX_CLIP_DEPTH, MAX_TEXT_BYTES,
-    Measure, Point, Rect, Rgba, Size, visible,
+    Measure, Point, Rect, Rgba, Size, single_line, visible,
 };
 use std::ops::Range;
 
@@ -560,6 +560,14 @@ fn fuzz_edit_state() {
         ],
         |bytes| {
             let raw_init = String::from_utf8_lossy(bytes);
+            let line = raw_init
+                .trim_end_matches(['\r', '\n'])
+                .replace("\r\n", " ")
+                .replace(['\r', '\n', '\t'], " ");
+            let expected = (!line.chars().any(is_hidden)).then_some(line);
+            if single_line(&raw_init).ok() != expected {
+                return Err("pasted text was not turned into one line".into());
+            }
             let init_res = EditState::new(&raw_init);
             if raw_init.chars().any(is_hidden) {
                 if !matches!(init_res, Err(Error::Invalid(_))) {
@@ -582,7 +590,7 @@ fn fuzz_edit_state() {
                 let Some(op) = cur.u8() else {
                     break;
                 };
-                let edit = match op % 11 {
+                let edit = match op % 12 {
                     0 | 1 => {
                         let text = edit_piece(&mut cur);
                         let selected = pick_range(&mut cur, &text);
@@ -616,6 +624,7 @@ fn fuzz_edit_state() {
                         shift: cur.u8().unwrap_or(0) % 2 == 1,
                     },
                     9 => Edit::Backspace,
+                    10 => Edit::Extend(pick_range(&mut cur, state.text()).end),
                     _ => Edit::Delete,
                 };
 
