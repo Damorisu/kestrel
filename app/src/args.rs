@@ -1,0 +1,467 @@
+use crate::Error;
+use kestrel_macos::{MAX_PNG_PIXELS, MAX_PNG_SIDE, MIN_PNG_SIDE};
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
+
+const DEFAULT_RENDER_WIDTH: u32 = 1440;
+const DEFAULT_RENDER_HEIGHT: u32 = 900;
+const DEFAULT_RENDER_SCALE: u8 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum View {
+    Probe,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Theme {
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub(crate) const fn is_dark(self) -> bool {
+        matches!(self, Self::Dark)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WindowSpec {
+    pub(crate) demo: bool,
+    pub(crate) view: View,
+    pub(crate) theme: Option<Theme>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RenderSpec {
+    pub(crate) path: OsString,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) scale: u8,
+    pub(crate) demo: bool,
+    pub(crate) view: View,
+    pub(crate) theme: Theme,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Options {
+    Help,
+    Version,
+    Window(WindowSpec),
+    Render(RenderSpec),
+}
+
+pub(crate) fn parse(args: &[OsString]) -> Result<Options, Error> {
+    if let [only] = args {
+        if only == "--help" {
+            return Ok(Options::Help);
+        }
+        if only == "--version" {
+            return Ok(Options::Version);
+        }
+    }
+
+    let mut render: Option<OsString> = None;
+    let mut size: Option<(u32, u32)> = None;
+    let mut scale: Option<u8> = None;
+    let mut demo = false;
+    let mut view: Option<View> = None;
+    let mut theme: Option<Theme> = None;
+
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let key = ascii_str(arg, "unknown option")?;
+        match key {
+            "--render" => {
+                set_once(&mut render, validate_render_path(next_value(&mut iter)?)?)?;
+            }
+            "--size" => {
+                set_once(&mut size, parse_size(next_value(&mut iter)?)?)?;
+            }
+            "--scale" => {
+                set_once(&mut scale, parse_scale(next_value(&mut iter)?)?)?;
+            }
+            "--demo" => {
+                if demo {
+                    return Err(Error::Usage("duplicate option"));
+                }
+                demo = true;
+            }
+            "--view" => {
+                set_once(&mut view, parse_view(next_value(&mut iter)?)?)?;
+            }
+            "--theme" => {
+                set_once(&mut theme, parse_theme(next_value(&mut iter)?)?)?;
+            }
+            _ => return Err(Error::Usage("unknown option")),
+        }
+    }
+
+    let view = view.unwrap_or(View::Probe);
+    match render {
+        Some(path) => {
+            let (width, height) = size.unwrap_or((DEFAULT_RENDER_WIDTH, DEFAULT_RENDER_HEIGHT));
+            let scale = scale.unwrap_or(DEFAULT_RENDER_SCALE);
+            check_pixels(width, height, scale)?;
+            Ok(Options::Render(RenderSpec {
+                path,
+                width,
+                height,
+                scale,
+                demo,
+                view,
+                theme: theme.unwrap_or(Theme::Light),
+            }))
+        }
+        None => {
+            if size.is_some() || scale.is_some() {
+                return Err(Error::Usage("render-only option"));
+            }
+            Ok(Options::Window(WindowSpec { demo, view, theme }))
+        }
+    }
+}
+
+fn next_value<'a>(iter: &mut std::slice::Iter<'a, OsString>) -> Result<&'a OsStr, Error> {
+    iter.next()
+        .map(OsString::as_os_str)
+        .ok_or(Error::Usage("missing value"))
+}
+
+fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<(), Error> {
+    if slot.is_some() {
+        return Err(Error::Usage("duplicate option"));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+fn ascii_str<'a>(raw: &'a OsStr, kind: &'static str) -> Result<&'a str, Error> {
+    raw.to_str()
+        .filter(|text| text.is_ascii())
+        .ok_or(Error::Usage(kind))
+}
+
+fn validate_render_path(raw: &OsStr) -> Result<OsString, Error> {
+    let bytes = raw.as_bytes();
+    let name = bytes.rsplit(|&b| b == b'/').next();
+    let stem = name.and_then(|name| name.strip_suffix(b".png"));
+    if bytes.contains(&0) || stem.is_none_or(<[u8]>::is_empty) {
+        return Err(Error::Usage("output path"));
+    }
+    Ok(raw.to_os_string())
+}
+
+fn parse_size(raw: &OsStr) -> Result<(u32, u32), Error> {
+    let text = ascii_str(raw, "size")?;
+    let (width, height) = text.split_once('x').ok_or(Error::Usage("size"))?;
+    Ok((parse_side(width)?, parse_side(height)?))
+}
+
+fn parse_side(text: &str) -> Result<u32, Error> {
+    if !text.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::Usage("size"));
+    }
+    text.parse()
+        .ok()
+        .filter(|side| (MIN_PNG_SIDE..=MAX_PNG_SIDE).contains(side))
+        .ok_or(Error::Usage("size"))
+}
+
+fn parse_scale(raw: &OsStr) -> Result<u8, Error> {
+    match ascii_str(raw, "scale")? {
+        "1" => Ok(1),
+        "2" => Ok(2),
+        _ => Err(Error::Usage("scale")),
+    }
+}
+
+fn parse_view(raw: &OsStr) -> Result<View, Error> {
+    match ascii_str(raw, "view")? {
+        "probe" => Ok(View::Probe),
+        _ => Err(Error::Usage("view")),
+    }
+}
+
+fn parse_theme(raw: &OsStr) -> Result<Theme, Error> {
+    match ascii_str(raw, "theme")? {
+        "light" => Ok(Theme::Light),
+        "dark" => Ok(Theme::Dark),
+        _ => Err(Error::Usage("theme")),
+    }
+}
+
+fn check_pixels(width: u32, height: u32, scale: u8) -> Result<(), Error> {
+    let pixels = u64::from(width) * u64::from(height) * u64::from(scale).pow(2);
+    if pixels > MAX_PNG_PIXELS as u64 {
+        return Err(Error::Usage("pixel limit"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStringExt;
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn defaults_and_standalone_help_version() {
+        assert_eq!(
+            parse(&args(&[])),
+            Ok(Options::Window(WindowSpec {
+                demo: false,
+                view: View::Probe,
+                theme: None,
+            }))
+        );
+        assert_eq!(
+            parse(&args(&["--demo", "--view", "probe", "--theme", "dark"])),
+            Ok(Options::Window(WindowSpec {
+                demo: true,
+                view: View::Probe,
+                theme: Some(Theme::Dark),
+            }))
+        );
+        assert_eq!(
+            parse(&args(&["--render", "out.png"])),
+            Ok(Options::Render(RenderSpec {
+                path: OsString::from("out.png"),
+                width: 1440,
+                height: 900,
+                scale: 1,
+                demo: false,
+                view: View::Probe,
+                theme: Theme::Light,
+            }))
+        );
+        assert_eq!(parse(&args(&["--help"])), Ok(Options::Help));
+        assert_eq!(parse(&args(&["--version"])), Ok(Options::Version));
+        for bad in [
+            &["--help", "--version"][..],
+            &["--help", "--demo"][..],
+            &["--demo", "--help"][..],
+            &["--version", "--demo"][..],
+            &["--render", "out.png", "--help"][..],
+            &["--help", "--help"][..],
+        ] {
+            assert!(matches!(parse(&args(bad)), Err(Error::Usage(_))), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn render_option_permutations_produce_identical_options() {
+        let groups: [&[&str]; 6] = [
+            &["--render", "nested/../shot.png"],
+            &["--size", "960x600"],
+            &["--scale", "2"],
+            &["--demo"],
+            &["--view", "probe"],
+            &["--theme", "dark"],
+        ];
+        let expected = Options::Render(RenderSpec {
+            path: OsString::from("nested/../shot.png"),
+            width: 960,
+            height: 600,
+            scale: 2,
+            demo: true,
+            view: View::Probe,
+            theme: Theme::Dark,
+        });
+        let mut order = [0usize, 1, 2, 3, 4, 5];
+        let mut state = [0usize; 6];
+        let mut count = 0usize;
+        let check = |perm: &[usize; 6]| {
+            let mut list = Vec::new();
+            for &index in perm {
+                list.extend(groups[index].iter().map(OsString::from));
+            }
+            assert_eq!(parse(&list), Ok(expected.clone()), "order={perm:?}");
+        };
+        check(&order);
+        count += 1;
+        let mut i = 0;
+        while i < order.len() {
+            if state[i] < i {
+                if i % 2 == 0 {
+                    order.swap(0, i);
+                } else {
+                    order.swap(state[i], i);
+                }
+                check(&order);
+                count += 1;
+                state[i] += 1;
+                i = 0;
+            } else {
+                state[i] = 0;
+                i += 1;
+            }
+        }
+        assert_eq!(count, 720);
+    }
+
+    #[test]
+    fn size_and_pixel_boundaries_are_enforced_in_parser() {
+        for (size_arg, scale_arg, ok) in [
+            ("200x200", "1", true),
+            ("200x200", "2", true),
+            ("199x200", "1", false),
+            ("200x199", "1", false),
+            ("4096x4096", "1", true),
+            ("4096x200", "1", true),
+            ("200x4096", "1", true),
+            ("4097x200", "1", false),
+            ("200x4097", "1", false),
+            ("4000x2500", "2", true),
+            ("4000x2501", "2", false),
+            ("2500x4000", "2", true),
+            ("2501x4000", "2", false),
+            ("4096x4096", "2", false),
+            ("0x200", "1", false),
+            ("+200x200", "1", false),
+            ("-200x200", "1", false),
+            ("200x+200", "1", false),
+            (" 200x200", "1", false),
+            ("200x200 ", "1", false),
+            ("200X200", "1", false),
+            ("200x200x1", "1", false),
+            ("200", "1", false),
+            ("x200", "1", false),
+            ("200x", "1", false),
+            ("99999999999999999999x200", "1", false),
+            ("200x4294967296", "1", false),
+        ] {
+            let parsed = parse(&args(&[
+                "--render", "a.png", "--size", size_arg, "--scale", scale_arg,
+            ]));
+            assert_eq!(parsed.is_ok(), ok, "{size_arg}@{scale_arg}");
+            if !ok {
+                assert!(matches!(parsed, Err(Error::Usage(_))));
+            }
+        }
+    }
+
+    #[test]
+    fn duplicates_missing_values_render_only_and_invalid_values_are_rejected() {
+        for bad in [
+            &["--render"][..],
+            &["--size"][..],
+            &["--scale"][..],
+            &["--view"][..],
+            &["--theme"][..],
+            &["--size", "960x600"][..],
+            &["--scale", "1"][..],
+            &["--scale", "2", "--demo"][..],
+            &["--render", "a.png", "--render", "b.png"][..],
+            &[
+                "--render", "a.png", "--size", "200x200", "--size", "300x300",
+            ][..],
+            &["--render", "a.png", "--scale", "1", "--scale", "2"][..],
+            &["--demo", "--demo"][..],
+            &["--view", "probe", "--view", "probe"][..],
+            &["--theme", "light", "--theme", "dark"][..],
+            &["--view", "shell"][..],
+            &["--view", "palette"][..],
+            &["--view", "unknown"][..],
+            &["--view", "Probe"][..],
+            &["--theme", "Light"][..],
+            &["--theme", "DARK"][..],
+            &["--theme", "system"][..],
+            &["--render", "a.png", "--scale", "0"][..],
+            &["--render", "a.png", "--scale", "3"][..],
+            &["--render", "a.png", "--scale", "01"][..],
+            &["--render", "a.png", "--scale", "+1"][..],
+            &["--render", "a.png", "--scale", "1.0"][..],
+            &["-NSApplicationCrashOnExceptions", "NO"][..],
+            &["-psn_0_1"][..],
+            &[""][..],
+            &["probe.png"][..],
+            &["--render=a.png"][..],
+            &["--Version"][..],
+            &["--"][..],
+        ] {
+            assert!(matches!(parse(&args(bad)), Err(Error::Usage(_))), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn render_path_raw_byte_validation_and_non_utf8_rejection() {
+        let non_utf8_png = OsString::from_vec(b"dir\xff/\xfe.png".to_vec());
+        let parsed = parse(&[OsString::from("--render"), non_utf8_png.clone()]);
+        assert_eq!(
+            parsed,
+            Ok(Options::Render(RenderSpec {
+                path: non_utf8_png,
+                width: 1440,
+                height: 900,
+                scale: 1,
+                demo: false,
+                view: View::Probe,
+                theme: Theme::Light,
+            }))
+        );
+        for good in [
+            "a.png",
+            "/a.png",
+            "dir/a.png",
+            "../a.png",
+            "link/../한글.png",
+            ".a.png",
+            "..png",
+        ] {
+            assert!(
+                parse(&args(&["--render", good])).is_ok(),
+                "expected ok for {good}"
+            );
+        }
+        for bad_bytes in [
+            b"".as_slice(),
+            b"/",
+            b".",
+            b"..",
+            b".png",
+            b"a/.png",
+            b"a.PNG",
+            b"a.Png",
+            b"a.png/",
+            b"a/b/",
+            b"a/.",
+            b"a/..",
+            b"a\0.png",
+            b"\0/a.png",
+            b"dir\xff/a.PNG",
+            b"\xff",
+        ] {
+            let parsed = parse(&[
+                OsString::from("--render"),
+                OsString::from_vec(bad_bytes.to_vec()),
+            ]);
+            assert!(
+                matches!(parsed, Err(Error::Usage(_))),
+                "expected err for {bad_bytes:?}"
+            );
+        }
+        let raw_bad = OsString::from_vec(vec![0xff]);
+        for list in [
+            vec![raw_bad.clone()],
+            vec![OsString::from("--theme"), raw_bad.clone()],
+            vec![OsString::from("--view"), raw_bad.clone()],
+            vec![
+                OsString::from("--render"),
+                OsString::from("a.png"),
+                OsString::from("--scale"),
+                raw_bad.clone(),
+            ],
+            vec![
+                OsString::from("--render"),
+                OsString::from("a.png"),
+                OsString::from("--size"),
+                raw_bad,
+            ],
+        ] {
+            assert!(matches!(parse(&list), Err(Error::Usage(_))), "{list:?}");
+        }
+    }
+}
