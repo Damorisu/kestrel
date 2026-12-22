@@ -498,6 +498,16 @@ if (!f_ts_create || !f_ts_line || !f_line_bounds || !f_line_offset || !f_line_in
         "objc_msgSendSuper",
         "objc_getClass",
         "sel_registerName",
+        "sel_getName",
+        "objc_autorelease",
+        "class_conformsToProtocol",
+        "method_setImplementation",
+        "class_getInstanceMethod",
+        "CGEventCreateScrollWheelEvent2",
+        "CGEventCreateMouseEvent",
+        "CGEventSetLocation",
+        "CGEventSetFlags",
+        "CGEventSetIntegerValueField",
         "objc_retain",
         "objc_release",
         "objc_autoreleasePoolPush",
@@ -510,6 +520,12 @@ if (!f_ts_create || !f_ts_line || !f_line_bounds || !f_line_offset || !f_line_in
             "if(!dlsym(RTLD_DEFAULT,\"{name}\"))return __LINE__;\n"
         ));
     }
+    source.push_str(
+        r#"
+if(!class_conformsToProtocol([NSTextView class],@protocol(NSTextInputClient)))return __LINE__;
+int requiredInput=0;
+"#,
+    );
     for (delegate, methods) in [
         (true, <std::rc::Rc<dyn Delegate> as class::State>::METHODS),
         (false, <std::rc::Rc<dyn View> as class::State>::METHODS),
@@ -521,11 +537,82 @@ if (!f_ts_create || !f_ts_line || !f_line_bounds || !f_line_offset || !f_line_in
                 source.push_str(&format!(r#"const char *{0}_types=protocol_getMethodDescription(@protocol(NSApplicationDelegate),sel_registerName("{1}"),NO,YES).types;
 if(!{0}_types || strcmp({0}_types,"{2}"))return __LINE__;
 "#,name.trim_end_matches(':'),name,types));
+            } else if matches!(name, "windowDidMove:" | "windowWillClose:") {
+                source.push_str(&format!(r#"{{const char *t=protocol_getMethodDescription(@protocol(NSWindowDelegate),sel_registerName("{name}"),NO,YES).types;
+if(!t || strcmp(t,"{types}"))return __LINE__;}}
+"#));
             } else {
-                source.push_str(&format!(r#"if(check(class_getInstanceMethod([NSView class],sel_registerName("{name}")),"{types}"))return __LINE__;
+                source.push_str(&format!(r#"{{const char *t=protocol_getMethodDescription(@protocol(NSTextInputClient),sel_registerName("{name}"),YES,YES).types;
+if(t){{requiredInput++; if(strcmp(t,"{types}"))return __LINE__;}}else if(check(class_getInstanceMethod([NSView class],sel_registerName("{name}")),"{types}"))return __LINE__;}}
 "#));
             }
         }
+    }
+    source.push_str(r#"
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("type")),"Q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("modifierFlags")),"Q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("phase")),"Q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("momentumPhase")),"Q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("clickCount")),"q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("buttonNumber")),"q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("keyCode")),"S16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("isARepeat")),"B16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("hasPreciseScrollingDeltas")),"B16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("characters")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("charactersIgnoringModifiers")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("scrollingDeltaX")),"d16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("scrollingDeltaY")),"d16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEvent class],sel_registerName("locationInWindow")),"{CGPoint=dd}16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("inputContext")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("interpretKeyEvents:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("convertPoint:fromView:")),"{CGPoint=dd}40@0:8{CGPoint=dd}16@32"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("convertRect:toView:")),"{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("delegate")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("setDelegate:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("convertPointFromScreen:")),"{CGPoint=dd}32@0:8{CGPoint=dd}16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("convertRectToScreen:")),"{CGRect={CGPoint=dd}{CGSize=dd}}48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("setFrameOrigin:")),"v32@0:8{CGPoint=dd}16"))return __LINE__;
+if(check(class_getInstanceMethod([NSTextInputContext class],sel_registerName("discardMarkedText")),"v16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSTextInputContext class],sel_registerName("invalidateCharacterCoordinates")),"v16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSAttributedString class],sel_registerName("string")),"@16@0:8"))return __LINE__;
+id allocated=[NSAttributedString alloc];
+if(check(class_getInstanceMethod(object_getClass(allocated),sel_registerName("initWithString:")),"@24@0:8@16"))return __LINE__;
+[allocated release];
+if(check(class_getInstanceMethod([NSObject class],sel_registerName("isKindOfClass:")),"B24@0:8#16"))return __LINE__;
+if(check(class_getClassMethod([NSString class],sel_registerName("stringWithCharacters:length:")),"@32@0:8r^S16Q24"))return __LINE__;
+if(check(class_getClassMethod([NSEvent class],sel_registerName("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")),"@96@0:8Q16{CGPoint=dd}24Q40d48q56@64@72@80B88S92"))return __LINE__;
+if(check(class_getClassMethod([NSEvent class],sel_registerName("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")),"@92@0:8Q16{CGPoint=dd}24Q40d48q56@64q72q80f88"))return __LINE__;
+if(check(class_getClassMethod([NSEvent class],sel_registerName("eventWithCGEvent:")),"@24@0:8^{__CGEvent=}16"))return __LINE__;
+if(check(class_getInstanceMethod([NSArray class],sel_registerName("count")),"Q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSString class],sel_registerName("length")),"Q16@0:8"))return __LINE__;
+if(requiredInput!=11)return __LINE__;
+const char *(*selName)(SEL)=sel_getName;
+CGEventRef (*wheel)(CGEventSourceRef,CGScrollEventUnit,uint32_t,int32_t,int32_t,int32_t)=CGEventCreateScrollWheelEvent2;
+CGEventRef (*button)(CGEventSourceRef,CGEventType,CGPoint,CGMouseButton)=CGEventCreateMouseEvent;
+void (*place)(CGEventRef,CGPoint)=CGEventSetLocation;
+void (*modify)(CGEventRef,CGEventFlags)=CGEventSetFlags;
+void (*field)(CGEventRef,CGEventField,int64_t)=CGEventSetIntegerValueField;
+if(!selName || !wheel || !button || !place || !modify || !field)return __LINE__;
+_Static_assert(sizeof(CGScrollEventUnit)==4 && sizeof(CGEventType)==4 && sizeof(CGMouseButton)==4 && sizeof(CGEventField)==4 && sizeof(CGEventFlags)==8,"event scalars");
+"#);
+    for (name, value) in [
+        ("LeftMouseDown", input::LEFT_MOUSE_DOWN),
+        ("LeftMouseUp", input::LEFT_MOUSE_UP),
+        ("RightMouseDown", input::RIGHT_MOUSE_DOWN),
+        ("RightMouseUp", input::RIGHT_MOUSE_UP),
+        ("LeftMouseDragged", input::LEFT_MOUSE_DRAGGED),
+        ("RightMouseDragged", input::RIGHT_MOUSE_DRAGGED),
+        ("KeyDown", input::KEY_DOWN),
+        ("KeyUp", input::KEY_UP),
+        ("FlagsChanged", input::FLAGS_CHANGED),
+        ("ScrollWheel", input::SCROLL_WHEEL),
+        ("OtherMouseDown", input::OTHER_MOUSE_DOWN),
+        ("OtherMouseUp", input::OTHER_MOUSE_UP),
+        ("OtherMouseDragged", input::OTHER_MOUSE_DRAGGED),
+    ] {
+        source.push_str(&format!(
+            "_Static_assert(NSEventType{name}=={value},\"{name}\");\n"
+        ));
     }
     source.push_str(r#"
 _Static_assert(sizeof(NSWindowStyleMask)==8 && sizeof(NSBackingStoreType)==8 && sizeof(NSViewLayerContentsRedrawPolicy)==8,"AppKit enums");

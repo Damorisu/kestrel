@@ -269,6 +269,7 @@
 - View에 `event(&self, &Main, NativeEvent) -> Disposition`, `input(&self, &Main, InputRequest) -> Result<InputReply>`를 더한다. NativeEvent는 키·수정 키·버튼·위치·클릭 수·스크롤 두 축·정밀 여부·접촉 및 관성 단계를 값으로 복사한다. 처리 결과는 소비·입력기 해석·상위 전달 중 하나다.
 - `objc.md` 8장의 필수 11개를 모두 등록한다. InputRequest와 InputReply는 각 셀렉터의 인자와 결과를 열거형으로 나눈다. 글은 NSString 또는 NSAttributedString의 평문만 64 KiB까지, 범위는 Range16, 미지정은 NSNotFound(isize::MAX)로 구별한다. actualRange는 비널일 때만 쓴다. 반환 객체는 호출자의 풀까지 살아 있어야 한다.
 - `Window::to_screen(&self, &Main, Rect) -> Result<Rect>`, `from_screen(&self, &Main, Point) -> Result<Point>`, `sync_input(&self, &Main, discard: bool) -> Result<()>`은 뷰와 화면 사이에 창을 거쳐 변환하고 조합 폐기 또는 좌표 무효화를 요청한다.
+- 선택자 이름은 UTF-8 256바이트까지 복사한다. 요청과 다른 종류의 답, 범위 합 넘침과 비유한 좌표가 든 답은 답 없음으로 처리한다.
 - 완료 조건은 프로토콜 적합·inputContext 존재, 11개 형 부호화 일치, 두 문자열 형의 동일 결과, null 출력 인자와 잘못된 형 거부 경로, 재진입 중 중복 대여 0건이다.
 
 ### ㉔ 메뉴·클립보드 감싸개

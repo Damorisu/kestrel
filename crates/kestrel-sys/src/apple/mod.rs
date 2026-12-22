@@ -114,3 +114,6 @@ pub use app::{Application, Delegate, View, Window};
 
 mod text;
 pub use text::{Face, Font, Line, Metrics};
+
+mod input;
+pub use input::{ButtonAction, Disposition, InputReply, InputRequest, NativeEvent};

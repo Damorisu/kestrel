@@ -1,6 +1,7 @@
 use super::{
     Canvas, CfString, Id, Main, Owned, Point, Raw, Rect, Size,
     class::{Method, Registration, State, instance, state},
+    input::{self, Disposition, InputReply, InputRequest, NativeEvent},
     message::*,
     pool,
     queue::callback,
@@ -24,16 +25,22 @@ pub trait Delegate {
     fn quit_on_close(&self, main: &Main) -> bool;
 }
 pub trait View {
+    fn event(&self, _: &Main, _: NativeEvent) -> Disposition {
+        Disposition::Forward
+    }
+    fn input(&self, _: &Main, _: InputRequest) -> Result<InputReply> {
+        Ok(InputReply::None)
+    }
     fn draw(&self, main: &Main, canvas: &mut Canvas<'_>, dirty: Rect);
     fn changed(&self, main: &Main, size: Size, scale: f64, dark: bool);
 }
 
-fn get(receiver: Id, name: &'static CStr) -> Raw {
+pub(super) fn get(receiver: Id, name: &'static CStr) -> Raw {
     type Send = unsafe extern "C-unwind" fn(Id, Id) -> Raw;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name)) }
 }
-fn set(receiver: Id, name: &'static CStr, object: Raw) {
+pub(super) fn set(receiver: Id, name: &'static CStr, object: Raw) {
     type Send = unsafe extern "C-unwind" fn(Id, Id, Raw) -> ();
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name), object) }
@@ -43,10 +50,10 @@ fn flag(receiver: Id, name: &'static CStr, enabled: bool) {
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name), enabled) }
 }
-fn run_loop(receiver: Id) {
+pub(super) fn action(receiver: Id, name: &'static CStr) {
     type Send = unsafe extern "C-unwind" fn(Id, Id) -> ();
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
-    unsafe { send(receiver, selector(c"run")) }
+    unsafe { send(receiver, selector(name)) }
 }
 fn dictionary(receiver: Id, value: Id, key: Id) -> Raw {
     type Send = unsafe extern "C-unwind" fn(Id, Id, Id, Id) -> Raw;
@@ -60,12 +67,12 @@ fn dictionary(receiver: Id, value: Id, key: Id) -> Raw {
         )
     }
 }
-fn query(receiver: Id, name: &'static CStr, object: Id) -> bool {
+pub(super) fn query(receiver: Id, name: &'static CStr, object: Id) -> bool {
     type Send = unsafe extern "C-unwind" fn(Id, Id, Id) -> bool;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name), object) }
 }
-fn object_arg(receiver: Id, name: &'static CStr, object: Id) -> Raw {
+pub(super) fn object_arg(receiver: Id, name: &'static CStr, object: Id) -> Raw {
     type Send = unsafe extern "C-unwind" fn(Id, Id, Id) -> Raw;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name), object) }
@@ -75,10 +82,10 @@ fn bounds(receiver: Id) -> Rect {
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(c"bounds")) }
 }
-fn scale(receiver: Id) -> f64 {
+pub(super) fn scalar(receiver: Id, name: &'static CStr) -> f64 {
     type Send = unsafe extern "C-unwind" fn(Id, Id) -> f64;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
-    unsafe { send(receiver, selector(c"backingScaleFactor")) }
+    unsafe { send(receiver, selector(name)) }
 }
 fn minimum(receiver: Id, size: Size) {
     type Send = unsafe extern "C-unwind" fn(Id, Id, Size) -> ();
@@ -110,15 +117,15 @@ fn initialize(receiver: Id, rect: Rect, style: usize, backing: usize, defer: boo
     }
 }
 
-fn required(raw: Raw) -> Result<Id> {
+pub(super) fn required(raw: Raw) -> Result<Id> {
     Id::new(raw).ok_or(Error::Framework("AppKit object"))
 }
-fn main_thread() -> Main {
+pub(super) fn main_thread() -> Main {
     Main::get().unwrap_or_else(|_| std::process::abort())
 }
 
 type Handler = Rc<dyn Delegate>;
-type Content = Rc<dyn View>;
+pub(super) type Content = Rc<dyn View>;
 impl State for Handler {
     const NAME: &'static CStr = c"KestrelApplicationDelegate";
     const PARENT: &'static CStr = c"NSObject";
@@ -193,7 +200,7 @@ impl Application {
             }
             let owner = instance(delegate)?;
             set(app, c"setDelegate:", owner.0.as_ptr());
-            run_loop(app);
+            action(app, c"run");
             set(app, c"setDelegate:", ptr::null_mut());
             Ok(())
         })
@@ -201,9 +208,84 @@ impl Application {
 }
 
 impl State for Content {
+    const PROTOCOL: Option<&CStr> = Some(c"NSTextInputClient");
     const NAME: &'static CStr = c"KestrelContentView";
     const PARENT: &'static CStr = c"NSView";
     const METHODS: &'static [Method] = &[
+        Method(c"mouseDown:", input::event as *const (), c"v24@0:8@16"),
+        Method(c"mouseUp:", input::event as *const (), c"v24@0:8@16"),
+        Method(c"rightMouseDown:", input::event as *const (), c"v24@0:8@16"),
+        Method(c"rightMouseUp:", input::event as *const (), c"v24@0:8@16"),
+        Method(c"mouseDragged:", input::event as *const (), c"v24@0:8@16"),
+        Method(
+            c"rightMouseDragged:",
+            input::event as *const (),
+            c"v24@0:8@16",
+        ),
+        Method(c"keyDown:", input::event as *const (), c"v24@0:8@16"),
+        Method(c"keyUp:", input::event as *const (), c"v24@0:8@16"),
+        Method(c"flagsChanged:", input::event as *const (), c"v24@0:8@16"),
+        Method(c"scrollWheel:", input::event as *const (), c"v24@0:8@16"),
+        Method(c"otherMouseDown:", input::event as *const (), c"v24@0:8@16"),
+        Method(c"otherMouseUp:", input::event as *const (), c"v24@0:8@16"),
+        Method(
+            c"otherMouseDragged:",
+            input::event as *const (),
+            c"v24@0:8@16",
+        ),
+        Method(
+            c"windowWillClose:",
+            input::closing as *const (),
+            c"v24@0:8@16",
+        ),
+        Method(c"windowDidMove:", input::moved as *const (), c"v24@0:8@16"),
+        Method(
+            c"insertText:replacementRange:",
+            input::insert as *const (),
+            c"v40@0:8@16{_NSRange=QQ}24",
+        ),
+        Method(
+            c"doCommandBySelector:",
+            input::command as *const (),
+            c"v24@0:8:16",
+        ),
+        Method(
+            c"setMarkedText:selectedRange:replacementRange:",
+            input::mark as *const (),
+            c"v56@0:8@16{_NSRange=QQ}24{_NSRange=QQ}40",
+        ),
+        Method(c"unmarkText", input::unmark as *const (), c"v16@0:8"),
+        Method(
+            c"selectedRange",
+            input::selected as *const (),
+            c"{_NSRange=QQ}16@0:8",
+        ),
+        Method(
+            c"markedRange",
+            input::marked as *const (),
+            c"{_NSRange=QQ}16@0:8",
+        ),
+        Method(c"hasMarkedText", input::has_marked as *const (), c"B16@0:8"),
+        Method(
+            c"attributedSubstringForProposedRange:actualRange:",
+            input::substring as *const (),
+            c"@40@0:8{_NSRange=QQ}16^{_NSRange=QQ}32",
+        ),
+        Method(
+            c"validAttributesForMarkedText",
+            input::attributes as *const (),
+            c"@16@0:8",
+        ),
+        Method(
+            c"firstRectForCharacterRange:actualRange:",
+            input::first_rect as *const (),
+            c"{CGRect={CGPoint=dd}{CGSize=dd}}40@0:8{_NSRange=QQ}16^{_NSRange=QQ}32",
+        ),
+        Method(
+            c"characterIndexForPoint:",
+            input::index as *const (),
+            c"Q32@0:8{CGPoint=dd}16",
+        ),
         Method(c"isFlipped", yes as *const (), c"B16@0:8"),
         Method(c"acceptsFirstResponder", yes as *const (), c"B16@0:8"),
         Method(
@@ -235,7 +317,7 @@ impl State for Content {
 extern "C" fn yes(_: Id, _: Id) -> bool {
     callback(|| true)
 }
-fn parent(receiver: Id) -> Super {
+pub(super) fn parent(receiver: Id) -> Super {
     Super {
         receiver,
         super_class: class(Content::PARENT).unwrap_or_else(|_| std::process::abort()),
@@ -280,7 +362,7 @@ fn changed(this: Id, main: &Main) {
         return;
     };
     let size = bounds(this).size;
-    let factor = scale(window);
+    let factor = scalar(window, c"backingScaleFactor");
     if valid(size)
         && factor.is_finite()
         && factor > 0.0
@@ -335,8 +417,8 @@ extern "C" fn draw(this: Id, _: Id, dirty: Rect) {
 }
 
 pub struct Window {
-    window: Owned<()>,
-    view: Owned<Content>,
+    pub(super) window: Owned<()>,
+    pub(super) view: Owned<Content>,
 }
 impl Window {
     pub fn new(main: &Main, initial: Size, min: Size, view: Rc<dyn View>) -> Result<Self> {
@@ -369,6 +451,7 @@ impl Window {
             flag(view.0, c"setWantsLayer:", true);
             policy(view.0, REDRAW_ON_DEMAND);
             set(id, c"setContentView:", view.0.as_ptr());
+            set(id, c"setDelegate:", view.0.as_ptr());
             if !query(id, c"makeFirstResponder:", view.0) {
                 return Err(Error::Framework("makeFirstResponder"));
             }
@@ -377,7 +460,12 @@ impl Window {
         })
     }
     pub fn show(&self, _: &Main) -> Result<()> {
-        pool(|_| set(self.window.0, c"makeKeyAndOrderFront:", ptr::null_mut()));
+        pool(|_| {
+            if get(self.window.0, c"delegate").is_null() {
+                set(self.window.0, c"setDelegate:", self.view.0.as_ptr());
+            }
+            set(self.window.0, c"makeKeyAndOrderFront:", ptr::null_mut());
+        });
         Ok(())
     }
     pub fn redraw(&self, _: &Main) {

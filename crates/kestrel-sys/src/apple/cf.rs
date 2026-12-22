@@ -73,7 +73,6 @@ impl<T: CfType> Drop for Cf<T> {
 }
 
 impl<T: CfType> CfRef<'_, T> {
-    #[cfg(test)]
     pub(super) unsafe fn from_get(raw: CfRaw, call: &'static str) -> Result<Self> {
         let ptr = NonNull::new(raw.cast_mut()).ok_or(Error::Framework(call))?;
         Ok(Self(ptr, PhantomData))
