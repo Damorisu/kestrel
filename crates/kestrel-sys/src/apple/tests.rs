@@ -172,6 +172,7 @@ fn sdk_layout_symbols_and_encodings() {
     let mut source = String::from(
         r#"
 #import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
 #import <CoreText/CoreText.h>
@@ -253,6 +254,12 @@ if(strcmp(@encode({0}),"{3}"))return __LINE__;
     );
     source.push_str(&format!(
         "_Static_assert(NSNotFound=={NS_NOT_FOUND} && kCFNotFound=={CF_NOT_FOUND},\"sentinels\");\n"
+    ));
+    source.push_str(&format!(
+        "_Static_assert((NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable)=={} && NSBackingStoreBuffered=={} && NSViewLayerContentsRedrawOnSetNeedsDisplay=={},\"window\");\n",
+        app::WINDOW_STYLE,
+        app::BACKING_BUFFERED,
+        app::REDRAW_ON_DEMAND
     ));
     layout!(CfStringEncoding, "CFStringEncoding", "I");
     layout!(u16, "UniChar", "S");
@@ -503,6 +510,82 @@ if (!f_ts_create || !f_ts_line || !f_line_bounds || !f_line_offset || !f_line_in
             "if(!dlsym(RTLD_DEFAULT,\"{name}\"))return __LINE__;\n"
         ));
     }
+    for (delegate, methods) in [
+        (true, <std::rc::Rc<dyn Delegate> as class::State>::METHODS),
+        (false, <std::rc::Rc<dyn View> as class::State>::METHODS),
+    ] {
+        for class::Method(name, _, types) in methods {
+            let name = name.to_str().unwrap();
+            let types = types.to_str().unwrap();
+            if delegate {
+                source.push_str(&format!(r#"const char *{0}_types=protocol_getMethodDescription(@protocol(NSApplicationDelegate),sel_registerName("{1}"),NO,YES).types;
+if(!{0}_types || strcmp({0}_types,"{2}"))return __LINE__;
+"#,name.trim_end_matches(':'),name,types));
+            } else {
+                source.push_str(&format!(r#"if(check(class_getInstanceMethod([NSView class],sel_registerName("{name}")),"{types}"))return __LINE__;
+"#));
+            }
+        }
+    }
+    source.push_str(r#"
+_Static_assert(sizeof(NSWindowStyleMask)==8 && sizeof(NSBackingStoreType)==8 && sizeof(NSViewLayerContentsRedrawPolicy)==8,"AppKit enums");
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("isReleasedWhenClosed")),"B16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("isFlipped")),"B16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("clipsToBounds")),"B16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("wantsLayer")),"B16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("layer")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod(NSClassFromString(@"CALayer"),sel_registerName("displayIfNeeded")),"v16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod(NSClassFromString(@"CALayer"),sel_registerName("needsDisplay")),"B16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("styleMask")),"Q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("contentMinSize")),"{CGSize=dd}16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("layerContentsRedrawPolicy")),"q16@0:8"))return __LINE__;
+if(!NSAppearanceNameAqua || !NSAppearanceNameDarkAqua)return __LINE__;
+CGAffineTransform (*ctm)(CGContextRef)=CGContextGetCTM;
+CGRect (*clip)(CGContextRef)=CGContextGetClipBoundingBox;
+if(!ctm||!clip||!dlsym(RTLD_DEFAULT,"object_getClass"))return __LINE__;
+_Static_assert(NSEventTypeApplicationDefined==15,"event");
+if(check(class_getClassMethod([NSApplication class],sel_registerName("sharedApplication")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("delegate")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("setDelegate:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("run")),"v16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("windows")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("terminate:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("stop:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("postEvent:atStart:")),"v28@0:8@16B24"))return __LINE__;
+if(check(class_getClassMethod([NSEvent class],sel_registerName("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")),"@92@0:8Q16{CGPoint=dd}24Q40d48q56@64s72q76q84"))return __LINE__;
+if(check(class_getClassMethod([NSUserDefaults class],sel_registerName("standardUserDefaults")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSUserDefaults class],sel_registerName("registerDefaults:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getClassMethod([NSNumber class],sel_registerName("numberWithBool:")),"@20@0:8B16"))return __LINE__;
+if(check(class_getClassMethod([NSDictionary class],sel_registerName("dictionaryWithObject:forKey:")),"@32@0:8@16@24"))return __LINE__;
+if(check(class_getClassMethod([NSObject class],sel_registerName("alloc")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSObject class],sel_registerName("isEqual:")),"B24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSObject class],sel_registerName("performSelector:withObject:afterDelay:")),"v40@0:8:16@24d32"))return __LINE__;
+if(check(class_getClassMethod([NSArray class],sel_registerName("arrayWithObject:")),"@24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSArray class],sel_registerName("arrayByAddingObject:")),"@24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSArray class],sel_registerName("objectEnumerator")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSEnumerator class],sel_registerName("nextObject")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSAppearance class],sel_registerName("bestMatchFromAppearancesWithNames:")),"@24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("initWithContentRect:styleMask:backing:defer:")),"@68@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16Q48Q56B64"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("setReleasedWhenClosed:")),"v20@0:8B16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("setContentMinSize:")),"v32@0:8{CGSize=dd}16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("setContentView:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("contentView")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("makeFirstResponder:")),"B24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("firstResponder")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("makeKeyAndOrderFront:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("backingScaleFactor")),"d16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("close")),"v16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("window")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("effectiveAppearance")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("bounds")),"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("setClipsToBounds:")),"v20@0:8B16"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("setWantsLayer:")),"v20@0:8B16"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("setNeedsDisplay:")),"v20@0:8B16"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("setLayerContentsRedrawPolicy:")),"v24@0:8q16"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("display")),"v16@0:8"))return __LINE__;
+if(check(class_getClassMethod([NSGraphicsContext class],sel_registerName("currentContext")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSGraphicsContext class],sel_registerName("CGContext")),"^{CGContext=}16@0:8"))return __LINE__;
+"#);
     source.push_str(r#"
 Class value=[NSValue class];
 return check(class_getClassMethod(value,@selector(valueWithRect:)),"@48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")
@@ -530,6 +613,8 @@ return check(class_getClassMethod(value,@selector(valueWithRect:)),"@48@0:8{CGRe
             "probe.m",
             "-framework",
             "Foundation",
+            "-framework",
+            "AppKit",
             "-framework",
             "CoreFoundation",
             "-framework",

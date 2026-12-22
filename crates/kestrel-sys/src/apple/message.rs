@@ -1,10 +1,10 @@
-use super::{Borrowed, Id, Range16, Raw, Rect, pool};
+#[cfg(test)]
+use super::{Borrowed, Range16, Rect, pool};
+use super::{Id, Raw};
 use crate::{Error, Result};
-use std::{
-    ffi::{CStr, c_char},
-    marker::PhantomData,
-    mem::transmute,
-};
+use std::ffi::{CStr, c_char};
+#[cfg(test)]
+use std::{marker::PhantomData, mem::transmute};
 
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C-unwind" {
@@ -31,14 +31,18 @@ pub(super) fn class(name: &'static CStr) -> Result<Id> {
     Id::new(raw).ok_or(Error::Unsupported("Objective-C class"))
 }
 
+#[cfg(test)]
 pub(super) enum RectValue {}
+#[cfg(test)]
 pub(super) enum RangeValue {}
 
+#[cfg(test)]
 fn with_value<T, R>(raw: Raw, f: impl for<'a> FnOnce(Borrowed<'a, T>) -> R) -> Result<R> {
     let receiver = Id::new(raw).ok_or(Error::Invalid("nil receiver"))?;
     Ok(f(Borrowed(receiver, PhantomData)))
 }
 
+#[cfg(test)]
 pub(super) fn with_rect<R>(
     rect: Rect,
     f: impl for<'a> FnOnce(Borrowed<'a, RectValue>) -> R,
@@ -53,6 +57,7 @@ pub(super) fn with_rect<R>(
     })
 }
 
+#[cfg(test)]
 pub(super) fn with_range<R>(
     range: Range16,
     f: impl for<'a> FnOnce(Borrowed<'a, RangeValue>) -> R,
@@ -71,6 +76,7 @@ pub(super) fn with_range<R>(
     })
 }
 
+#[cfg(test)]
 impl Borrowed<'_, RectValue> {
     pub(super) fn rect(&self) -> Rect {
         let sel = selector(c"rectValue");
@@ -92,6 +98,7 @@ impl Borrowed<'_, RectValue> {
     }
 }
 
+#[cfg(test)]
 impl Borrowed<'_, RangeValue> {
     pub(super) fn range(&self) -> Range16 {
         let sel = selector(c"rangeValue");

@@ -102,15 +102,15 @@ mod draw;
 pub use draw::{Bitmap, Canvas, Rgba};
 mod png;
 
-#[cfg(test)]
 mod message;
 #[cfg(test)]
 mod tests;
 
 mod queue;
 pub use queue::{Main, dispatch};
-#[cfg(test)]
+mod app;
 mod class;
+pub use app::{Application, Delegate, View, Window};
 
 mod text;
 pub use text::{Face, Font, Line, Metrics};

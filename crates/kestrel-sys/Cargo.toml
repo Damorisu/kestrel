@@ -21,3 +21,7 @@ dbg_macro = "deny"
 [[test]]
 name = "main_queue"
 harness = false
+
+[[test]]
+name = "app"
+harness = false

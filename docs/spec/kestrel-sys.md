@@ -258,6 +258,7 @@
 - `Application::new(&Main) -> Result<Application>`, `run(&self, &Main, Rc<dyn Delegate>) -> Result<()>`. Delegate의 `launched(&self, &Main)`, `terminating(&self, &Main)`, `quit_on_close(&self, &Main) -> bool`을 연결한다. 대리자를 종료까지 소유한다.
 - `Window::new(&Main, Size, Size, Rc<dyn View>) -> Result<Window>`, `show(&self, &Main) -> Result<()>`, `redraw(&self, &Main)`. 크기는 초기·최소 콘텐츠 순이다. 스타일 0x0F, Buffered, `setReleasedWhenClosed:NO`를 호출한다. 첫 응답자로 뷰를 지정한다.
 - View의 `draw(&self, &Main, &mut Canvas<'_>, Rect)`, `changed(&self, &Main, Size, f64, bool)`은 더러운 영역과 크기·배율·다크 여부를 받는다. flipped·레이어 기반 뷰에 요청 시 다시 그린다. currentContext는 drawRect 안에서만 빌리고 놓지 않는다.
+- 뷰에 `setClipsToBounds:YES`를 설정하고 더러운 영역과 뷰 경계의 교집합만 `draw`에 넘긴다. 교집합이 비면 호출하지 않는다.
 - `Application::new`는 sharedApplication보다 먼저 `NSApplicationCrashOnExceptions`를 참으로 등록한다(registerDefaults라 디스크에 쓰지 않는다). AppKit이 실행 고리에서 잡아 기록만 하는 Objective-C 예외도 앱을 끝낸다.
 - 완료 조건은 대리자 형 부호화 대조, 최소보다 작은 초기값 거부, 두 번 그린 뒤 상태 동일, 닫은 뒤 이중 해제 0건, 별도 자식에서 실행 고리 안의 Objective-C 예외가 다음 동작 없이 비정상 종료하는 것이다.
 

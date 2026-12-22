@@ -98,11 +98,11 @@
 | crates/kestrel-sys/src/apple/tests.rs | assert_last_owner | 1 | 등록한 슬롯에서 +1을 얻어 별도 Owned로 한 번 반납한다. |
 | crates/kestrel-sys/src/apple/tests.rs | assert_last_owner | 2 | 마지막 소유권 반납 뒤에도 슬롯은 유효하며 nil을 확인한다. |
 | crates/kestrel-sys/src/apple/tests.rs | drop | 1 | 초기화한 슬롯을 같은 주소에서 한 번 파기한 뒤 사용하지 않는다. |
-| crates/kestrel-sys/src/apple/class.rs | - | 1 | arm64 런타임의 BOOL과 포인터 폭을 따르며 IMP는 인자 둘을 받는 dealloc 전용이다. |
+| crates/kestrel-sys/src/apple/class.rs | - | 1 | arm64 런타임의 BOOL과 포인터 폭을 따르며 IMP는 arm64에서 포인터 한 개이며 호출은 등록한 형으로만 한다. |
 | crates/kestrel-sys/src/apple/class.rs | drop | 1 | 등록 전 쌍만 가드에 남아 한 번 폐기한다. |
-| crates/kestrel-sys/src/apple/class.rs | register | 1 | 등록된 NSObject와 NUL 종결 이름을 주고 미등록 쌍을 독점한다. |
+| crates/kestrel-sys/src/apple/class.rs | register | 1 | 등록된 NSObject 또는 NSView와 NUL 종결 이름을 주고 미등록 쌍을 독점한다. |
 | crates/kestrel-sys/src/apple/class.rs | register | 2 | 등록 전 포인터 크기와 정렬 지수 3으로 슬롯을 추가한다. |
-| crates/kestrel-sys/src/apple/class.rs | register | 3 | dealloc 선택자와 v16@0:8에 맞는 C 함수를 전달한다. |
+| crates/kestrel-sys/src/apple/class.rs | register | 3 | 등록 전 각 선택자에 SDK와 대조한 부호화와 같은 형의 고정 C 콜백을 전달한다. |
 | crates/kestrel-sys/src/apple/class.rs | register | 4 | 종결된 고정 이름으로 영속 프로토콜을 조회한다. |
 | crates/kestrel-sys/src/apple/class.rs | register | 5 | 비널 프로토콜을 미등록 클래스에만 추가한다. |
 | crates/kestrel-sys/src/apple/class.rs | register | 6 | 모든 추가 성공 후 한 번 등록하고 폐기 가드를 잊는다. |
@@ -115,7 +115,7 @@
 | crates/kestrel-sys/src/apple/class.rs | dealloc | 5 | 살아 있는 수신자와 직접 부모를 담은 지역 구조체를 넘긴 뒤 객체를 쓰지 않는다. |
 | crates/kestrel-sys/src/apple/class.rs | instance | 1 | new의 함수 포인터는 객체와 선택자를 받고 객체를 반환한다. |
 | crates/kestrel-sys/src/apple/class.rs | instance | 2 | new는 인자 없이 객체를 반환하는 C-unwind 메시지다. |
-| crates/kestrel-sys/src/apple/class.rs | instance | 3 | 등록한 NSObject 하위 클래스에서 받은 비널 +1만 Owned로 옮긴다. |
+| crates/kestrel-sys/src/apple/class.rs | instance | 3 | 등록한 대리자·뷰·탐침 클래스에서 받은 비널 +1만 Owned로 옮긴다. |
 | crates/kestrel-sys/src/apple/class.rs | instance | 4 | 새 인스턴스의 빈 포인터 슬롯에 독점 Box를 한 번 이전한다. |
 | crates/kestrel-sys/src/apple/queue.rs | - | 1 | 메인 큐 심볼은 주소만 쓰며 작업 함수는 C ABI로 문맥 하나를 받는다. |
 | crates/kestrel-sys/src/apple/queue.rs | get | 1 | 인자 없는 pthread_main_np의 int 결과가 1일 때만 표지를 만든다. |
@@ -285,3 +285,114 @@
 | crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 6 | 프레임워크 전역 심볼 kCTForegroundColorFromContextAttributeName의 포인터 값만 읽는다. |
 | crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 7 | 시험 중 살아 있는 속성 사전에서 글꼴 키의 포인터 값만 조회하고 해제하지 않는다. |
 | crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 8 | 시험 중 살아 있는 속성 사전에서 문맥 전경색 키의 포인터 값만 조회하고 해제하지 않는다. |
+| crates/kestrel-sys/src/apple/class.rs | state | 1 | T를 부착한 클래스의 살아 있는 수신자만 메인에서 받는다. |
+| crates/kestrel-sys/src/apple/class.rs | state | 2 | 해당 클래스의 정렬된 슬롯에서 초기 nil 또는 Box 포인터를 읽는다. |
+| crates/kestrel-sys/src/apple/class.rs | state | 3 | 슬롯이 비었으면 건너뛰고 메인에서 Rc를 복제한 뒤 대여를 끝낸다. |
+| crates/kestrel-sys/src/apple/draw.rs | with_context | 1 | 호출 동안 유효한 CGContext와 유한한 뷰 경계를 받고 캔버스를 밖으로 내보내지 않는다. |
+| crates/kestrel-sys/src/apple/draw.rs | with_context | 2 | 기준 상태를 한 번 저장하고 Canvas 소멸자가 복원한다. |
+| crates/kestrel-sys/src/apple/draw.rs | with_context | 3 | 저장한 상태에서만 뷰 경계로 클립하며 사용자 클립 깊이를 소비하지 않는다. |
+| crates/kestrel-sys/src/apple/app.rs | - | 1 | AppKit의 두 NSString 전역은 SDK에서 비널 객체 포인터다. |
+| crates/kestrel-sys/src/apple/app.rs | get | 1 | arm64 무인자 객체 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | get | 2 | objc_msgSend를 SDK와 대조한 무인자 객체 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | get | 3 | 풀 안에서 조회하며 alloc의 +1은 init에 이전한다. |
+| crates/kestrel-sys/src/apple/app.rs | set | 1 | arm64 객체 한 개와 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | set | 2 | objc_msgSend를 SDK와 대조한 객체 한 개와 void 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | set | 3 | nil은 대리자 해제나 선택적 sender에만 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | flag | 1 | arm64 BOOL 인자와 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | flag | 2 | objc_msgSend를 SDK와 대조한 BOOL 인자와 void 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | flag | 3 | 창과 뷰의 불 속성에만 bool을 넘긴다. |
+| crates/kestrel-sys/src/apple/app.rs | run_loop | 1 | arm64 무인자 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | run_loop | 2 | objc_msgSend를 SDK와 대조한 무인자 void 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | run_loop | 3 | 소유한 앱에 run만 보낸다. |
+| crates/kestrel-sys/src/apple/app.rs | dictionary | 1 | arm64 객체 두 개와 객체 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | dictionary | 2 | objc_msgSend를 SDK와 대조한 객체 두 개와 객체 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | dictionary | 3 | 풀 안의 NSNumber와 살아 있는 CF 문자열 키를 사전에 전달한다. |
+| crates/kestrel-sys/src/apple/app.rs | query | 1 | arm64 객체 인자와 BOOL 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | query | 2 | objc_msgSend를 SDK와 대조한 객체 인자와 BOOL 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | query | 3 | 비널 응답자 또는 외관 이름으로 질의한다. |
+| crates/kestrel-sys/src/apple/app.rs | object_arg | 1 | arm64 객체 인자와 객체 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | object_arg | 2 | objc_msgSend를 SDK와 대조한 객체 인자와 객체 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | object_arg | 3 | 배열 또는 외관에 비널 객체를 넘기고 풀 안에서만 결과를 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | bounds | 1 | arm64 무인자 CGRect 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | bounds | 2 | objc_msgSend를 SDK와 대조한 무인자 CGRect 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | bounds | 3 | 비널 NSView에서 arm64 구조체 반환을 받는다. |
+| crates/kestrel-sys/src/apple/app.rs | scale | 1 | arm64 무인자 double 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | scale | 2 | objc_msgSend를 SDK와 대조한 무인자 double 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | scale | 3 | 연결된 비널 창의 배율을 읽는다. |
+| crates/kestrel-sys/src/apple/app.rs | minimum | 1 | arm64 CGSize 인자와 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | minimum | 2 | objc_msgSend를 SDK와 대조한 CGSize 인자와 void 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | minimum | 3 | 검증된 양의 크기를 창에 값으로 전달한다. |
+| crates/kestrel-sys/src/apple/app.rs | policy | 1 | arm64 NSInteger 인자와 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | policy | 2 | objc_msgSend를 SDK와 대조한 NSInteger 인자와 void 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | policy | 3 | 뷰의 다시 그리기 정책 값 1을 전달한다. |
+| crates/kestrel-sys/src/apple/app.rs | number | 1 | arm64 BOOL 인자와 객체 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | number | 2 | objc_msgSend를 SDK와 대조한 BOOL 인자와 객체 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | number | 3 | NSNumber 클래스에 참을 넘기고 풀 안에서만 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | initialize | 1 | arm64 CGRect와 두 NSUInteger 및 BOOL 인자와 객체 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | initialize | 2 | objc_msgSend를 SDK와 대조한 CGRect와 두 NSUInteger 및 BOOL 인자와 객체 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | initialize | 3 | alloc 소유권을 소비하고 반환한 창만 소유한다. |
+| crates/kestrel-sys/src/apple/app.rs | launched | 1 | 메인에서 대리자 수신자의 Rc만 복제하며 초기화 전과 해제 중 nil은 건너뛴다. |
+| crates/kestrel-sys/src/apple/app.rs | terminating | 1 | 메인에서 대리자 수신자의 Rc만 복제하며 초기화 전과 해제 중 nil은 건너뛴다. |
+| crates/kestrel-sys/src/apple/app.rs | quit | 1 | 메인에서 대리자 수신자의 Rc만 복제하며 초기화 전과 해제 중 nil은 건너뛴다. |
+| crates/kestrel-sys/src/apple/app.rs | resize | 1 | 지역 Super 포인터와 선택자를 받는 CGSize 인자 void ABI다. |
+| crates/kestrel-sys/src/apple/app.rs | resize | 2 | objc_msgSendSuper를 CGSize 인자 C-unwind 형으로 바꾼다. |
+| crates/kestrel-sys/src/apple/app.rs | resize | 3 | 살아 있는 뷰의 직접 부모 NSView에 받은 선택자를 그대로 넘긴다. |
+| crates/kestrel-sys/src/apple/app.rs | properties | 1 | 지역 Super 포인터와 선택자를 받는 무인자 void ABI다. |
+| crates/kestrel-sys/src/apple/app.rs | properties | 2 | objc_msgSendSuper를 무인자 C-unwind 형으로 바꾼다. |
+| crates/kestrel-sys/src/apple/app.rs | properties | 3 | 살아 있는 뷰의 직접 부모 NSView에 받은 선택자를 그대로 넘긴다. |
+| crates/kestrel-sys/src/apple/app.rs | dark | 1 | Aqua의 영속 NSString 포인터를 읽는다. |
+| crates/kestrel-sys/src/apple/app.rs | dark | 2 | DarkAqua의 영속 NSString 포인터를 읽는다. |
+| crates/kestrel-sys/src/apple/app.rs | changed | 1 | 메인에서 뷰 수신자의 Rc를 복제한 뒤에만 새 메시지를 보낸다. |
+| crates/kestrel-sys/src/apple/app.rs | draw | 1 | 메인에서 등록한 뷰의 Rc를 복제해 재진입 중에도 소유한다. |
+| crates/kestrel-sys/src/apple/app.rs | draw | 2 | drawRect 동안만 비널 현재 문맥을 빌려 저장·복원하고 해제하지 않는다. |
+| crates/kestrel-sys/src/apple/app/tests.rs | - | 1 | 두 CGContext 조회는 SDK의 구조체 값 반환 원형과 같다. |
+| crates/kestrel-sys/src/apple/app/tests.rs | graphics | 1 | 시험 비트맵이 소유한 문맥의 변환을 값으로 읽는다. |
+| crates/kestrel-sys/src/apple/app/tests.rs | graphics | 2 | 같은 문맥의 클립을 값으로 읽는다. |
+| crates/kestrel-sys/src/apple/app/tests.rs | two_draws_restore_context_and_protect_outside_pixels | 1 | 비트맵 소유 중 유효한 문맥을 빌리고 콜백이 끝난 뒤 화소를 읽는다. |
+| crates/kestrel-sys/tests/app.rs | - | 1 | 메시지 주소는 고정 형으로 바꾼 뒤에만 호출하는 인자 없는 C-unwind 형으로 받는다. |
+| crates/kestrel-sys/tests/app.rs | - | 2 | 시험 프로세스의 Objective-C 런타임 심볼 넷을 SDK 원형대로 선언한다. |
+| crates/kestrel-sys/tests/app.rs | sel | 1 | NUL로 끝난 선택자 이름만 넘긴다. |
+| crates/kestrel-sys/tests/app.rs | get | 1 | 시험 메시지는 무인자 객체 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/app.rs | get | 2 | 메시지 주소를 무인자 객체 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/app.rs | get | 3 | 풀 안에서 조회한 객체만 쓴다. |
+| crates/kestrel-sys/tests/app.rs | action | 1 | 시험 메시지는 무인자 void 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/app.rs | action | 2 | 메시지 주소를 무인자 void 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/app.rs | action | 3 | 유효한 레이어에 displayIfNeeded, 뷰에 display 또는 창에 close를 보낸다. |
+| crates/kestrel-sys/tests/app.rs | schedule | 1 | 시험 메시지는 SEL·객체·double 인자와 void 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/app.rs | schedule | 2 | 메시지 주소를 SEL·객체·double 인자와 void 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/app.rs | schedule | 3 | 앱에 지연 호출을 예약하고 합성 예외는 실행 고리에서 일으킨다. |
+| crates/kestrel-sys/tests/app.rs | wake_and_stop | 1 | stop은 객체 하나와 void 반환이다. |
+| crates/kestrel-sys/tests/app.rs | wake_and_stop | 2 | stop에 맞는 C-unwind 주소로 바꾼다. |
+| crates/kestrel-sys/tests/app.rs | wake_and_stop | 3 | 공유 앱에 nil sender를 넘긴다. |
+| crates/kestrel-sys/tests/app.rs | wake_and_stop | 4 | 합성 사건 생성은 SDK의 좌표와 정수 폭을 따른다. |
+| crates/kestrel-sys/tests/app.rs | wake_and_stop | 5 | 생성 선택자에 맞는 고정 인자 형으로 바꾼다. |
+| crates/kestrel-sys/tests/app.rs | wake_and_stop | 6 | 고정 NSEvent 클래스 이름을 쓴다. |
+| crates/kestrel-sys/tests/app.rs | wake_and_stop | 7 | 응용 프로그램 사건에 합성 값과 nil 문맥만 쓴다. |
+| crates/kestrel-sys/tests/app.rs | wake_and_stop | 8 | 게시 함수는 객체와 BOOL을 받는다. |
+| crates/kestrel-sys/tests/app.rs | wake_and_stop | 9 | 게시 선택자에 맞는 C-unwind 주소로 바꾼다. |
+| crates/kestrel-sys/tests/app.rs | wake_and_stop | 10 | 풀 안에서 생성한 사건을 공유 앱에 게시한다. |
+| crates/kestrel-sys/tests/app.rs | launched | 1 | 등록된 앱 클래스를 고정 이름으로 조회한다. |
+| crates/kestrel-sys/tests/app.rs | launched | 2 | 인스턴스 생성 뒤 등록된 뷰 클래스를 조회한다. |
+| crates/kestrel-sys/tests/app.rs | launched | 3 | 살아 있는 콘텐츠 뷰의 런타임 클래스를 비교한다. |
+| crates/kestrel-sys/tests/app.rs | child | 1 | 메인 큐에서 공유 앱 클래스를 조회한다. |
+| crates/kestrel-sys/tests/app.rs | child | 2 | 대리자 메시지는 객체 하나와 void 반환이다. |
+| crates/kestrel-sys/tests/app.rs | child | 3 | SDK의 시작 통지 형으로 바꾼다. |
+| crates/kestrel-sys/tests/app.rs | child | 4 | 실행 중인 앱의 대리자에 합성 시작 통지를 한 번 전달한다. |
+| crates/kestrel-sys/tests/app.rs | flag | 1 | 무인자 조회의 SDK 반환 형은 bool에 대응한다. |
+| crates/kestrel-sys/tests/app.rs | flag | 2 | 메시지 주소를 bool 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/app.rs | flag | 3 | 메인에서 살아 있는 창·뷰·레이어의 해당 속성만 읽는다. |
+| crates/kestrel-sys/tests/app.rs | style | 1 | 무인자 조회의 SDK 반환 형은 usize에 대응한다. |
+| crates/kestrel-sys/tests/app.rs | style | 2 | 메시지 주소를 usize 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/app.rs | style | 3 | 메인에서 살아 있는 창·뷰·레이어의 해당 속성만 읽는다. |
+| crates/kestrel-sys/tests/app.rs | minimum | 1 | 무인자 조회의 SDK 반환 형은 Size에 대응한다. |
+| crates/kestrel-sys/tests/app.rs | minimum | 2 | 메시지 주소를 Size 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/app.rs | minimum | 3 | 메인에서 살아 있는 창·뷰·레이어의 해당 속성만 읽는다. |
+| crates/kestrel-sys/tests/app.rs | policy | 1 | 무인자 조회의 SDK 반환 형은 isize에 대응한다. |
+| crates/kestrel-sys/tests/app.rs | policy | 2 | 메시지 주소를 isize 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/app.rs | policy | 3 | 메인에서 살아 있는 창·뷰·레이어의 해당 속성만 읽는다. |
+| crates/kestrel-sys/tests/app.rs | launched | 4 | 마지막 창 질의는 앱을 받아 BOOL을 반환한다. |
+| crates/kestrel-sys/tests/app.rs | launched | 5 | 질의 원형에 맞춰 주소를 변환한다. |
+| crates/kestrel-sys/tests/app.rs | launched | 6 | 실행 중인 대리자에 공유 앱을 넘긴다. |
+| crates/kestrel-sys/tests/app.rs | launched | 7 | 종료 통지는 객체 인자 하나와 void 반환이다. |
+| crates/kestrel-sys/tests/app.rs | launched | 8 | 종료 통지 원형으로 주소를 변환한다. |
+| crates/kestrel-sys/tests/app.rs | launched | 9 | 실행 중인 대리자에 합성 종료 통지를 전달한다. |

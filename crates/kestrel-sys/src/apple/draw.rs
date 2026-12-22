@@ -234,6 +234,21 @@ pub struct Canvas<'a> {
 }
 
 impl Canvas<'_> {
+    pub(super) unsafe fn with_context<R>(
+        ctx: CfNonNull,
+        bounds: Rect,
+        draw: impl FnOnce(&mut Canvas<'_>) -> R,
+    ) -> R {
+        unsafe { CGContextSaveGState(ctx) };
+        unsafe { CGContextClipToRect(ctx, bounds) };
+        let mut canvas = Canvas {
+            ctx,
+            clip_depth: 0,
+            _marker: PhantomData,
+        };
+        draw(&mut canvas)
+    }
+
     pub fn fill(&mut self, rect: Rect, radius: CGFloat, color: Rgba) -> Result<()> {
         let rect = validate_rect(rect)?;
         let radius = clamp_radius(rect, radius)?;
