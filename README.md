@@ -7,4 +7,4 @@ A macOS app for coding agents and Markdown notes, written in dependency-free Rus
 - Connect the two: agents search and write notes through a local MCP server, and every agent session becomes a note.
 - Let agents organize sessions and notes into summaries, decision records, comparison tables, checklists, and diagrams (flowcharts, sequence diagrams, mind maps, timelines), saved as Markdown notes with Mermaid-compatible diagram blocks.
 
-Status: planning. See [docs/PLAN.md](docs/PLAN.md).
+Status: in development. There is no release yet.

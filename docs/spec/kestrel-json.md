@@ -1,6 +1,6 @@
 # kestrel-json 명세 (M1)
 
-- 근거: `docs/PLAN.md` 3.4·3.6, SEC-6, RFC 8259, JSON-RPC 2.0
+- 근거: SEC-6, RFC 8259, JSON-RPC 2.0
 - 의존: 실행 의존 없음. 시험에서만 `kestrel-base`(③부터 SHA-256, ⑤부터 PRNG·퍼즈). 공통 규칙은 `docs/spec/m1.md` 1장이다.
 
 ## ③ 값·파서·출력

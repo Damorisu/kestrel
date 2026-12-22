@@ -1,6 +1,6 @@
 # kestrel-macos 명세 (M2)
 
-- `m2.md` 1장의 안전한 Rust 백엔드다. OS 호출과 콜백 등록은 모두 kestrel-sys의 안전한 감싸개를 쓴다. 근거는 `objc.md` 5~10장, `appkit.md` 2~4장, `drawing.md` 1~7장, `text-render.md` 1·4장이다.
+- `m2.md` 1장의 안전한 Rust 백엔드다. OS 호출과 콜백 등록은 모두 kestrel-sys의 안전한 감싸개를 쓴다.
 - Result<T>의 Error는 Sys(sys 오류), Ui(ui 오류), Invalid(인자·범위·사건), Limit(한도), Clipboard(접근·쓰기 실패)다. 외부 글은 진단에 넣지 않는다. 창의 편집 실패는 직전 상태를 유지하고 이유를 상태 막대에 표시한다. 렌더 실패는 호출자에게 전달한다.
 
 ## ⑨ 공용 그리기·PNG 렌더

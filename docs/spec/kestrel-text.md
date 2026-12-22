@@ -1,6 +1,6 @@
 # kestrel-text 명세 (M1)
 
-- 근거: `docs/PLAN.md` 3.4, SEC-6, UAX #29 Revision 49(Unicode 18.0.0), 유니코드 표준 3.12절, `docs/research/unicode.md`
+- 근거: SEC-6, UAX #29 Revision 49(Unicode 18.0.0), 유니코드 표준 3.12절
 - 의존: 실행 의존 없음. 시험에서만 `kestrel-base`(SHA-256·PRNG·퍼즈). 공통 규칙은 `docs/spec/m1.md` 1장이다.
 
 ## ④ 유니코드 자료·`gen-unicode`·속성 표
