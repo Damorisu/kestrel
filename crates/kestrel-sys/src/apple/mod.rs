@@ -111,3 +111,6 @@ mod queue;
 pub use queue::{Main, dispatch};
 #[cfg(test)]
 mod class;
+
+mod text;
+pub use text::{Face, Font, Line, Metrics};

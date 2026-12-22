@@ -245,6 +245,7 @@
 - `Font::new(face: Face, pt: f64) -> Result<Self>`, `Font::metrics(&self) -> Result<Metrics>`, `Line::new(&Font, &str) -> Result<Line>`, `Line::metrics(&self) -> Result<Metrics>`. 시스템·강조·고정폭, 1~256pt, 줄 64 KiB까지다. Metrics는 폭·상승·하강·행간이며 글꼴 폭은 0이다.
 - 유한 CTTypesetter를 써서 전체 줄을 만든다. 무제한 옵션은 끈다. NULL은 Framework다. 글꼴과 문맥 전경색 속성을 유지한다. `Line::offset(&self, unit: usize) -> Result<f64>`, `index(&self, x: f64) -> Result<Option<usize>>`는 UTF-16 기준이다. 범위 밖·대리 쌍 내부 입력을 거부하고 kCFNotFound(-1)는 None이다.
 - `Canvas::text(&mut self, &Line, Point, Rgba) -> Result<()>`는 기준선마다 글 행렬 (1,0,0,-1,x,y)을 설정한다. 경로·글 위치·행렬은 그래픽 상태 복원에 의존하지 않는다.
+- 1~256pt 밖·비유한 글꼴 크기와 비유한 좌표는 호출 전에 Invalid, 65,536바이트 초과는 CF 호출 전에 Limit이며, 비유한·음수 지표, 비유한 오프셋, 범위 밖 인덱스 반환은 Framework다.
 - 완료 조건은 빈 줄, 한글·영문 혼합 양의 폭, 끝 대리 쌍 내부 거부, 조판 실패 전달, 연속 두 줄의 독립된 기준선이다.
 
 ### ⑥ ImageIO PNG

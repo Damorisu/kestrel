@@ -245,3 +245,43 @@
 | crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 11 | 살아 있는 CGImage의 세로 화소 수를 조회한다. |
 | crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 12 | 단독 소유한 미반전 시험 Bitmap 문맥에 일치하는 크기의 살아 있는 CGImage를 그린다. |
 | crates/kestrel-sys/src/apple/png/tests.rs | copy_bytes | 1 | 시험용 FakePng의 copy_bytes 구현은 안전한 슬라이스 복사만 수행하며 포인터 일치만 확인한다. |
+| crates/kestrel-sys/src/apple/text.rs | - | 1 | CoreFoundation의 불리언·사전 콜백·사전·속성 문자열 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/text.rs | - | 2 | CoreText의 글꼴·조판·줄 함수와 속성 키 심볼 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/text.rs | metrics | 1 | 살아 있는 소유 CTFont의 비널 포인터로 상승 지표를 읽기만 한다. |
+| crates/kestrel-sys/src/apple/text.rs | metrics | 2 | 살아 있는 소유 CTFont의 비널 포인터로 하강 지표를 읽기만 한다. |
+| crates/kestrel-sys/src/apple/text.rs | metrics | 3 | 살아 있는 소유 CTFont의 비널 포인터로 행간 지표를 읽기만 한다. |
+| crates/kestrel-sys/src/apple/text.rs | metrics | 4 | 살아 있는 소유 CTLine과 서로 겹치지 않는 지역 CGFloat 세 개를 호출 동안 단독 대여해 지표를 읽는다. |
+| crates/kestrel-sys/src/apple/text.rs | offset | 1 | 살아 있는 소유 CTLine과 범위·대리 쌍 경계를 확인한 UTF-16 인덱스로 주 오프셋만 읽고 보조 출력은 NULL로 둔다. |
+| crates/kestrel-sys/src/apple/text.rs | index | 1 | 살아 있는 소유 CTLine에 유한한 x 좌표로 만든 Point 값을 넘겨 UTF-16 인덱스만 조회한다. |
+| crates/kestrel-sys/src/apple/draw.rs | text | 1 | Canvas가 단독 가변 대여한 유효한 문맥에 글 그리기 전 그래픽 상태를 한 번 저장한다. |
+| crates/kestrel-sys/src/apple/draw.rs | text | 2 | 단독 가변 대여한 유효한 문맥에서 이전 경로를 비우고 새 경로 상태로 맞춘다. |
+| crates/kestrel-sys/src/apple/draw.rs | text | 3 | 단독 가변 대여한 유효한 문맥에 호출 동안 살아 있는 유효한 sRGB CGColor를 채움 색으로 설정한다. |
+| crates/kestrel-sys/src/apple/draw.rs | text | 4 | 단독 가변 대여한 유효한 문맥에 유한한 기준선 좌표로 만든 (1,0,0,-1,x,y) 글 행렬을 설정한다. |
+| crates/kestrel-sys/src/apple/draw.rs | text | 5 | 살아 있는 소유 CTLine과 단독 가변 대여한 유효한 문맥으로 줄을 그린다. |
+| crates/kestrel-sys/src/apple/draw.rs | text | 6 | 같은 호출에서 저장한 그래픽 상태를 예외나 조기 반환 없이 정확히 한 번 복원한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 1 | 검증된 UI 글꼴 종류와 1~256pt 유한 크기 및 NULL 언어로 새 CTFont를 생성한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 2 | CTFontCreateUIFontForLanguage의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/text.rs | create_attributes | 1 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kCTFontAttributeName의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/text.rs | create_attributes | 2 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kCTForegroundColorFromContextAttributeName의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/text.rs | create_attributes | 3 | 프레임워크가 제공하는 불변 전역 CFBooleanRef 심볼 kCFBooleanTrue의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/text.rs | create_attributes | 4 | 호출 동안 유효한 길이 2의 비널 CF 키·값 배열과 표준 CF 사전 콜백 주소로 불변 CFDictionary를 생성한다. |
+| crates/kestrel-sys/src/apple/text.rs | create_attributes | 5 | CFDictionaryCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 3 | 호출 동안 살아 있는 비널 CFString과 비널 CFDictionary로 불변 CFAttributedString을 생성한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 4 | CFAttributedStringCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 1 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kCTTypesetterOptionAllowUnboundedLayout의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 2 | 프레임워크가 제공하는 불변 전역 CFBooleanRef 심볼 kCFBooleanFalse의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 3 | 호출 동안 유효한 길이 1의 비널 CF 키·값 배열과 표준 CF 사전 콜백 주소로 조판 옵션 CFDictionary를 생성한다. |
+| crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 4 | CFDictionaryCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 5 | 호출 동안 살아 있는 비널 CFAttributedString과 무제한 배치 비활성 옵션 사전으로 CTTypesetter를 생성한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 6 | CTTypesetterCreateWithAttributedStringAndOptions의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 7 | 호출 동안 살아 있는 비널 CTTypesetter와 문자열 전체 UTF-16 범위(0..len)로 CTLine을 생성한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 8 | CTTypesetterCreateLine의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/text/tests.rs | - | 1 | 시험 전용 CoreFoundation CFDictionaryGetValue 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 1 | 프레임워크 전역 심볼 kCTTypesetterOptionAllowUnboundedLayout의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 2 | 프레임워크 전역 심볼 kCFBooleanFalse의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 3 | 프레임워크 전역 심볼 kCFBooleanTrue의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 4 | 시험 중 살아 있는 옵션 사전에서 비널 키의 포인터 값만 조회하고 해제하지 않는다. |
+| crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 5 | 프레임워크 전역 심볼 kCTFontAttributeName의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 6 | 프레임워크 전역 심볼 kCTForegroundColorFromContextAttributeName의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 7 | 시험 중 살아 있는 속성 사전에서 글꼴 키의 포인터 값만 조회하고 해제하지 않는다. |
+| crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 8 | 시험 중 살아 있는 속성 사전에서 문맥 전경색 키의 포인터 값만 조회하고 해제하지 않는다. |

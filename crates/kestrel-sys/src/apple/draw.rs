@@ -1,6 +1,7 @@
 use super::{
-    AffineTransform, CGFloat, Point, Rect, Size,
+    AffineTransform, CGFloat, Line, Point, Rect, Size,
     cf::{Cf, CfNonNull, CfRaw, CfType},
+    text::CTLineDraw,
 };
 use crate::{Error, Result};
 use std::{ffi::c_void, marker::PhantomData, ptr};
@@ -36,6 +37,7 @@ unsafe extern "C" {
     fn CGBitmapContextGetData(context: CfNonNull) -> *mut c_void;
     fn CGBitmapContextGetBytesPerRow(context: CfNonNull) -> usize;
     fn CGContextRelease(context: CfNonNull);
+    fn CGContextSetTextMatrix(context: CfNonNull, transform: AffineTransform);
     fn CGContextSaveGState(context: CfNonNull);
     fn CGContextRestoreGState(context: CfNonNull);
     fn CGContextScaleCTM(context: CfNonNull, sx: CGFloat, sy: CGFloat);
@@ -291,6 +293,27 @@ impl Canvas<'_> {
         unsafe { CGContextRestoreGState(self.ctx) };
         Ok(())
     }
+
+    pub fn text(&mut self, line: &Line, origin: Point, color: Rgba) -> Result<()> {
+        let origin = validate_point(origin)?;
+        let color = srgb_color(color)?;
+        let ctx = self.ctx;
+        let matrix = AffineTransform {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: -1.0,
+            tx: origin.x,
+            ty: origin.y,
+        };
+        unsafe { CGContextSaveGState(ctx) };
+        unsafe { CGContextBeginPath(ctx) };
+        unsafe { CGContextSetFillColorWithColor(ctx, color.as_ptr()) };
+        unsafe { CGContextSetTextMatrix(ctx, matrix) };
+        unsafe { CTLineDraw(line.as_ptr(), ctx) };
+        unsafe { CGContextRestoreGState(ctx) };
+        Ok(())
+    }
 }
 
 impl Drop for Canvas<'_> {
@@ -377,7 +400,7 @@ fn validate_buffer(
     Ok(total_bytes)
 }
 
-fn normalize_zero(value: CGFloat) -> CGFloat {
+pub(super) fn normalize_zero(value: CGFloat) -> CGFloat {
     if value == 0.0 { 0.0 } else { value }
 }
 
