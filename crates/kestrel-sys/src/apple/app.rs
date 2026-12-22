@@ -122,7 +122,6 @@ type Content = Rc<dyn View>;
 impl State for Handler {
     const NAME: &'static CStr = c"KestrelApplicationDelegate";
     const PARENT: &'static CStr = c"NSObject";
-    const PROTOCOL: Option<&'static CStr> = Some(c"NSApplicationDelegate");
     const METHODS: &'static [Method] = &[
         Method(
             c"applicationDidFinishLaunching:",
