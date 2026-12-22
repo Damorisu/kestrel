@@ -100,6 +100,7 @@ pub use cf::CfString;
 
 mod draw;
 pub use draw::{Bitmap, Canvas, Rgba};
+mod png;
 
 #[cfg(test)]
 mod message;

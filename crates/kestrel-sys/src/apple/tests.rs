@@ -3,6 +3,7 @@ use super::draw::{
     BITMAP_INFO_BGRA8_PREMULTIPLIED, CG_IMAGE_ALPHA_PREMULTIPLIED_FIRST,
     CG_IMAGE_BYTE_ORDER_32_LITTLE, CgBitmapInfo,
 };
+use super::png::OsStatus;
 use super::{message::*, *};
 use crate::{Error, tests::Temp};
 use std::{fs, path::Path, process::Command, ptr};
@@ -168,6 +169,7 @@ fn sdk_layout_symbols_and_encodings() {
         r#"
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <ImageIO/ImageIO.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
@@ -260,14 +262,25 @@ if(strcmp(@encode({0}),"{3}"))return __LINE__;
     layout!(CfRaw, "CGContextRef", "^{CGContext=}");
     layout!(CfRaw, "CGColorRef", "^{CGColor=}");
     layout!(CfRaw, "CGPathRef", "^{CGPath=}");
+    layout!(OsStatus, "OSStatus", "i");
+    layout!(CfRaw, "CFDataRef", "^{__CFData=}");
+    layout!(CfRaw, "CFMutableDataRef", "^{__CFData=}");
+    layout!(CfRaw, "CFArrayRef", "^{__CFArray=}");
+    layout!(CfRaw, "CFDictionaryRef", "^{__CFDictionary=}");
+    layout!(CfRaw, "CGImageRef", "^{CGImage=}");
+    layout!(CfRaw, "CGImageDestinationRef", "^{CGImageDestination=}");
+    layout!(CfRaw, "CGImageSourceRef", "^{CGImageSource=}");
     source.push_str(&format!(
         r#"
 _Static_assert(kCFStringEncodingUTF8 == {CF_STRING_ENCODING_UTF8}U, "utf8");
 _Static_assert(kCGImageAlphaPremultipliedFirst == {CG_IMAGE_ALPHA_PREMULTIPLIED_FIRST}U, "alpha");
 _Static_assert(kCGImageByteOrder32Little == {CG_IMAGE_BYTE_ORDER_32_LITTLE}U, "order32little");
 _Static_assert((kCGImageAlphaPremultipliedFirst | kCGImageByteOrder32Little) == {BITMAP_INFO_BGRA8_PREMULTIPLIED}U, "bgra8");
+_Static_assert(noErr == 0, "noErr");
 if (kCFAllocatorDefault != NULL) return __LINE__;
 if (kCGColorSpaceSRGB == NULL) return __LINE__;
+const CFArrayCallBacks *f_array_cb = &kCFTypeArrayCallBacks;
+if (!f_array_cb) return __LINE__;
 void (*f_release)(CFTypeRef) = CFRelease;
 CFTypeRef (*f_retain)(CFTypeRef) = CFRetain;
 CFIndex (*f_count)(CFTypeRef) = CFGetRetainCount;
@@ -308,6 +321,24 @@ void (*f_move_to)(CGContextRef, CGFloat, CGFloat) = CGContextMoveToPoint;
 void (*f_line_to)(CGContextRef, CGFloat, CGFloat) = CGContextAddLineToPoint;
 void (*f_stroke_path)(CGContextRef) = CGContextStrokePath;
 void (*f_clip_rect)(CGContextRef, CGRect) = CGContextClipToRect;
+CFDataRef (*f_data_create)(CFAllocatorRef, const UInt8 *, CFIndex) = CFDataCreate;
+CFMutableDataRef (*f_data_mut)(CFAllocatorRef, CFIndex) = CFDataCreateMutable;
+CFIndex (*f_data_len)(CFDataRef) = CFDataGetLength;
+const UInt8 *(*f_data_ptr)(CFDataRef) = CFDataGetBytePtr;
+CFArrayRef (*f_array_create)(CFAllocatorRef, const void **, CFIndex, const CFArrayCallBacks *) = CFArrayCreate;
+CGImageRef (*f_bmp_image)(CGContextRef) = CGBitmapContextCreateImage;
+void (*f_img_release)(CGImageRef) = CGImageRelease;
+size_t (*f_img_w)(CGImageRef) = CGImageGetWidth;
+size_t (*f_img_h)(CGImageRef) = CGImageGetHeight;
+void (*f_draw_img)(CGContextRef, CGRect, CGImageRef) = CGContextDrawImage;
+CGImageDestinationRef (*f_dst_create)(CFMutableDataRef, CFStringRef, size_t, CFDictionaryRef) = CGImageDestinationCreateWithData;
+void (*f_dst_add)(CGImageDestinationRef, CGImageRef, CFDictionaryRef) = CGImageDestinationAddImage;
+bool (*f_dst_fin)(CGImageDestinationRef) = CGImageDestinationFinalize;
+OSStatus (*f_src_allow)(CFArrayRef) = CGImageSourceSetAllowableTypes;
+CGImageSourceRef (*f_src_create)(CFDataRef, CFDictionaryRef) = CGImageSourceCreateWithData;
+CFStringRef (*f_src_type)(CGImageSourceRef) = CGImageSourceGetType;
+size_t (*f_src_count)(CGImageSourceRef) = CGImageSourceGetCount;
+CGImageRef (*f_src_img)(CGImageSourceRef, size_t, CFDictionaryRef) = CGImageSourceCreateImageAtIndex;
 if (!f_release || !f_retain || !f_count || !f_create_bytes || !f_create_chars || !f_get_len || !f_get_bytes) return __LINE__;
 if (!f_cs_create || !f_cs_release || !f_bmp_create || !f_bmp_data || !f_bmp_bpr || !f_ctx_release) return __LINE__;
 if (!f_save || !f_restore || !f_scale || !f_translate) return __LINE__;
@@ -316,6 +347,10 @@ if (!f_allow_subpos || !f_should_subpos || !f_allow_subq || !f_should_subq) retu
 if (!f_color_srgb || !f_color_release || !f_path_round || !f_path_release) return __LINE__;
 if (!f_begin_path || !f_fill_color || !f_stroke_color || !f_line_width || !f_fill_rect) return __LINE__;
 if (!f_add_path || !f_fill_path || !f_move_to || !f_line_to || !f_stroke_path || !f_clip_rect) return __LINE__;
+if (!f_data_create || !f_data_mut || !f_data_len || !f_data_ptr || !f_array_create) return __LINE__;
+if (!f_bmp_image || !f_img_release || !f_img_w || !f_img_h || !f_draw_img) return __LINE__;
+if (!f_dst_create || !f_dst_add || !f_dst_fin) return __LINE__;
+if (!f_src_allow || !f_src_create || !f_src_type || !f_src_count || !f_src_img) return __LINE__;
 "#
     ));
     for name in [
@@ -361,6 +396,25 @@ if (!f_add_path || !f_fill_path || !f_move_to || !f_line_to || !f_stroke_path ||
         "CGContextAddLineToPoint",
         "CGContextStrokePath",
         "CGContextClipToRect",
+        "kCFTypeArrayCallBacks",
+        "CFDataCreate",
+        "CFDataCreateMutable",
+        "CFDataGetLength",
+        "CFDataGetBytePtr",
+        "CFArrayCreate",
+        "CGBitmapContextCreateImage",
+        "CGImageRelease",
+        "CGImageGetWidth",
+        "CGImageGetHeight",
+        "CGContextDrawImage",
+        "CGImageDestinationCreateWithData",
+        "CGImageDestinationAddImage",
+        "CGImageDestinationFinalize",
+        "CGImageSourceSetAllowableTypes",
+        "CGImageSourceCreateWithData",
+        "CGImageSourceGetType",
+        "CGImageSourceGetCount",
+        "CGImageSourceCreateImageAtIndex",
         "pthread_main_np",
         "dispatch_async_f",
         "_dispatch_main_q",
@@ -421,6 +475,8 @@ return check(class_getClassMethod(value,@selector(valueWithRect:)),"@48@0:8{CGRe
             "CoreFoundation",
             "-framework",
             "CoreGraphics",
+            "-framework",
+            "ImageIO",
             "-o",
             "probe",
         ])

@@ -207,3 +207,41 @@
 | crates/kestrel-sys/src/apple/draw.rs | drop | 1 | Canvas가 저장한 남은 클립 상태와 기준 상태를 생성 시 저장한 횟수만큼만 정확히 복원한다. |
 | crates/kestrel-sys/src/apple/draw.rs | srgb_color | 1 | u8 채널을 0.0~1.0으로 정규화한 네 유한 값으로 sRGB CGColor를 생성한다. |
 | crates/kestrel-sys/src/apple/draw.rs | srgb_color | 2 | CGColorCreateSRGB의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/png.rs | - | 1 | CoreFoundation의 가변 CFData 생성·조회 함수 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/png.rs | - | 2 | CoreGraphics의 CGBitmapContextCreateImage·CGImageRelease 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/png.rs | - | 3 | ImageIO의 CGImageDestination 생성·추가·확정 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/png.rs | release | 1 | 호출자가 유효한 비널 +1 CGImage 소유권을 반납할 때만 호출한다. |
+| crates/kestrel-sys/src/apple/png.rs | release | 2 | 호출자로부터 넘겨받은 유효한 비널 CGImage의 +1을 한 번 반납한다. |
+| crates/kestrel-sys/src/apple/png.rs | create_data | 1 | 기본 할당자 NULL과 용량 0으로 단독 소유할 가변 CFData를 생성한다. |
+| crates/kestrel-sys/src/apple/png.rs | create_data | 2 | CFDataCreateMutable의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/png.rs | create_image | 1 | 불변 대여 중인 Bitmap의 유효한 CGBitmapContext에서 이미지 스냅숏을 생성한다. |
+| crates/kestrel-sys/src/apple/png.rs | create_image | 2 | CGBitmapContextCreateImage의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/png.rs | create_destination | 1 | 살아 있는 가변 CFData와 public.png CFString, 이미지 수 1, 옵션 NULL로 이미지 목적지를 생성한다. |
+| crates/kestrel-sys/src/apple/png.rs | create_destination | 2 | CGImageDestinationCreateWithData의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/png.rs | add_image | 1 | 살아 있는 이미지 목적지에 스냅숏 CGImage 한 장을 추가 속성 NULL로 등록한다. |
+| crates/kestrel-sys/src/apple/png.rs | finalize | 1 | 살아 있는 이미지 목적지를 확정해 인코딩 결과를 가변 CFData에 기록한다. |
+| crates/kestrel-sys/src/apple/png.rs | data_length | 1 | 확정이 끝난 단독 소유 CFData의 바이트 길이를 조회한다. |
+| crates/kestrel-sys/src/apple/png.rs | data_ptr | 1 | 양의 길이를 확인한 단독 소유 CFData의 읽기 전용 바이트 주소를 조회한다. |
+| crates/kestrel-sys/src/apple/png.rs | copy_bytes | 1 | 같은 확정 CFData의 data_ptr·data_length에서 검증한 비널 포인터와 양의 길이로만 호출해야 한다. |
+| crates/kestrel-sys/src/apple/png.rs | copy_bytes | 2 | 호출자가 같은 확정 CFData에서 검증한 비널 포인터와 양의 CFIndex 길이만 넘긴다. |
+| crates/kestrel-sys/src/apple/png.rs | copy_bytes | 3 | 검증된 비널 포인터와 양의 길이로 확정 CFData 수명 안에서 불변 u8 슬라이스를 복사한다. |
+| crates/kestrel-sys/src/apple/png.rs | encode_png_with | 1 | 직전에 같은 확정 data의 data_length·data_ptr로 검증한 양의 길이와 비널 포인터만 data 수명 안에서 전달한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | - | 1 | 시험 전용 CoreFoundation의 CFData·CFArray·kCFTypeArrayCallBacks 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | - | 2 | 시험 전용 CoreGraphics의 CGImage 크기 조회·그리기 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | - | 3 | 시험 전용 ImageIO의 CGImageSource 허용 형식·생성·조회·디코딩 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | set_allowable_png_type | 1 | 호출 동안 유효한 1원소 CFString 포인터 배열과 영속 kCFTypeArrayCallBacks 주소로 CFArray를 생성한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | set_allowable_png_type | 2 | CFArrayCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | set_allowable_png_type | 3 | 살아 있는 public.png 허용 목록 CFArray로 프로세스 허용 형식을 설정한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 1 | 기본 할당자 NULL과 호출 동안 유효한 바이트 슬라이스 포인터·길이로 불변 CFData를 복사 생성한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 2 | CFDataCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 3 | 살아 있는 CFData와 옵션 NULL로 시험용 CGImageSource를 생성한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 4 | CGImageSourceCreateWithData의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 5 | 살아 있는 CGImageSource의 컨테이너 UTI CFString 빌림 참조를 조회한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 6 | CGImageSourceGetType의 NULL 또는 src 수명 동안 유효한 빌림 참조를 비널 확인 뒤 CfRef로 감싼다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 7 | 살아 있는 CGImageSource에 담긴 이미지 개수를 조회한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 8 | 개수가 1 이상인 살아 있는 CGImageSource에서 0번 CGImage를 옵션 NULL로 생성한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 9 | CGImageSourceCreateImageAtIndex의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 10 | 살아 있는 CGImage의 가로 화소 수를 조회한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 11 | 살아 있는 CGImage의 세로 화소 수를 조회한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 12 | 단독 소유한 미반전 시험 Bitmap 문맥에 일치하는 크기의 살아 있는 CGImage를 그린다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | copy_bytes | 1 | 시험용 FakePng의 copy_bytes 구현은 안전한 슬라이스 복사만 수행하며 포인터 일치만 확인한다. |
