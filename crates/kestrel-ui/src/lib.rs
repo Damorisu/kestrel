@@ -2,6 +2,7 @@ mod display;
 mod edit;
 mod event;
 mod geometry;
+mod layout;
 mod measure;
 mod text;
 mod theme;
@@ -16,6 +17,7 @@ pub use event::{
     ScrollPhase, ScrollUnit, WheelEvent,
 };
 pub use geometry::{Point, Rect, Size};
+pub use layout::{Axis, Node, layout};
 pub use measure::{Face, Fixed, Font, MAX_FONT_PT, MIN_FONT_PT, Measure, Metrics};
 pub use text::visible;
 pub use theme::{Mode, Role, Theme, contrast};
