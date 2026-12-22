@@ -1,8 +1,8 @@
 use super::*;
 use crate::png_decode::{DecodedPng, decode_png};
 use crate::render::tests::{assert_rgba_near, font, pt, rect, size};
-use kestrel_sys::apple::Bitmap;
-use kestrel_ui::{Builder, Command, Face, Rgba};
+use kestrel_sys::apple::{Bitmap, ButtonAction, NS_NOT_FOUND, Range16};
+use kestrel_ui::{Builder, Command, EditState, Face, Rgba};
 use std::cell::Cell;
 
 const LIGHT_BG: Rgba = Rgba::rgb(255, 255, 255);
@@ -11,6 +11,10 @@ const GREEN: Rgba = Rgba::rgb(20, 180, 60);
 const BLUE: Rgba = Rgba::rgb(30, 110, 230);
 const RED: Rgba = Rgba::rgb(220, 40, 20);
 const INK: Rgba = Rgba::rgb(15, 15, 15);
+const ABSENT: Range16 = Range16 {
+    location: NS_NOT_FOUND,
+    length: 0,
+};
 
 fn solid_list(s: Size, bg: Rgba) -> DisplayList {
     let mut b = Builder::new(s).unwrap();
@@ -265,6 +269,27 @@ impl Host for FakeHost {
         st.is_key
     }
 
+    fn to_screen(&self, _: &FakeWin, _: &FakeToken, mut r: SysRect) -> Result<SysRect> {
+        r.origin.x -= 1200.;
+        r.origin.y = -300. - r.origin.y - r.size.height;
+        Ok(r)
+    }
+    fn to_view(&self, _: &FakeWin, _: &FakeToken, p: SysPoint) -> Result<SysPoint> {
+        Ok(SysPoint {
+            x: p.x + 1200.,
+            y: -300. - p.y,
+        })
+    }
+    fn sync_input(&self, w: &FakeWin, m: &FakeToken, discard: bool) -> Result<()> {
+        if let Some(c) = w.0.controller.upgrade() {
+            assert!(matches!(
+                c.input(m, InputRequest::HasMarkedText),
+                InputReply::HasMarkedText(false)
+            ));
+        }
+        self.0.borrow_mut().events.push(format!("sync {discard}"));
+        Ok(())
+    }
     fn redraw(&self, _win: &Self::Win, _main: &Self::Token) {
         let mut st = self.0.borrow_mut();
         st.redraw_calls += 1;
@@ -933,4 +958,281 @@ fn equal_minimum_reaches_show_and_propagates_failure() {
     assert_eq!(result, Err(Error::Invalid("show")));
     assert_eq!(host.0.borrow().stop_calls, 1);
     assert_eq!(host.0.borrow().view_drops.get(), 1);
+}
+
+struct Editing {
+    state: EditState,
+    host: FakeHost,
+}
+impl Client for Editing {
+    fn frame(&self, s: Size, _: bool, _: &dyn Measure) -> Result<DisplayList> {
+        Ok(solid_list(s, LIGHT_BG))
+    }
+    fn editor(&self) -> Option<EditorSnapshot> {
+        EditorSnapshot::new(
+            &self.state,
+            font(Face::System, 16.),
+            rect(10., 5., 250., 60.),
+            32.,
+            3.,
+        )
+        .ok()
+    }
+    fn event(&mut self, event: Event, _: &dyn Measure) -> Result<bool> {
+        let name = match event {
+            Event::Edit(Edit::Insert { ref text, .. }) if text == "synthetic-line" => {
+                return Err(Error::Invalid("edit rejected"));
+            }
+            Event::Edit(edit) => {
+                self.state.apply(edit)?;
+                "edit"
+            }
+            Event::Pointer(_) => {
+                assert!(self.state.marked().is_none());
+                "pointer"
+            }
+            Event::Wheel(_) => "wheel",
+            _ => "other",
+        };
+        self.host.0.borrow_mut().events.push(name.into());
+        Ok(false)
+    }
+    fn rejected(&mut self, error: &Error) {
+        let line = format!("rejected {error}");
+        self.host.0.borrow_mut().events.push(line);
+    }
+}
+fn editing(
+    script: impl Fn(&FakeToken, &Rc<Controller<FakeHost>>) -> Result<()> + 'static,
+) -> Result<()> {
+    let host = FakeHost::new(move |m, c| {
+        assert!(c.input(m, InputRequest::SelectedRange) == InputReply::None);
+        c.launched(m);
+        script(m, c)
+    });
+    let client = Editing {
+        state: EditState::new("𐐀한")?,
+        host: host.clone(),
+    };
+    run_with(
+        host,
+        WindowOptions {
+            initial: size(320., 240.),
+            min: size(200., 200.),
+            dark: None,
+        },
+        Box::new(client),
+    )
+}
+#[test]
+fn negative_screen_round_trip() -> Result<()> {
+    editing(|m, c| {
+        let r = Range16 {
+            location: 2,
+            length: 0,
+        };
+        let InputReply::FirstRect { screen, actual } = c.input(m, InputRequest::FirstRect(r))
+        else {
+            return Err(Error::Invalid("rect"));
+        };
+        assert_eq!(actual, r);
+        assert!(screen.origin.x < 0. && screen.origin.y < 0.);
+        assert_eq!(screen.size.width, 1.);
+        let point = SysPoint {
+            x: screen.origin.x,
+            y: screen.origin.y + screen.size.height / 2.,
+        };
+        assert!(c.input(m, InputRequest::CharacterIndex(point)) == InputReply::CharacterIndex(2));
+        Ok(())
+    })
+}
+#[test]
+fn click_commits_before_reentrant_sync() -> Result<()> {
+    editing(|m, c| {
+        let key = |down| NativeEvent::Key {
+            down,
+            code: 0,
+            characters: "a".into(),
+            unmodified: "a".into(),
+            repeat: false,
+            modifiers: 0,
+        };
+        assert_eq!(c.event(m, key(true)), Disposition::Interpret);
+        assert_eq!(c.event(m, key(false)), Disposition::Consume);
+        c.input(
+            m,
+            InputRequest::SetMarked {
+                text: "한".into(),
+                selected: ABSENT,
+                replacement: ABSENT,
+            },
+        );
+        assert!(c.input(m, InputRequest::HasMarkedText) == InputReply::HasMarkedText(true));
+        c.event(
+            m,
+            NativeEvent::Button {
+                action: ButtonAction::Down,
+                position: SysPoint::default(),
+                button: 0,
+                clicks: 1,
+                modifiers: 0,
+            },
+        );
+        c.event(
+            m,
+            NativeEvent::Scroll {
+                position: SysPoint::default(),
+                dx: 0.,
+                dy: 1.,
+                precise: false,
+                phase: 0,
+                momentum: 0,
+                modifiers: 0,
+            },
+        );
+        let events = c.host.0.borrow().events.clone();
+        assert_eq!(
+            &events[events.len() - 6..],
+            [
+                "edit",
+                "edit",
+                "sync true",
+                "pointer",
+                "wheel",
+                "sync false"
+            ]
+        );
+        let (_, client) = c.active().unwrap();
+        let _busy = client.borrow_mut();
+        assert!(c.input(m, InputRequest::SelectedRange) == InputReply::None);
+        assert_eq!(c.event(m, key(true)), Disposition::Consume);
+        Ok(())
+    })
+}
+#[test]
+fn client_error_redraws_without_stop() -> Result<()> {
+    editing(|m, c| {
+        let count = c.host.0.borrow().redraw_calls;
+        c.input(
+            m,
+            InputRequest::Insert {
+                text: "synthetic-line".into(),
+                replacement: ABSENT,
+            },
+        );
+        assert_eq!(c.host.0.borrow().redraw_calls, count + 1);
+        assert!(
+            c.input(m, InputRequest::SelectedRange)
+                == InputReply::SelectedRange(Range16 {
+                    location: 3,
+                    length: 0
+                })
+        );
+        let flags = NativeEvent::FlagsChanged {
+            code: 0,
+            modifiers: 0,
+        };
+        assert_eq!(c.event(m, flags.clone()), Disposition::Consume);
+        assert!(!c.state.borrow().terminated);
+        c.terminating();
+        assert!(c.input(m, InputRequest::SelectedRange) == InputReply::None);
+        assert_eq!(c.event(m, flags), Disposition::Consume);
+        Ok(())
+    })
+}
+
+#[test]
+fn noneditor_routes_keys_and_forwards_unknown() -> Result<()> {
+    let host = FakeHost::new(|m, c| {
+        c.launched(m);
+        let key = |down, modifiers, text: &str| NativeEvent::Key {
+            down,
+            code: 0,
+            characters: text.into(),
+            unmodified: text.into(),
+            repeat: false,
+            modifiers,
+        };
+        assert_eq!(c.event(m, key(true, 1 << 20, "a")), Disposition::Forward);
+        assert_eq!(c.event(m, key(true, 0, "")), Disposition::Forward);
+        assert_eq!(c.event(m, key(true, 0, "a")), Disposition::Consume);
+        assert_eq!(c.event(m, key(false, 0, "a")), Disposition::Consume);
+        assert!(c.input(m, InputRequest::SelectedRange) == InputReply::None);
+        Ok(())
+    });
+    run_with(
+        host,
+        WindowOptions {
+            initial: size(320., 240.),
+            min: size(200., 200.),
+            dark: None,
+        },
+        Box::new(NoFrame),
+    )
+}
+
+#[test]
+fn input_commit_enter_and_focus() -> Result<()> {
+    editing(|m, c| {
+        let mark = || InputRequest::SetMarked {
+            text: "ㄱ".into(),
+            selected: ABSENT,
+            replacement: ABSENT,
+        };
+        c.input(m, mark());
+        c.input(
+            m,
+            InputRequest::Insert {
+                text: "가".into(),
+                replacement: ABSENT,
+            },
+        );
+        let n = c.host.0.borrow().events.len();
+        c.input(m, InputRequest::Command("insertNewline:".into()));
+        assert_eq!(&c.host.0.borrow().events[n..], ["other"]);
+        c.input(m, mark());
+        let n = c.host.0.borrow().events.len();
+        c.input(m, InputRequest::Command("insertBacktab:".into()));
+        assert_eq!(
+            &c.host.0.borrow().events[n..],
+            ["edit", "sync true", "other"]
+        );
+        assert!(c.input(m, InputRequest::MarkedRange) == InputReply::MarkedRange(ABSENT));
+        Ok(())
+    })
+}
+
+#[test]
+fn rejected_edits_reach_the_client_and_queries_stay_quiet() -> Result<()> {
+    editing(|m, c| {
+        let recorded = c.host.0.borrow().events.len();
+        for request in [
+            InputRequest::Insert {
+                text: "synthetic\nline".into(),
+                replacement: ABSENT,
+            },
+            InputRequest::SetMarked {
+                text: "x".repeat(65536),
+                selected: ABSENT,
+                replacement: ABSENT,
+            },
+            InputRequest::FirstRect(Range16 {
+                location: 1,
+                length: 0,
+            }),
+        ] {
+            assert!(c.input(m, request) == InputReply::None);
+        }
+        let host = c.host.0.borrow();
+        assert_eq!(
+            &host.events[recorded..],
+            [
+                "rejected invalid edit text",
+                "redraw",
+                "rejected edit bytes limit exceeded",
+                "redraw"
+            ]
+        );
+        Ok(())
+    })
 }
