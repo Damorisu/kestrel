@@ -69,7 +69,22 @@ UTF-8, BOM 없이 LF로 끝낸다. 첫 줄은 `display 1 w h`다. 명령마다 �
 ## ⑯ 고정·쌓기·나눔·여백
 
 - `layout(root: &Node, bounds: Rect) -> Result<Vec<(Id, Rect)>>`. Leaf·Fixed·Stack(행/열, 간격)·Split(축, 첫 폭, 막대 폭)·Padding(상우하좌)을 부모 우선 순서로 배치한다. 깊이 64, 노드 100,000개까지다.
-- 여백·간격을 먼저 빼고 고정 길이를 선언 순서로 배정한다. 나머지를 유동 자식에 균등 배분하고 마지막이 잔차를 받는다. 부족하면 남은 길이까지만 준다. 크기·간격·여백은 음수를 거부한다.
+- 결과는 Id가 있는 노드만 부모 우선·선언 순서로 담는다. Leaf는 자기 영역, Stack은 전체 영역, Split은 막대 영역이다. Fixed와 Padding은 자리만 정한다.
+- 축은 Row(왼쪽부터)와 Column(위부터)이다. Stack은 간격 합을 먼저 빼고 직계 Fixed에 선언 순서로 남은 길이까지 준다. 나머지를 유동 자식 수로 나눠 1pt 단위로 내리고 마지막 유동 자식이 잔차를 받는다. 직각 방향은 전체 길이다.
+- 간격 합이 전체를 넘으면 자식 길이는 모두 0이다. Split은 막대, 첫째, 둘째 순으로 남은 길이까지 배정한다. 여백은 왼쪽·위부터 빼며 각 축은 0에서 멈춘다. 빈 영역의 시작점까지 bounds 안으로 제한한다.
+- 뿌리 깊이는 1이고 Fixed·Padding도 센다. 깊이·개수 초과는 Limit, 음수·비유한 길이, 중복 Id, Stack의 직계 자식이 아닌 Fixed는 Invalid다.
+
+```rust
+pub enum Axis { Row, Column }
+pub enum Node {
+    Leaf(Id),
+    Fixed { length: f64, child: Box<Node> },
+    Stack { id: Id, axis: Axis, gap: f64, children: Vec<Node> },
+    Split { id: Id, axis: Axis, first: f64, bar: f64, children: Box<[Node; 2]> },
+    Padding { top: f64, right: f64, bottom: f64, left: f64, child: Box<Node> },
+}
+```
+
 - 완료 조건은 101pt에서 간격 1과 고정 40을 빼면 나머지 60, 과대 여백은 빈 영역, 깊이 65와 중복 Id는 오류인 것이다.
 
 ## ⑰ 적중·초점 이동
