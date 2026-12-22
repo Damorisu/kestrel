@@ -1,5 +1,5 @@
 [workspace]
-members = ["app", "xtask", "crates/kestrel-sys", "crates/kestrel-base", "crates/kestrel-json", "crates/kestrel-text", "crates/kestrel-ui"]
+members = ["app", "xtask", "crates/kestrel-sys", "crates/kestrel-base", "crates/kestrel-json", "crates/kestrel-text", "crates/kestrel-ui", "crates/kestrel-macos"]
 resolver = "3"
 
 [workspace.package]
