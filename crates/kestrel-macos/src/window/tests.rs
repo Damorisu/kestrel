@@ -81,6 +81,8 @@ fn draw_to_png(
     decode_png(&bytes).unwrap()
 }
 
+mod command;
+
 struct FakeToken;
 
 struct FakeView {
@@ -102,6 +104,9 @@ type ShowHook = Box<dyn Fn(&FakeToken, &Rc<Controller<FakeHost>>) -> Result<()>>
 
 struct FakeState {
     events: Vec<String>,
+    menu: Vec<String>,
+    board: Option<String>,
+    fail_board: bool,
 
     initial_dark: bool,
     is_key: bool,
@@ -119,6 +124,9 @@ impl FakeState {
     fn new(script: impl Fn(&FakeToken, &Rc<Controller<FakeHost>>) -> Result<()> + 'static) -> Self {
         Self {
             events: Vec::new(),
+            menu: Vec::new(),
+            board: None,
+            fail_board: false,
 
             initial_dark: false,
             is_key: true,
@@ -186,6 +194,38 @@ impl Host for FakeHost {
         if let Some(forced) = dark {
             st.initial_dark = forced;
         }
+        Ok(())
+    }
+
+    fn menu(&self, _: &(), _: &FakeToken, items: &[MenuItem<'_>]) -> Result<()> {
+        let items = items.iter().map(|item| {
+            let MenuItem {
+                group,
+                title,
+                action,
+                key,
+                modifiers,
+            } = item;
+            format!("{group} {title} {action:?} {key} {modifiers:x}")
+        });
+        self.0.borrow_mut().menu = items.collect();
+        Ok(())
+    }
+
+    fn read_board(&self, _: &FakeToken) -> Result<Option<String>> {
+        let st = self.0.borrow();
+        if st.fail_board {
+            return Err(Error::Clipboard("read"));
+        }
+        Ok(st.board.clone())
+    }
+
+    fn write_board(&self, _: &FakeToken, text: &str) -> Result<()> {
+        let mut st = self.0.borrow_mut();
+        if st.fail_board {
+            return Err(Error::Clipboard("write"));
+        }
+        st.board = Some(text.to_owned());
         Ok(())
     }
 

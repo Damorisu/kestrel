@@ -1,4 +1,5 @@
 mod cache;
+mod command;
 mod event;
 mod ime;
 mod measure;
@@ -8,6 +9,7 @@ mod render;
 mod window;
 
 pub use cache::{MAX_CACHE_BYTES, MAX_CACHE_LINES};
+pub use command::Binding;
 pub use event::translate;
 pub use ime::{EditorSnapshot, Ime};
 pub use measure::CoreMeasure;

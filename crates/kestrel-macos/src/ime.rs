@@ -39,10 +39,14 @@ impl EditorSnapshot {
     pub(crate) fn marked(&self) -> bool {
         self.state.marked().is_some()
     }
+    pub(crate) fn selected(&self) -> Option<String> {
+        let selected = self.state.text().get(self.state.selection())?;
+        (!selected.is_empty()).then(|| selected.to_owned())
+    }
 }
 
 const INVALID: Error = Error::Invalid("input range");
-const MISSING: Range16 = Range16 {
+pub(crate) const MISSING: Range16 = Range16 {
     location: NS_NOT_FOUND,
     length: 0,
 };
@@ -196,6 +200,14 @@ fn command(name: &str, end: usize, marked: bool) -> Result<Option<Event>> {
         | "moveToRightEndOfLine:"
         | "moveToEndOfParagraph:"
         | "moveToEndOfDocument:" => Edit::Select(end..end),
+        "moveToBeginningOfLineAndModifySelection:"
+        | "moveToLeftEndOfLineAndModifySelection:"
+        | "moveToBeginningOfParagraphAndModifySelection:"
+        | "moveToBeginningOfDocumentAndModifySelection:" => Edit::Extend(0),
+        "moveToEndOfLineAndModifySelection:"
+        | "moveToRightEndOfLineAndModifySelection:"
+        | "moveToEndOfParagraphAndModifySelection:"
+        | "moveToEndOfDocumentAndModifySelection:" => Edit::Extend(end),
         "selectAll:" => Edit::Select(0..end),
         "cancelOperation:" if marked => Edit::Cancel,
         _ => {
@@ -382,6 +394,26 @@ mod tests {
             (
                 "moveToEndOfLine: moveToRightEndOfLine: moveToEndOfParagraph: moveToEndOfDocument:",
                 Edit::Select(3..3),
+            ),
+            (
+                "moveToBeginningOfLineAndModifySelection: moveToLeftEndOfLineAndModifySelection:",
+                Edit::Extend(0),
+            ),
+            (
+                "moveToBeginningOfParagraphAndModifySelection:",
+                Edit::Extend(0),
+            ),
+            (
+                "moveToBeginningOfDocumentAndModifySelection:",
+                Edit::Extend(0),
+            ),
+            (
+                "moveToEndOfLineAndModifySelection: moveToRightEndOfLineAndModifySelection:",
+                Edit::Extend(3),
+            ),
+            (
+                "moveToEndOfParagraphAndModifySelection: moveToEndOfDocumentAndModifySelection:",
+                Edit::Extend(3),
             ),
             ("selectAll:", Edit::Select(0..3)),
             ("cancelOperation:", Edit::Cancel),

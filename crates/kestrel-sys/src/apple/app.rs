@@ -23,6 +23,10 @@ pub trait Delegate {
     fn launched(&self, main: &Main);
     fn terminating(&self, main: &Main);
     fn quit_on_close(&self, main: &Main) -> bool;
+    fn command(&self, _: &Main, _: u16) {}
+    fn enabled(&self, _: &Main, _: u16) -> bool {
+        false
+    }
 }
 pub trait View {
     fn event(&self, _: &Main, _: NativeEvent) -> Disposition {
@@ -143,6 +147,20 @@ impl State for Handler {
         Method(
             c"applicationShouldTerminateAfterLastWindowClosed:",
             quit as *const (),
+            c"B24@0:8@16",
+        ),
+        Method(c"selectAll:", menu::command as *const (), c"v24@0:8@16"),
+        Method(c"copy:", menu::command as *const (), c"v24@0:8@16"),
+        Method(c"cut:", menu::command as *const (), c"v24@0:8@16"),
+        Method(c"paste:", menu::command as *const (), c"v24@0:8@16"),
+        Method(
+            c"kestrelCommand:",
+            menu::command as *const (),
+            c"v24@0:8@16",
+        ),
+        Method(
+            c"validateMenuItem:",
+            menu::validate as *const (),
             c"B24@0:8@16",
         ),
     ];
@@ -473,5 +491,6 @@ impl Window {
     }
 }
 pub(super) mod control;
+pub(super) mod menu;
 #[cfg(test)]
 mod tests;

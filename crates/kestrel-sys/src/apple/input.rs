@@ -118,7 +118,7 @@ fn unsigned(receiver: Id, name: &'static CStr) -> usize {
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name)) }
 }
-fn integer(receiver: Id, name: &'static CStr) -> isize {
+pub(super) fn integer(receiver: Id, name: &'static CStr) -> isize {
     type Send = unsafe extern "C-unwind" fn(Id, Id) -> isize;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name)) }
