@@ -4,6 +4,7 @@ mod event;
 mod geometry;
 mod measure;
 mod text;
+mod theme;
 
 pub use display::{
     Builder, Command, DisplayList, MAX_CLIP_DEPTH, MAX_COMMANDS, MAX_TEXT_BYTES,
@@ -17,6 +18,7 @@ pub use event::{
 pub use geometry::{Point, Rect, Size};
 pub use measure::{Face, Fixed, Font, MAX_FONT_PT, MIN_FONT_PT, Measure, Metrics};
 pub use text::visible;
+pub use theme::{Mode, Role, Theme, contrast};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
