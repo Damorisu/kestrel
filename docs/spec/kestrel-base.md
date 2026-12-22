@@ -1,6 +1,6 @@
 # kestrel-base 명세 (M1)
 
-- 근거: `docs/PLAN.md` 3.2·3.4·3.7·6.3, SEC-4·SEC-6
+- 근거: SEC-4·SEC-6
 - 의존: `kestrel-sys`(난수·경로·시간대). 공통 규칙은 `docs/spec/m1.md` 1장이다.
 - 오류: `enum Error { Invalid(&'static str), Limit(&'static str), Sys(kestrel_sys::Error), Io(std::io::Error) }`
 
@@ -92,7 +92,7 @@
     - 날짜·시각 값 범위를 검사한다. 윤초 `60`은 `Invalid`다.
     - 64바이트를 넘으면 `Limit`, 그 이내에서 형식이나 값이 잘못되면 `Invalid`다.
     - `-00:00`과 `+00:00`은 모두 오프셋 0으로 읽는다.
-- `id::Id([u8; 16])`: 앞 48비트는 Unix 기준 밀리초(빅 엔디언), 뒤 80비트는 `getentropy` 난수다(PLAN 3.2).
+- `id::Id([u8; 16])`: 앞 48비트는 Unix 기준 밀리초(빅 엔디언), 뒤 80비트는 `getentropy` 난수다.
   - `Id::new() -> Result<Id>`
     - 밀리초는 `SystemTime`에서 구한다. 1970년 전이거나 2^48 이상이면 `Invalid`다.
     - 프로세스 안에서 단조롭게 늘어난다: 새 밀리초가 직전 ID의 밀리초 이하이면 직전 밀리초를 쓰고 난수 부분을 직전 값 + 1로 한다. 80비트를 넘으면 `Limit`다.

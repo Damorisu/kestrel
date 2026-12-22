@@ -1,6 +1,5 @@
 # M0 명세: 저장소와 관문
 
-- 계획: `docs/PLAN.md` 3.3(저장소 구조), 3.7(품질 기준), 4장(M0), 5장(작업 흐름), 6장(보안)
 - 결과: 관문이 도는 빈 앱. `kestrel`은 버전과 사용법만 출력하고, `cargo xtask ci`가 그때까지 만든 관문을 모두 돌린다.
 
 ## 1. 공통 규칙
@@ -13,7 +12,7 @@
 - 위반 출력은 한 줄에 하나(`<경로>:<줄>:<열>: <종류>`, 경로는 루트 기준, 제어 문자와 양방향 제어 문자는 `\u{…}`로 바꿔 씀)이고, 끝에 `<검사기>: <파일 수> files, <위반 수> violations`를 쓴다. 위반이 있으면 종료 코드 1, 사용법 오류는 2, 통과는 0이다.
 - 외부 입력(명령 인자, 파일 내용)을 읽는 경로에서 패닉하지 않는다. 인자는 `args_os`로 받는다. UTF-8이 아닌 파일을 어떻게 다루는지는 검사기마다 정한다. 처리 시간은 입력 크기에 비례하고, 메모리는 읽은 크기(1 MiB 이하)에 비례한다.
 - 출력이 막혀도(닫힌 파이프) 패닉하지 않는다. 판정은 종료 코드로만 전한다. cargo의 표준 출력·표준 오류는 `xtask`가 고정 크기 버퍼로 받아 그대로 흘려 보내므로, 받는 쪽이 닫혀도 cargo와 시험은 그것을 모른다.
-- 신뢰 경계: `xtask`는 개발자가 자기 셸이나 CI에서 돌리는 개발 도구다. 띄우는 프로세스는 cargo 하나이고, cargo가 넘긴 절대 경로(`CARGO`)로만 찾는다. 없거나 상대 경로면 실패하고 PATH에서 찾지 않는다. 셸을 거치지 않고 고정 인자 배열로 실행한다. 환경은 그대로 물려준다: cargo·rustc·링커·시험이 개발자 설정(툴체인, SDK, 대상 폴더)대로 돌아야 하기 때문이다. 저장소 파일 내용은 실행 인자나 환경으로 흘러가지 않는다. PLAN 6.2 SEC-3의 빈 환경·허용 변수 규칙은 Kestrel이 띄우는 프로세스(에이전트, 공급자 CLI, Ghostty)에 적용한다.
+- 신뢰 경계: `xtask`는 개발자가 자기 셸이나 CI에서 돌리는 개발 도구다. 띄우는 프로세스는 cargo 하나이고, cargo가 넘긴 절대 경로(`CARGO`)로만 찾는다. 없거나 상대 경로면 실패하고 PATH에서 찾지 않는다. 셸을 거치지 않고 고정 인자 배열로 실행한다. 환경은 그대로 물려준다: cargo·rustc·링커·시험이 개발자 설정(툴체인, SDK, 대상 폴더)대로 돌아야 하기 때문이다. 저장소 파일 내용은 실행 인자나 환경으로 흘러가지 않는다. SEC-3의 빈 환경·허용 변수 규칙은 Kestrel이 띄우는 프로세스(에이전트, 공급자 CLI, Ghostty)에 적용한다.
 
 ## 2. 기능과 완료 조건
 
@@ -111,7 +110,7 @@
   - `machine-path`: `/var/folders/<두 글자>/`(대소문자 무시, 두 글자는 `[A-Za-z0-9._-]`)로 시작하는 임시 경로.
 - 앞 경계: 토큰·키(`github-token`·`aws-key`·`api-key`·`jwt`)는 앞 글자가 영숫자·`_`·`-`가 아닐 때만 잡는다.
 - 시험 자료의 가짜 비밀값은 실행 중에 조각을 이어 만든다. 저장소에 그 문자열이 그대로 있지 않게 한다.
-- 완료 조건: 종류마다 잡는 경우와 놓아주는 경우(허용 도메인·이름, 짧은 값, 단어 중간)의 단위 시험이 있다. 저장소에서 0건이다. `ci`에서는 PLAN 6.3 순서대로 check-unsafe 다음, ⑤가 들어오기 전에는 check-deps 다음 단계로 들어가고, 작업 공간 사본에 넣은 가짜 키 하나로 `ci`가 실패한다(검증 기록).
+- 완료 조건: 종류마다 잡는 경우와 놓아주는 경우(허용 도메인·이름, 짧은 값, 단어 중간)의 단위 시험이 있다. 저장소에서 0건이다. `ci`에서는 check-unsafe 다음, ⑤가 들어오기 전에는 check-deps 다음 단계로 들어가고, 작업 공간 사본에 넣은 가짜 키 하나로 `ci`가 실패한다(검증 기록).
 
 ### ⑤ `check-unsafe`
 
@@ -144,25 +143,11 @@
 ### ⑦ 라벨·마일스톤·템플릿
 
 - 라벨: `type/feature|bug|security|docs|chore`, `status/needs-spec|ready|in-progress|blocked`, `area/app`·`area/xtask`·`area/ci`·`area/docs`. crate가 생기는 마일스톤을 시작할 때 `area/<crate>`를 더한다. GitHub 기본 라벨은 지우지 않는다.
-- 마일스톤 M0~M10. 제목은 `M<n> <목표>`(PLAN 4장), 설명은 그 행의 결과다.
+- 마일스톤 M0~M10. 제목은 `M<n> <목표>`, 설명은 그 마일스톤의 결과다.
 - 템플릿: 기능 이슈 템플릿의 라벨은 `type/feature`, `status/needs-spec`이다. 버그·보안 템플릿은 `status/needs-spec`을 더한다.
 - 완료 조건: 라벨·마일스톤 목록이 위와 같다. M0 이슈 8개가 마일스톤 M0와 `type`·`area` 라벨을 단다. 템플릿 머리가 위와 같다.
 
-### ⑧ 역할 지시서 틀·위협 모델
+### ⑧ 위협 모델
 
-- `docs/agents/`: `git.md`, `impl.md`, `review.md`, `security.md`, `verify.md`, `research.md`, `diff-test.md`, `slop.md`. 역할마다 목적, 지시서가 줄 값(원장 경로·대상 ID·기준 SHA·허용/동결 목록), 할 일, 하지 않을 일, 회신 형식(25줄 이내)을 쓴다. 지시서는 틀을 가리키고 바뀌는 값만 쓴다.
-- `docs/security/THREAT_MODEL.md`: 지킬 자산, 신뢰 경계, 공격자, 구성 요소별 위협과 대응(SEC ID), 남는 위험. PLAN 6.4의 위협을 모두 담는다.
-- 완료 조건: 역할마다 틀이 있다. 위협 모델이 PLAN 6.4의 위협을 빠짐없이 SEC ID에 잇는다. 보안 정책 문서이므로 코드와 같은 기준으로 보안 점검을 받는다.
-
-## 3. 이슈 목록
-
-| 순서 | 이슈 제목 | 라벨 | 브랜치 | 커밋 접두사 |
-|---|---|---|---|---|
-| ① | 작업 공간 뼈대·공통 lint·cargo xtask | type/feature, area/app, area/xtask | `feat/<번호>-workspace` | `feat:` |
-| ② | check-comments 관문 | type/feature, area/xtask | `feat/<번호>-check-comments` | `feat:` |
-| ③ | check-deps 관문 | type/feature, area/xtask | `feat/<번호>-check-deps` | `feat:` |
-| ④ | scan-secrets 관문 | type/feature, area/xtask | `feat/<번호>-scan-secrets` | `feat:` |
-| ⑤ | check-unsafe 관문과 unsafe 대장 | type/feature, area/xtask | `feat/<번호>-check-unsafe` | `feat:` |
-| ⑥ | GitHub CI | type/chore, area/ci | `chore/<번호>-ci` | `ci:` |
-| ⑦ | 라벨·마일스톤·템플릿 | type/chore, area/docs | `chore/<번호>-labels` | `chore:` |
-| ⑧ | 역할 지시서 틀·위협 모델 | type/docs, area/docs | `docs/<번호>-agents-threat-model` | `docs:` |
+- `docs/security/THREAT_MODEL.md`: 지킬 자산, 신뢰 경계, 공격자, 구성 요소별 위협과 대응(SEC ID), 남는 위험. 6장의 위협 묶음을 모두 담는다.
+- 완료 조건: 위협 모델이 위협 묶음을 빠짐없이 SEC ID에 잇는다. 보안 정책 문서이므로 코드와 같은 기준으로 보안 점검을 받는다.

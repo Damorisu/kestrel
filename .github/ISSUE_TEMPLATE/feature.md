@@ -16,4 +16,4 @@ labels: type/feature, status/needs-spec
 
 ## 관련 문서
 
-`docs/PLAN.md`
+`docs/spec/`

@@ -1,6 +1,6 @@
 # kestrel-sys 명세 (M1: POSIX 부분)
 
-- 근거: `docs/PLAN.md` 3.1·3.4·3.7, SEC-2·SEC-3·SEC-4·SEC-7, `docs/research/posix.md`
+- 근거: SEC-2·SEC-3·SEC-4·SEC-7
 - 대상: macOS 14.2 이상, Apple Silicon(`aarch64-apple-darwin`). 다른 대상에서는 `compile_error!`로 멈춘다.
 - 공통 규칙은 `docs/spec/m1.md` 1장이다.
 
@@ -169,7 +169,7 @@
   - 토큰은 libbsm(`#[link(name = "bsm")]`)의 `audit_token_to_pid`·`audit_token_to_pidversion`·`audit_token_to_euid`로만 푼다.
   - 토큰의 pid가 `LOCAL_PEERPID`와 같고, 토큰의 euid가 `getpeereid`의 uid와 같아야 한다. 다르거나 길이가 틀리면 `Invalid`다.
   - 신원은 접속한 순간의 상대 프로세스다(fd를 넘겨받은 프로세스가 아니다).
-  - cdhash 확인은 M5(데몬)에서 Security 프레임워크로 만든다(`docs/research/posix.md` 5.3).
+  - cdhash 확인은 M5(데몬)에서 Security 프레임워크로 만든다.
 - `fs::ensure_private_dir(parent: &Dir, rel: &Path) -> Result<Dir>`: 소켓 폴더 확인
   - `mkdirat` 0700으로 만들고, 이미 있으면(`EEXIST`) 그대로 쓴다.
   - `open_dir`로 연다. 연 fd를 `fstat`해 폴더이고 소유자가 `geteuid()`이며 `mode & 0o077 == 0`이어야 한다. 아니면 `Invalid`다.
@@ -212,7 +212,7 @@
 - `Owned<T>::borrow(&self) -> Borrowed<'_, T>`, `Borrowed<'a, T>::retain(&self) -> Owned<T>`. 생성자와 형 표지는 sys가 통제한다. alloc·new·copy·mutableCopy 계열은 +1, init은 기존 소유권을 소비하고 실제 반환 객체만 받는다. +0은 소유자 또는 풀 중 유효한 수명 안에서만 빌린다. 보관할 때 retain, 소유권 하나마다 Drop에서 release 한 번이다.
 - 원시 핸들·임의 셀렉터·함수 포인터 변환은 비공개다. 수신자는 NonNull이다. nil이면 간접 구조체 반환 버퍼가 초기화되지 않을 수 있어 호출 전에 거부한다. nil 금지 인자, 색 공간, 범위를 먼저 검사한다. 메시지와 super 메시지는 각각 한 번만 `extern "C-unwind"`로 선언하고 고정 인자·반환 형별로 같은 ABI의 함수 포인터로 바꾼다. 가변 인자와 stret는 쓰지 않는다.
 - 값으로 오가는 Point·Size·Rect·Range16(location, length)·CFRange·변환 행렬은 C 배치다. BOOL은 bool, CF Boolean은 u8, CGFloat는 f64, NSInteger·CFIndex는 isize, NSUInteger는 usize다.
-- 기능마다 `objc.md` 11장·`drawing.md` 9.2의 사용 항목을 C 탐침(AppKit은 Objective-C 모드)으로 대조한다. 크기·정렬·전체 필드 위치·상수·외부 심볼과 메서드 형 부호화를 확인한다. unsafe 블록당 호출 하나, 변환과 호출은 별도 대장 행이다.
+- 기능마다 사용 항목을 C 탐침(AppKit은 Objective-C 모드)으로 대조한다. 크기·정렬·전체 필드 위치·상수·외부 심볼과 메서드 형 부호화를 확인한다. unsafe 블록당 호출 하나, 변환과 호출은 별도 대장 행이다.
 - NSValue의 Range16 포장은 location과 length의 합이 usize를 넘으면 호출 전에 Invalid를 돌려준다.
 - 완료 조건은 NSValue의 Rect·Range16 왕복, nil 수신 시 호출 0회, 중첩 풀 밖에 유지한 객체의 최종 해제 1회, 빌린 값의 풀 밖 반출 컴파일 실패다.
 
@@ -267,7 +267,7 @@
 ### ⑪ 입력 사건·입력기 콜백
 
 - View에 `event(&self, &Main, NativeEvent) -> Disposition`, `input(&self, &Main, InputRequest) -> Result<InputReply>`를 더한다. NativeEvent는 키·수정 키·버튼·위치·클릭 수·스크롤 두 축·정밀 여부·접촉 및 관성 단계를 값으로 복사한다. 처리 결과는 소비·입력기 해석·상위 전달 중 하나다.
-- `objc.md` 8장의 필수 11개를 모두 등록한다. InputRequest와 InputReply는 각 셀렉터의 인자와 결과를 열거형으로 나눈다. 글은 NSString 또는 NSAttributedString의 평문만 64 KiB까지, 범위는 Range16, 미지정은 NSNotFound(isize::MAX)로 구별한다. actualRange는 비널일 때만 쓴다. 반환 객체는 호출자의 풀까지 살아 있어야 한다.
+- NSTextInputClient의 필수 메서드 11개를 모두 등록한다. InputRequest와 InputReply는 각 셀렉터의 인자와 결과를 열거형으로 나눈다. 글은 NSString 또는 NSAttributedString의 평문만 64 KiB까지, 범위는 Range16, 미지정은 NSNotFound(isize::MAX)로 구별한다. actualRange는 비널일 때만 쓴다. 반환 객체는 호출자의 풀까지 살아 있어야 한다.
 - `Window::to_screen(&self, &Main, Rect) -> Result<Rect>`, `from_screen(&self, &Main, Point) -> Result<Point>`, `sync_input(&self, &Main, discard: bool) -> Result<()>`은 뷰와 화면 사이에 창을 거쳐 변환하고 조합 폐기 또는 좌표 무효화를 요청한다.
 - 선택자 이름은 UTF-8 256바이트까지 복사한다. 요청과 다른 종류의 답, 범위 합 넘침과 비유한 좌표가 든 답은 답 없음으로 처리한다.
 - 완료 조건은 프로토콜 적합·inputContext 존재, 11개 형 부호화 일치, 두 문자열 형의 동일 결과, null 출력 인자와 잘못된 형 거부 경로, 재진입 중 중복 대여 0건이다.
