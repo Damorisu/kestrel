@@ -1,0 +1,423 @@
+use crate::{CoreMeasure, Error, Renderer, Result};
+use kestrel_sys::apple::{
+    Application, Canvas, Delegate, Main, Rect as SysRect, Size as SysSize, View, Window, pool,
+};
+use kestrel_ui::{DisplayList, Measure, Size};
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
+
+const WINDOW_TITLE: &str = "Kestrel";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowOptions {
+    pub initial: Size,
+    pub min: Size,
+    pub dark: Option<bool>,
+}
+
+pub trait Client {
+    fn frame(&self, size: Size, dark: bool, measure: &dyn Measure) -> Result<DisplayList>;
+}
+
+pub fn run(options: WindowOptions, client: Box<dyn Client>) -> Result<()> {
+    run_with(SystemHost, options, client)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ViewMetrics {
+    size: Size,
+    scale: f64,
+    dark: bool,
+}
+
+trait Host: Clone + Sized + 'static {
+    type Token;
+    type App: Clone;
+    type Win: Clone;
+
+    fn main(&self) -> Result<Self::Token>;
+    fn pool<R>(&self, f: impl FnOnce() -> R) -> R;
+    fn new_app(&self, main: &Self::Token) -> Result<Self::App>;
+    fn regular(&self, app: &Self::App, main: &Self::Token) -> Result<()>;
+    fn activate(&self, app: &Self::App, main: &Self::Token);
+    fn appearance(&self, app: &Self::App, main: &Self::Token, dark: Option<bool>) -> Result<()>;
+    fn stop(&self, app: &Self::App, main: &Self::Token) -> Result<()>;
+    fn run_app(
+        &self,
+        app: &Self::App,
+        main: &Self::Token,
+        controller: Rc<Controller<Self>>,
+    ) -> Result<()>;
+    fn new_window(
+        &self,
+        main: &Self::Token,
+        initial: SysSize,
+        min: SysSize,
+        controller: Weak<Controller<Self>>,
+    ) -> Result<Self::Win>;
+    fn set_title(&self, win: &Self::Win, main: &Self::Token, title: &str) -> Result<()>;
+    fn show_window(&self, win: &Self::Win, main: &Self::Token) -> Result<()>;
+    fn is_key(&self, win: &Self::Win, main: &Self::Token) -> bool;
+    fn redraw(&self, win: &Self::Win, main: &Self::Token);
+}
+
+#[derive(Clone, Copy)]
+struct SystemHost;
+
+impl Host for SystemHost {
+    type Token = Main;
+    type App = Rc<Application>;
+    type Win = Rc<Window>;
+
+    fn main(&self) -> Result<Self::Token> {
+        Main::get().map_err(Error::Sys)
+    }
+
+    fn pool<R>(&self, f: impl FnOnce() -> R) -> R {
+        pool(|_| f())
+    }
+
+    fn new_app(&self, main: &Self::Token) -> Result<Self::App> {
+        Application::new(main).map(Rc::new).map_err(Error::Sys)
+    }
+
+    fn regular(&self, app: &Self::App, main: &Self::Token) -> Result<()> {
+        app.regular(main).map_err(Error::Sys)
+    }
+
+    fn activate(&self, app: &Self::App, main: &Self::Token) {
+        app.activate(main)
+    }
+
+    fn appearance(&self, app: &Self::App, main: &Self::Token, dark: Option<bool>) -> Result<()> {
+        app.appearance(main, dark).map_err(Error::Sys)
+    }
+
+    fn stop(&self, app: &Self::App, main: &Self::Token) -> Result<()> {
+        app.stop(main).map_err(Error::Sys)
+    }
+
+    fn run_app(
+        &self,
+        app: &Self::App,
+        main: &Self::Token,
+        controller: Rc<Controller<Self>>,
+    ) -> Result<()> {
+        app.run(main, Rc::new(AppDelegate(controller)))
+            .map_err(Error::Sys)
+    }
+
+    fn new_window(
+        &self,
+        main: &Self::Token,
+        initial: SysSize,
+        min: SysSize,
+        controller: Weak<Controller<Self>>,
+    ) -> Result<Self::Win> {
+        Window::new(main, initial, min, Rc::new(ContentView(controller)))
+            .map(Rc::new)
+            .map_err(Error::Sys)
+    }
+
+    fn set_title(&self, win: &Self::Win, main: &Self::Token, title: &str) -> Result<()> {
+        win.title(main, title).map_err(Error::Sys)
+    }
+
+    fn show_window(&self, win: &Self::Win, main: &Self::Token) -> Result<()> {
+        win.show(main).map_err(Error::Sys)
+    }
+
+    fn is_key(&self, win: &Self::Win, main: &Self::Token) -> bool {
+        win.is_key(main)
+    }
+
+    fn redraw(&self, win: &Self::Win, main: &Self::Token) {
+        win.redraw(main)
+    }
+}
+
+struct AppDelegate(Rc<Controller<SystemHost>>);
+
+impl Delegate for AppDelegate {
+    fn launched(&self, main: &Main) {
+        self.0.launched(main);
+    }
+
+    fn terminating(&self, _main: &Main) {
+        self.0.terminating();
+    }
+
+    fn quit_on_close(&self, _main: &Main) -> bool {
+        self.0.quit_on_close()
+    }
+}
+
+struct ContentView(Weak<Controller<SystemHost>>);
+
+impl View for ContentView {
+    fn draw(&self, main: &Main, canvas: &mut Canvas<'_>, _dirty: SysRect) {
+        if let Some(controller) = self.0.upgrade() {
+            controller.draw(main, canvas);
+        }
+    }
+
+    fn changed(&self, main: &Main, size: SysSize, scale: f64, dark: bool) {
+        if let Some(controller) = self.0.upgrade() {
+            controller.changed(main, size, scale, dark);
+        }
+    }
+}
+
+struct State<W> {
+    launched: bool,
+    terminated: bool,
+    window: Option<W>,
+    metrics: Option<ViewMetrics>,
+    last_good: Option<Rc<DisplayList>>,
+    client: Option<Rc<dyn Client>>,
+    startup_error: Option<Error>,
+}
+
+struct Controller<H: Host> {
+    host: H,
+    app: H::App,
+    options: WindowOptions,
+    measure: CoreMeasure,
+    renderer: RefCell<Renderer>,
+    state: RefCell<State<H::Win>>,
+}
+
+impl<H: Host> Controller<H> {
+    fn launched(self: &Rc<Self>, main: &H::Token) {
+        let should_start = {
+            let mut state = self.state.borrow_mut();
+            if state.launched || state.terminated {
+                false
+            } else {
+                state.launched = true;
+                true
+            }
+        };
+        if !should_start {
+            return;
+        }
+        if let Err(err) = self.open_window(main) {
+            self.fail_startup(main, err);
+        }
+    }
+
+    fn open_window(self: &Rc<Self>, main: &H::Token) -> Result<()> {
+        let (initial, min) = validate_window_sizes(self.options.initial, self.options.min)?;
+        let window = self
+            .host
+            .new_window(main, initial, min, Rc::downgrade(self))?;
+        if self.state.borrow().terminated {
+            return Ok(());
+        }
+        self.host.set_title(&window, main, WINDOW_TITLE)?;
+        if self.state.borrow().terminated {
+            return Ok(());
+        }
+        self.state.borrow_mut().window = Some(window.clone());
+        self.host.show_window(&window, main)?;
+        if self.state.borrow().terminated {
+            return Ok(());
+        }
+        let key = self.host.is_key(&window, main);
+        if !self.state.borrow().terminated {
+            self.host.activate(&self.app, main);
+            if !key && !self.state.borrow().terminated {
+                self.host.show_window(&window, main)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn terminating(&self) {
+        if self.state.borrow().terminated {
+            return;
+        }
+        let _ = self.finish();
+    }
+
+    fn quit_on_close(&self) -> bool {
+        true
+    }
+
+    fn changed(&self, main: &H::Token, size: SysSize, scale: f64, dark: bool) {
+        let Some(metrics) = validated_metrics(size, scale, dark) else {
+            return;
+        };
+        let window = {
+            let mut state = self.state.borrow_mut();
+            if state.terminated || state.metrics == Some(metrics) {
+                return;
+            }
+            state.metrics = Some(metrics);
+            state.window.clone()
+        };
+        self.renderer.borrow_mut().clear_cache();
+        self.measure.clear_cache();
+        if let Some(window) = window {
+            self.host.redraw(&window, main);
+        }
+    }
+
+    fn draw(&self, main: &H::Token, canvas: &mut Canvas<'_>) {
+        let (metrics, client) = {
+            let state = self.state.borrow();
+            if state.terminated {
+                return;
+            }
+            let (Some(metrics), Some(client)) = (state.metrics, state.client.clone()) else {
+                return;
+            };
+            (metrics, client)
+        };
+        let rendered = client
+            .frame(metrics.size, metrics.dark, &self.measure)
+            .and_then(|list| {
+                if list.size() != metrics.size {
+                    return Err(Error::Invalid("display list size"));
+                }
+                if self.state.borrow().terminated {
+                    return Ok(None);
+                }
+                self.renderer
+                    .borrow_mut()
+                    .draw(canvas, &list, metrics.scale)?;
+                Ok(Some(list))
+            });
+        match rendered {
+            Ok(Some(list)) => {
+                self.state.borrow_mut().last_good = Some(Rc::new(list));
+            }
+            Ok(None) => {}
+            Err(err) => {
+                let prev = {
+                    let state = self.state.borrow();
+                    if state.terminated {
+                        return;
+                    }
+                    state.last_good.clone()
+                };
+                if let Some(prev) = prev {
+                    let _ = self
+                        .renderer
+                        .borrow_mut()
+                        .draw(canvas, &prev, metrics.scale);
+                } else {
+                    self.fail_startup(main, err);
+                }
+            }
+        }
+    }
+
+    fn fail_startup(&self, main: &H::Token, err: Error) {
+        let should_stop = {
+            let mut state = self.state.borrow_mut();
+            if state.terminated {
+                false
+            } else {
+                state.terminated = true;
+                state.startup_error = Some(err);
+                true
+            }
+        };
+        if should_stop {
+            let _ = self.host.stop(&self.app, main);
+        }
+    }
+
+    fn finish(&self) -> Option<Error> {
+        let (window, last_good, client, error) = {
+            let mut state = self.state.borrow_mut();
+            state.terminated = true;
+            (
+                state.window.take(),
+                state.last_good.take(),
+                state.client.take(),
+                state.startup_error.take(),
+            )
+        };
+        self.renderer.borrow_mut().clear_cache();
+        self.measure.clear_cache();
+        drop(window);
+        drop(last_good);
+        drop(client);
+        error
+    }
+}
+
+fn run_with<H: Host>(host: H, options: WindowOptions, client: Box<dyn Client>) -> Result<()> {
+    let main = host.main()?;
+    let pool_host = host.clone();
+    pool_host.pool(move || {
+        let app = host.new_app(&main)?;
+        host.regular(&app, &main)?;
+        host.appearance(&app, &main, options.dark)?;
+        let measure = CoreMeasure::new()?;
+        let renderer = Renderer::new()?;
+        let controller = Rc::new(Controller {
+            host,
+            app: app.clone(),
+            options,
+            measure,
+            renderer: RefCell::new(renderer),
+            state: RefCell::new(State {
+                launched: false,
+                terminated: false,
+                window: None,
+                metrics: None,
+                last_good: None,
+                client: Some(Rc::from(client)),
+                startup_error: None,
+            }),
+        });
+        let run_result = controller.host.run_app(&app, &main, Rc::clone(&controller));
+        let startup_error = controller.finish();
+        drop(controller);
+        drop(app);
+        match startup_error {
+            Some(err) => Err(err),
+            None => run_result,
+        }
+    })
+}
+
+fn validate_window_sizes(initial: Size, min: Size) -> Result<(SysSize, SysSize)> {
+    if initial.w() <= 0.0
+        || initial.h() <= 0.0
+        || min.w() <= 0.0
+        || min.h() <= 0.0
+        || initial.w() < min.w()
+        || initial.h() < min.h()
+    {
+        return Err(Error::Invalid("window size"));
+    }
+    Ok((
+        SysSize {
+            width: initial.w(),
+            height: initial.h(),
+        },
+        SysSize {
+            width: min.w(),
+            height: min.h(),
+        },
+    ))
+}
+
+fn validated_metrics(size: SysSize, scale: f64, dark: bool) -> Option<ViewMetrics> {
+    let size = Size::new(size.width, size.height)
+        .ok()
+        .filter(|s| s.w() > 0.0 && s.h() > 0.0)?;
+    if !scale.is_finite() || scale <= 0.0 || !(1.0 / scale).is_finite() {
+        return None;
+    }
+    Some(ViewMetrics { size, scale, dark })
+}
+
+#[cfg(test)]
+mod tests;

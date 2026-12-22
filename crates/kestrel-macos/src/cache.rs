@@ -129,7 +129,6 @@ impl<K: Eq + Hash + Clone, V> Lru<K, V> {
         self.total_bytes
     }
 
-    #[cfg(test)]
     pub(crate) fn clear(&mut self) {
         self.map.clear();
         self.nodes.clear();
@@ -291,7 +290,6 @@ impl<F> FontCache<F> {
         Self(Lru::new(max_fonts, max_fonts))
     }
 
-    #[cfg(test)]
     pub(crate) fn clear(&mut self) {
         self.0.clear();
     }
@@ -328,7 +326,6 @@ impl<L> LineCache<L> {
         self.0.total_bytes()
     }
 
-    #[cfg(test)]
     pub(crate) fn clear(&mut self) {
         self.0.clear();
     }

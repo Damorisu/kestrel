@@ -3,10 +3,12 @@ mod measure;
 #[cfg(test)]
 mod png_decode;
 mod render;
+mod window;
 
 pub use cache::{MAX_CACHE_BYTES, MAX_CACHE_LINES};
 pub use measure::CoreMeasure;
 pub use render::{FALLBACK_TEXT, MAX_PNG_PIXELS, MAX_PNG_SIDE, MIN_PNG_SIDE, Renderer};
+pub use window::{Client, WindowOptions, run};
 
 use std::fmt;
 

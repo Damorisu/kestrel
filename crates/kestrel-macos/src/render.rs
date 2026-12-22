@@ -104,7 +104,6 @@ impl<B: ShapeBackend> RendererInner<B> {
         }
     }
 
-    #[cfg(test)]
     fn clear_cache(&mut self) {
         self.fonts.clear();
         self.lines.clear();
@@ -257,6 +256,15 @@ impl Renderer {
 
     pub fn fallback_used(&self) -> bool {
         self.inner.fallback_used
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cached_lines(&self) -> usize {
+        self.inner.lines.len()
+    }
+
+    pub(crate) fn clear_cache(&mut self) {
+        self.inner.clear_cache();
     }
 }
 
@@ -420,4 +428,4 @@ fn snap_pixel_center(coord: f64, scale: f64) -> Result<f64> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
