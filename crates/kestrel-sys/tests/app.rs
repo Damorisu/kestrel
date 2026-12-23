@@ -395,6 +395,21 @@ fn run_controls() -> Result<(), Error> {
             ));
 
             let _ = window.is_key(&main);
+            window.center(&main);
+            let centred = window.saved_frame(&main)?.unwrap_or_default();
+            let mut words = centred.split_whitespace().map(str::to_owned);
+            let x: f64 = words.next().unwrap_or_default().parse().unwrap_or(f64::NAN);
+            let rest: Vec<_> = words.collect();
+            let moved = format!("{} {} ", x + 10.0, rest.join(" "));
+            window.restore_frame(&main, &moved)?;
+            assert_eq!(window.saved_frame(&main)?, Some(moved));
+            window.restore_frame(&main, &centred)?;
+            window.restore_frame(&main, "읽을 수 없는 자리")?;
+            assert_eq!(window.saved_frame(&main)?, Some(centred));
+            assert!(matches!(
+                window.restore_frame(&main, &"1".repeat(257)),
+                Err(Error::Limit(_))
+            ));
             drop(view);
             drop(window);
             Ok::<_, Error>(())

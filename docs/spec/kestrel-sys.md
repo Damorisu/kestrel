@@ -248,7 +248,7 @@
 
 ### ⑤ 글꼴·조판·커서
 
-- `Font::new(face: Face, pt: f64) -> Result<Self>`, `Font::metrics(&self) -> Result<Metrics>`, `Line::new(&Font, &str) -> Result<Line>`, `Line::metrics(&self) -> Result<Metrics>`. 시스템·강조·기울임(Slanted, 시스템 글꼴에 `c = 0.2` 기울임 행렬 적용, 줄 높이 동일)·고정폭, 1~256pt, 줄 64 KiB까지다. Metrics는 폭·상승·하강·행간이며 글꼴 폭은 0이다.
+- `Font::new(face: Face, pt: f64) -> Result<Self>`, `Font::metrics(&self) -> Result<Metrics>`, `Line::new(&Font, &str) -> Result<Line>`, `Line::metrics(&self) -> Result<Metrics>`. 시스템·강조·기울임(Slanted, 시스템 글꼴에 `c = -0.2` 기울임 행렬 적용. Core Text가 이 행렬을 위아래를 뒤집는 글 행렬 뒤에 곱하므로 음수라야 오른쪽으로 눕는다, 줄 높이 동일)·고정폭, 1~256pt, 줄 64 KiB까지다. Metrics는 폭·상승·하강·행간이며 글꼴 폭은 0이다.
 - 유한 CTTypesetter를 써서 전체 줄을 만든다. 무제한 옵션은 끈다. NULL은 Framework다. 글꼴과 문맥 전경색 속성을 유지한다. `Line::offset(&self, unit: usize) -> Result<f64>`, `index(&self, x: f64) -> Result<Option<usize>>`는 UTF-16 기준이다. 범위 밖·대리 쌍 내부 입력을 거부하고 kCFNotFound(-1)는 None이다.
 - `Canvas::text(&mut self, &Line, Point, Rgba) -> Result<()>`는 기준선마다 글 행렬 (1,0,0,-1,x,y)을 설정한다. 경로·글 위치·행렬은 그래픽 상태 복원에 의존하지 않는다.
 - 1~256pt 밖·비유한 글꼴 크기와 비유한 좌표는 호출 전에 Invalid, 65,536바이트 초과는 CF 호출 전에 Limit이며, 비유한·음수 지표, 비유한 오프셋, 범위 밖 인덱스 반환은 Framework다.
@@ -268,6 +268,7 @@
 - 대리자 클래스에는 `NSApplicationDelegate` 프로토콜을 붙이지 않는다. macOS 15의 AppKit에는 이 프로토콜의 런타임 정보가 없어 `objc_getProtocol`이 NULL이다. AppKit은 대리자가 선택자에 응답하는지만 본다.
 - `Application::new`는 sharedApplication보다 먼저 `NSApplicationCrashOnExceptions`를 참으로 등록한다(registerDefaults라 디스크에 쓰지 않는다). AppKit이 실행 고리에서 잡아 기록만 하는 Objective-C 예외도 앱을 끝낸다.
 - 제어 함수로 `Application::regular(&self, &Main) -> Result<()>`(Regular 정책이 아니면 설정, 거부 시 Framework), `activate(&self, &Main)`(macOS 14 `activate`), `appearance(&self, &Main, Option<bool>) -> Result<()>`(Aqua·DarkAqua 고정 또는 시스템 따름), `stop(&self, &Main) -> Result<()>`(`stop:` 뒤 응용 프로그램 사건 게시로 실행 고리 깨움)와 `Window::title(&self, &Main, &str) -> Result<()>`(256바이트까지, 초과 시 Limit), `is_key(&self, &Main) -> bool`을 둔다.
+- 창의 자리는 `Window::center(&self, &Main)`, `saved_frame(&self, &Main) -> Result<Option<String>>`, `restore_frame(&self, &Main, &str) -> Result<()>`로 다룬다. 글은 AppKit의 `stringWithSavedFrame` 그대로 창의 x·y·너비·높이와 그 화면의 x·y·너비·높이, 모두 여덟 수다. 전체 화면일 때는 None이고, 글은 양쪽 다 256바이트까지다(초과 시 Limit). 읽을 수 없는 글과 말이 안 되는 크기는 AppKit이 무시하고, 창은 최소 크기보다 작아지지 않는다. 저장한 화면이 지금과 다르면 AppKit이 지금 화면에 맞춰 옮긴다.
 - 완료 조건은 대리자 형 부호화 대조, 최소보다 작은 초기값 거부, 두 번 그린 뒤 상태 동일, 닫은 뒤 이중 해제 0건, 별도 자식에서 실행 고리 안의 Objective-C 예외가 다음 동작 없이 비정상 종료하는 것이다.
 
 ### ⑪ 입력 사건·입력기 콜백

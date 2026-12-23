@@ -58,6 +58,14 @@ impl Theme {
             Mode::Dark => dark,
         })
     }
+
+    pub const fn shade(&self) -> Rgba {
+        let alpha = match self.mode {
+            Mode::Light => 0x40,
+            Mode::Dark => 0x99,
+        };
+        Rgba::new(0, 0, 0, alpha)
+    }
 }
 
 const fn rgb(hex: u32) -> Rgba {

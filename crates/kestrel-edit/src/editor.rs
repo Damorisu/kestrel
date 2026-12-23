@@ -854,6 +854,9 @@ impl Widget for Editor {
                 color: theme.color(Role::Focus),
             })?;
         }
+        let mut scroll = self.scroll;
+        scroll.resize(content(&layout)?, area.size())?;
+        scroll.paint(area, theme, out)?;
         out.push(Command::PopClip)
     }
 }

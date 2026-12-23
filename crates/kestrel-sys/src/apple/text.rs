@@ -17,7 +17,7 @@ pub(super) const CT_FONT_UI_FONT_EMPHASIZED_SYSTEM: CtFontUiFontType = 3;
 const SLANT: AffineTransform = AffineTransform {
     a: 1.0,
     b: 0.0,
-    c: 0.2,
+    c: -0.2,
     d: 1.0,
     tx: 0.0,
     ty: 0.0,

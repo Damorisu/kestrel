@@ -13,6 +13,8 @@ const PALETTE_MARGIN: f64 = 16.0;
 const PALETTE_TOP: f64 = 96.0;
 const PALETTE_ROWS: usize = 8;
 const FIELD_HEIGHT: f64 = 32.0;
+const OPEN_WIDTH: f64 = 160.0;
+pub(super) const OPEN_HEIGHT: f64 = 32.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Area {
@@ -33,6 +35,7 @@ pub(super) enum Area {
     Body,
     Tabs,
     Page,
+    OpenButton,
     ContextBar,
     Context,
     Summary,
@@ -80,6 +83,25 @@ impl Panes {
             context: bar(Area::ContextBar, CONTEXT)?.before_right_panel(),
             shown: (true, true),
         })
+    }
+
+    pub(super) fn widths(&self) -> String {
+        let bars = [&self.sidebar, &self.context].map(|bar| {
+            let (width, closed) = bar.kept();
+            format!("{width} {}", if closed { "closed" } else { "open" })
+        });
+        bars.join(" ")
+    }
+
+    pub(super) fn restore(&mut self, widths: &str) {
+        let mut words = widths.split_whitespace();
+        for bar in [&mut self.sidebar, &mut self.context] {
+            let (Some(Ok(width)), Some(state)) = (words.next().map(str::parse), words.next())
+            else {
+                return;
+            };
+            let _ = bar.restore(width, state == "closed");
+        }
     }
 
     pub(super) fn fit(&mut self, width: f64) -> Result<()> {
@@ -184,10 +206,19 @@ pub(super) fn regions(
     panes: &Panes,
     palette: Option<usize>,
     summary: Option<f64>,
+    no_vault: bool,
     size: Size,
 ) -> Result<Regions> {
     let whole = Rect::new(0.0, 0.0, size.w(), size.h())?;
     let mut regions = layout(&window(panes, summary), whole)?;
+    let page = regions.iter().find(|(id, _)| *id == Area::Page.id());
+    if let Some((_, page)) = page.copied().filter(|_| no_vault) {
+        let w = OPEN_WIDTH.min(page.w());
+        let x = (page.x() + (page.w() - w) / 2.0).floor();
+        let y = (page.y() + page.h() / 2.0).floor();
+        let h = OPEN_HEIGHT.min(page.bottom() - y);
+        regions.push((Area::OpenButton.id(), Rect::new(x, y, w, h)?));
+    }
     if let Some(rows) = palette {
         let w = PALETTE_WIDTH.min((size.w() - PALETTE_MARGIN * 2.0).max(0.0));
         let x = ((size.w() - w) / 2.0).floor();

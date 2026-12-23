@@ -99,6 +99,116 @@ fn wait(shell: &mut Shell, seconds: u64) {
     shell.list_headings(&Fixed).unwrap();
 }
 
+fn fills(shell: &Shell, area: Area, wanted: Rgba) -> Vec<Rect> {
+    let window = shell.size.get().unwrap();
+    let place = shell.regions(&shell.panes, window).unwrap().get(area);
+    let list = shell.frame(window, false, &Fixed).unwrap();
+    let fill = |command: &Command| match command {
+        Command::Fill { rect, color, .. } if *color == wanted => place.intersect(*rect),
+        _ => None,
+    };
+    list.commands().iter().filter_map(fill).collect()
+}
+
+#[test]
+fn the_first_window_asks_for_a_vault_by_mouse_and_by_key() {
+    let folder = Folder::with_notes();
+    let ways: [fn(&mut Shell); 2] = [
+        |shell| click(shell, Area::OpenButton, 16.0),
+        |shell| press(shell, NamedKey::Enter, Modifiers::NONE),
+    ];
+    for ask in ways {
+        let home = Folder::new();
+        let shell = Shell::new(false).unwrap();
+        let mut shell = shell.at_home(home.0.clone()).unwrap();
+        show(&shell, 960.0, 600.0);
+        send(&mut shell, Event::Focus(true));
+        assert_eq!(shown(&shell, Area::OpenButton), "볼트 열기…  ⌘O");
+        ask(&mut shell);
+        assert_eq!(shell.requested(), Some(Binding::OPEN_FOLDER));
+        shell.folder(folder.0.clone(), &Fixed).unwrap();
+        assert_eq!(shell.focus, Area::Tabs);
+        let start = "열린 노트가 없습니다|⌘P|빠른 전환|⌘N|새 노트|⌘K|명령 팔레트";
+        assert_eq!(shown(&shell, Area::Page), start);
+        command(&mut shell, SWITCH_NOTE);
+        assert!(shell.palette.is_some());
+        let shell = Shell::new(false).unwrap();
+        let shell = shell.at_home(home.0.clone()).unwrap();
+        assert_eq!(shell.focus, Area::Tabs);
+    }
+}
+
+#[test]
+fn the_palette_says_what_it_finds_and_where_it_is() {
+    let folder = Folder::with_notes();
+    folder.write("회의/자료.md", "같은 제목");
+    let mut shell = vault(&folder);
+    command(&mut shell, OPEN_PALETTE);
+    assert_eq!(shown(&shell, Area::Field), "명령 찾기");
+    let commands = shown(&shell, Area::Results);
+    assert!(
+        commands.starts_with("⌘N|새 노트|⌘O|볼트 열기…|⌘P|빠른 전환"),
+        "{commands}"
+    );
+    command(&mut shell, SWITCH_NOTE);
+    assert_eq!(shown(&shell, Area::Field), "노트 찾기");
+    typed(&mut shell, "자료");
+    assert_eq!(shown(&shell, Area::Field), "자료");
+    assert_eq!(shown(&shell, Area::Results), "회의|자료|자료");
+}
+
+#[test]
+fn a_notice_is_marked_red_only_when_something_failed() {
+    let folder = Folder::with_notes();
+    folder.write("회의/첫 모임.md", "[바깥](주소) [[없음]]");
+    let mut shell = meeting(&folder);
+    let theme = Theme::new(Mode::Light);
+    let (red, blue) = (theme.color(Role::Danger), theme.color(Role::Focus));
+    for (text, marks) in [("바깥", [0, 1]), ("없음", [1, 0])] {
+        press_text(&mut shell, Area::Page, text);
+        let seen = [red, blue].map(|color| fills(&shell, Area::Status, color).len());
+        assert_eq!(seen, marks, "{text}");
+    }
+    press(&mut shell, NamedKey::Down, Modifiers::NONE);
+    assert!(fills(&shell, Area::Status, red).is_empty());
+}
+
+#[test]
+fn only_a_long_note_shows_how_far_it_is_read() {
+    let folder = Folder::with_notes();
+    folder.write("자료.md", &"한 문단\n\n".repeat(200));
+    let Rgba { r, g, b, .. } = Theme::new(Mode::Light).color(Role::Muted);
+    let bars = |shell: &Shell| fills(shell, Area::Page, Rgba::new(r, g, b, 0xC0));
+    let mut shell = meeting(&folder);
+    assert!(bars(&shell).is_empty());
+    command(&mut shell, READ_OR_EDIT);
+    assert!(bars(&shell).is_empty());
+    press_text(&mut shell, Area::Tree, "자료");
+    let start = bars(&shell);
+    press(&mut shell, NamedKey::End, Modifiers::NONE);
+    let end = bars(&shell);
+    assert_eq!((start.len(), end.len()), (1, 1));
+    assert!(end[0].y() > start[0].bottom());
+    command(&mut shell, READ_OR_EDIT);
+    go(&mut shell, Motion::TextEnd);
+    let editing = bars(&shell);
+    assert_eq!(editing.len(), 1);
+    assert!(editing[0].y() > start[0].bottom());
+}
+
+#[test]
+fn a_struck_word_is_crossed_by_a_whole_point() {
+    let folder = Folder::with_notes();
+    folder.write("자료.md", "앞 ~~지운 글~~ 뒤");
+    let mut shell = vault(&folder);
+    press_text(&mut shell, Area::Tree, "자료");
+    let color = Theme::new(Mode::Light).color(Role::Muted);
+    let lines = fills(&shell, Area::Page, color);
+    assert_eq!(lines.len(), 1);
+    assert_eq!((lines[0].h(), lines[0].y().fract()), (1.0, 0.0));
+    assert!(lines[0].w() > 30.0);
+}
+
 #[test]
 fn a_note_opens_for_reading_then_edits_save_after_a_pause() {
     let folder = Folder::with_notes();
@@ -303,13 +413,8 @@ fn too_many_open_notes_are_refused_with_a_reason() {
     for row in &rows {
         shell.open_note(row.id, &Fixed).unwrap();
     }
-    assert!(
-        shell
-            .notice
-            .as_ref()
-            .unwrap()
-            .contains("열린 노트가 너무 많습니다")
-    );
+    let (_, notice) = shell.notice.as_ref().unwrap();
+    assert!(notice.contains("열린 노트가 너무 많습니다"));
     assert_eq!(shell.tabs.selected(), rows.get(99).map(|row| row.id));
 }
 
@@ -419,6 +524,69 @@ fn the_last_vault_opens_again_and_a_missing_one_is_reported() {
     let shell = start();
     assert!(shell.notes.is_none());
     assert!(show(&shell, 960.0, 600.0).contains("볼트 폴더를 열 수 없습니다"));
+}
+
+#[test]
+fn each_vault_opens_the_way_it_was_left() {
+    let (home, one, two) = (Folder::new(), Folder::with_notes(), Folder::with_notes());
+    let start = || {
+        let mut shell = Shell::new(false).unwrap().at_home(home.0.clone()).unwrap();
+        show(&shell, 1440.0, 900.0);
+        send(&mut shell, Event::Focus(true));
+        shell
+    };
+    let place = |x: u32| Some(format!("{x} 77 1440 932 0 0 1728 1084 "));
+    let mut shell = start();
+    shell.placed(place(1));
+    assert_eq!(shell.placement(), place(1));
+    shell.folder(one.0.clone(), &Fixed).unwrap();
+    assert_eq!(shell.placement(), None);
+    shell.panes.sidebar.resize(40.0).unwrap();
+    command(&mut shell, TOGGLE_CONTEXT);
+    shell.placed(place(2));
+    shell.folder(two.0.clone(), &Fixed).unwrap();
+    assert_eq!(shell.placement(), None);
+    assert_eq!(widths(&mut shell), [280.0, 0.0]);
+    command(&mut shell, TOGGLE_CONTEXT);
+    shell.placed(place(3));
+    shell.placed(None);
+    let mut shell = start();
+    assert_eq!(shell.placement(), place(3));
+    assert_eq!(widths(&mut shell), [280.0, 280.0]);
+    shell.folder(one.0.clone(), &Fixed).unwrap();
+    assert_eq!(shell.placement(), place(2));
+    assert_eq!(widths(&mut shell), [280.0, 0.0]);
+    command(&mut shell, TOGGLE_CONTEXT);
+    assert_eq!(widths(&mut shell), [280.0, 280.0]);
+}
+
+#[test]
+fn a_broken_layout_never_stops_a_vault_from_opening() {
+    let (home, folder) = (Folder::new(), Folder::with_notes());
+    let start = || Shell::new(false).unwrap().at_home(home.0.clone()).unwrap();
+    let mut shell = start();
+    shell.folder(folder.0.clone(), &Fixed).unwrap();
+    shell.placed(None);
+    let layouts = home.0.join(".kestrel/app/layouts");
+    let kept = fs::read_dir(&layouts).unwrap().next().unwrap().unwrap();
+    assert_eq!(kept.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    let long = format!("\n{} open 280 open", "9".repeat(400));
+    let cases: [(&[u8], [f64; 2]); 7] = [
+        (b"", [240.0, 280.0]),
+        (b"\n", [240.0, 280.0]),
+        (b"\xff\n200 open 300 open", [240.0, 280.0]),
+        (b"\n200 open", [200.0, 280.0]),
+        (b"\nNaN open -1 closed", [240.0, 280.0]),
+        (b"\n1 open 9999 closed", [180.0, 0.0]),
+        (long.as_bytes(), [240.0, 280.0]),
+    ];
+    for (bytes, expected) in cases {
+        fs::write(kept.path(), bytes).unwrap();
+        let mut shell = start();
+        show(&shell, 1440.0, 900.0);
+        assert_eq!(widths(&mut shell), expected, "{bytes:?}");
+        assert_eq!(shell.notes.as_ref().unwrap().count(), 2);
+    }
 }
 
 #[test]
@@ -555,7 +723,16 @@ fn every_text_is_readable_on_what_lies_beneath() {
     send(&mut editing, Event::Edit(Edit::SelectAll));
     let mut palette = opened(1440.0, 900.0);
     command(&mut palette, OPEN_PALETTE);
-    let screens = [reading, editing, opened(1440.0, 900.0), palette];
+    let first = Shell::new(false).unwrap();
+    show(&first, 1440.0, 900.0);
+    let screens = [
+        reading,
+        editing,
+        opened(1440.0, 900.0),
+        palette,
+        first,
+        vault(&folder),
+    ];
     let both = |shell| [faint(shell, false), faint(shell, true)].concat();
     let found: Vec<_> = screens.iter().flat_map(both).collect();
     assert!(found.is_empty(), "{found:#?}");

@@ -295,16 +295,16 @@
 | crates/kestrel-sys/src/apple/app.rs | - | 1 | AppKit의 두 NSString 전역은 SDK에서 비널 객체 포인터다. |
 | crates/kestrel-sys/src/apple/app.rs | get | 1 | arm64 무인자 객체 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | get | 2 | objc_msgSend를 SDK와 대조한 무인자 객체 반환 형으로 변환한다. |
-| crates/kestrel-sys/src/apple/app.rs | get | 3 | 풀 안에서 조회한다. alloc의 +1은 init에 이전하고 new의 +1은 return_object가 호출자 풀에 넘긴다. NSOpenPanel의 openPanel·URL과 NSURL의 path도 풀 안에서만 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | get | 3 | 풀 안에서 조회한다. alloc의 +1은 init에 이전하고 new의 +1은 return_object가 호출자 풀에 넘긴다. NSOpenPanel의 openPanel·URL, NSURL의 path, 창의 stringWithSavedFrame도 풀 안에서만 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | set | 1 | arm64 객체 한 개와 void 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | set | 2 | objc_msgSend를 SDK와 대조한 객체 한 개와 void 반환 형으로 변환한다. |
-| crates/kestrel-sys/src/apple/app.rs | set | 3 | nil은 대리자 해제, 시스템 외관 복원이나 선택적 sender에만 쓴다. 메뉴 연결과 NSOpenPanel의 setPrompt:에는 비널 객체를 넘긴다. |
+| crates/kestrel-sys/src/apple/app.rs | set | 3 | nil은 대리자 해제, 시스템 외관 복원이나 선택적 sender에만 쓴다. 메뉴 연결, NSOpenPanel의 setPrompt:, 창의 setFrameFromString:에는 비널 객체를 넘긴다. |
 | crates/kestrel-sys/src/apple/app.rs | flag | 1 | arm64 BOOL 인자와 void 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | flag | 2 | objc_msgSend를 SDK와 대조한 BOOL 인자와 void 반환 형으로 변환한다. |
 | crates/kestrel-sys/src/apple/app.rs | flag | 3 | 창과 뷰의 불 속성, 풀 안의 비널 NSOpenPanel의 선택 옵션에만 bool을 넘긴다. |
 | crates/kestrel-sys/src/apple/app.rs | action | 1 | arm64 무인자 void 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | action | 2 | objc_msgSend를 SDK와 대조한 무인자 void 반환 형으로 변환한다. |
-| crates/kestrel-sys/src/apple/app.rs | action | 3 | 소유한 앱의 run과 비널 입력 문맥의 조합 폐기·좌표 무효화에만 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | action | 3 | 소유한 앱의 run, 소유한 창의 center, 비널 입력 문맥의 조합 폐기·좌표 무효화에만 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | dictionary | 1 | arm64 객체 두 개와 객체 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | dictionary | 2 | objc_msgSend를 SDK와 대조한 객체 두 개와 객체 반환 형으로 변환한다. |
 | crates/kestrel-sys/src/apple/app.rs | dictionary | 3 | 풀 안의 NSNumber와 살아 있는 CF 문자열 키를 사전에 전달한다. |
@@ -417,10 +417,11 @@
 | crates/kestrel-sys/src/apple/app/control.rs | post_event | 3 | 풀 안에서 비널 확인한 사건을 살아 있는 공유 앱의 큐에 게시한다. |
 | crates/kestrel-sys/src/apple/app/control.rs | appearance | 1 | AppKit의 영속 NSAppearanceNameDarkAqua 포인터를 읽는다. |
 | crates/kestrel-sys/src/apple/app/control.rs | appearance | 2 | AppKit의 영속 NSAppearanceNameAqua 포인터를 읽는다. |
+| crates/kestrel-sys/src/apple/app/control.rs | saved_frame | 1 | stringWithSavedFrame이 돌려준 NULL 또는 NSString을 풀이 살아 있는 동안만 CFString으로 빌리고, 풀을 떠나기 전에 글로 복사한다. |
 | crates/kestrel-sys/src/apple/input.rs | - | 1 | 선택자 이름 조회와 자동 해제는 비널 포인터 하나를 받는 런타임 원형이다. |
 | crates/kestrel-sys/src/apple/input.rs | unsigned | 1 | arm64 고정 원형은 `(Id, Id) -> usize`이다. |
 | crates/kestrel-sys/src/apple/input.rs | unsigned | 2 | objc_msgSend를 unsigned의 고정 인자와 반환 형에 맞춰 변환한다. |
-| crates/kestrel-sys/src/apple/input.rs | unsigned | 3 | 콜백이 받은 비널 사건에 SDK와 대조한 NSUInteger 조회 선택자만 보낸다. |
+| crates/kestrel-sys/src/apple/input.rs | unsigned | 3 | 콜백이 받은 비널 사건과 소유한 창의 styleMask에 SDK와 대조한 NSUInteger 조회 선택자만 보낸다. |
 | crates/kestrel-sys/src/apple/input.rs | integer | 1 | arm64 고정 원형은 `(Id, Id) -> isize`이다. |
 | crates/kestrel-sys/src/apple/input.rs | integer | 2 | objc_msgSend를 integer의 고정 인자와 반환 형에 맞춰 변환한다. |
 | crates/kestrel-sys/src/apple/input.rs | integer | 3 | 마우스 사건으로 가린 뒤에만 buttonNumber·clickCount를, NSMenuItem으로 확인한 항목에만 tag를, 비널 보드에만 clearContents를, 비널 NSOpenPanel에만 runModal을 보낸다. |

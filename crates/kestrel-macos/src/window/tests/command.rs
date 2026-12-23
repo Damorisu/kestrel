@@ -166,7 +166,7 @@ fn a_command_runs_once_and_only_while_enabled() {
             assert_eq!(c.enabled(id), enabled);
             assert_eq!(seen(c, || c.command(m, id)), log);
         }
-        c.terminating();
+        c.terminating(m);
         assert!(!c.enabled(RUN));
         assert!(seen(c, || c.command(m, RUN)).is_empty());
     })
@@ -423,7 +423,7 @@ fn timer_arms_at_most_one_redraws_by_tick_result_and_stops_after_terminate() {
         assert_eq!(c.host.0.borrow().timers.len(), 1);
 
         let (_, pending) = pop_timer(&c.host).unwrap();
-        c.terminating();
+        c.terminating(m);
         let count_before_stale = log_check.borrow().len();
         pending(m);
         assert_eq!(log_check.borrow().len(), count_before_stale);
@@ -605,8 +605,8 @@ fn open_folder_allows_reentry_and_handles_cancel_failure_and_termination() {
             c.launched(m);
             let next = outcome.borrow_mut().take().unwrap();
             let next = RefCell::new(Some(next));
-            c.host.0.borrow_mut().folder_hook = Some(Box::new(move |_, _, ctrl| {
-                ctrl.terminating();
+            c.host.0.borrow_mut().folder_hook = Some(Box::new(move |m, _, ctrl| {
+                ctrl.terminating(m);
                 next.borrow_mut().take().unwrap()
             }));
             c.command(m, Binding::OPEN_FOLDER);
@@ -674,8 +674,8 @@ fn closing_runs_exactly_once_before_client_drop() {
         let host = FakeHost::new(move |m, c| {
             c.launched(m);
             if explicit_terminate {
-                c.terminating();
-                c.terminating();
+                c.terminating(m);
+                c.terminating(m);
             }
             Ok(())
         });

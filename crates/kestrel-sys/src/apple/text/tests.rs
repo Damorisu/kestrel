@@ -781,3 +781,37 @@ fn slanted_matches_system_metrics_and_width_with_distinct_bitmap() {
     };
     assert_ne!(render(&sys_line), render(&slant_line));
 }
+
+#[test]
+fn slanted_letters_lean_to_the_right_as_they_are_drawn() {
+    let middle = |face: Face, sample: &str, rows: std::ops::Range<usize>| {
+        let line = Line::new(&Font::new(face, 60.0).unwrap(), sample).unwrap();
+        let mut bitmap = Bitmap::new(260, 200, 1).unwrap();
+        {
+            let mut canvas = bitmap.canvas();
+            canvas
+                .fill(rect(0.0, 0.0, 260.0, 200.0), 0.0, WHITE)
+                .unwrap();
+            canvas
+                .text(&line, Point { x: 40.0, y: 80.0 }, BLACK)
+                .unwrap();
+        }
+        let (mut sum, mut mass) = (0.0, 0.0);
+        for y in rows {
+            for x in 0..260 {
+                let [_, g, ..] = bitmap.pixel(x, y).unwrap();
+                let ink = 255.0 - f64::from(g);
+                sum += ink * x as f64;
+                mass += ink;
+            }
+        }
+        assert!(mass > 0.0, "{sample}");
+        sum / mass
+    };
+    for sample in ["l", "ㅣ"] {
+        let lean = |face| middle(face, sample, 42..52) - middle(face, sample, 66..76);
+        assert!(lean(Face::System).abs() < 1.0, "{sample}");
+        let slanted = lean(Face::Slanted);
+        assert!((3.5..6.5).contains(&slanted), "{sample} {slanted}");
+    }
+}

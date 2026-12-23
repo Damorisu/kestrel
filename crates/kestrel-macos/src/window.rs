@@ -54,6 +54,10 @@ pub trait Client {
     fn folder(&mut self, _: PathBuf, _: &dyn Measure) -> Result<()> {
         Ok(())
     }
+    fn placement(&self) -> Option<String> {
+        None
+    }
+    fn placed(&mut self, _: Option<String>) {}
     fn closing(&mut self) {}
     fn frame(&self, size: Size, dark: bool, measure: &dyn Measure) -> Result<DisplayList>;
 }
@@ -107,6 +111,9 @@ trait Host: Clone + Sized + 'static {
     fn set_title(&self, win: &Self::Win, main: &Self::Token, title: &str) -> Result<()>;
     fn show_window(&self, win: &Self::Win, main: &Self::Token) -> Result<()>;
     fn is_key(&self, win: &Self::Win, main: &Self::Token) -> bool;
+    fn center(&self, win: &Self::Win, main: &Self::Token);
+    fn saved_frame(&self, win: &Self::Win, main: &Self::Token) -> Result<Option<String>>;
+    fn restore_frame(&self, win: &Self::Win, main: &Self::Token, frame: &str) -> Result<()>;
     fn redraw(&self, win: &Self::Win, main: &Self::Token);
     fn to_screen(&self, win: &Self::Win, main: &Self::Token, rect: SysRect) -> Result<SysRect>;
     fn to_view(&self, win: &Self::Win, main: &Self::Token, point: SysPoint) -> Result<SysPoint>;
@@ -208,6 +215,18 @@ impl Host for SystemHost {
         win.is_key(main)
     }
 
+    fn center(&self, win: &Self::Win, main: &Self::Token) {
+        win.center(main)
+    }
+
+    fn saved_frame(&self, win: &Self::Win, main: &Self::Token) -> Result<Option<String>> {
+        win.saved_frame(main).map_err(Error::Sys)
+    }
+
+    fn restore_frame(&self, win: &Self::Win, main: &Self::Token, frame: &str) -> Result<()> {
+        win.restore_frame(main, frame).map_err(Error::Sys)
+    }
+
     fn redraw(&self, win: &Self::Win, main: &Self::Token) {
         win.redraw(main)
     }
@@ -225,6 +244,27 @@ impl Host for SystemHost {
     }
 }
 
+fn frame_numbers(frame: &str) -> Option<[f64; 8]> {
+    let mut words = frame.split_ascii_whitespace();
+    let mut numbers = [0.0; 8];
+    for number in &mut numbers {
+        *number = words.next()?.parse().ok().filter(|n: &f64| n.is_finite())?;
+    }
+    words.next().is_none().then_some(numbers)
+}
+
+fn brought_inside(saved: &str, restored: &str) -> Option<String> {
+    let [_, _, _, _, saved_screen @ ..] = frame_numbers(saved)?;
+    let [x, y, w, h, screen @ ..] = frame_numbers(restored)?;
+    if screen == saved_screen {
+        return None;
+    }
+    let [left, bottom, width, height] = screen;
+    let x = x.min(left + width - w).max(left);
+    let y = y.max(bottom).min(bottom + height - h);
+    Some(format!("{x} {y} {w} {h} {left} {bottom} {width} {height}"))
+}
+
 const fn board_error(error: &kestrel_sys::Error, step: &'static str) -> Error {
     match error {
         kestrel_sys::Error::Limit(_) => Error::Limit("clipboard text"),
@@ -239,8 +279,8 @@ impl Delegate for AppDelegate {
         self.0.launched(main);
     }
 
-    fn terminating(&self, _main: &Main) {
-        self.0.terminating();
+    fn terminating(&self, main: &Main) {
+        self.0.terminating(main);
     }
 
     fn quit_on_close(&self, _main: &Main) -> bool {
@@ -526,6 +566,7 @@ impl<H: Host> Controller<H> {
             let Some((win, client)) = self.active() else {
                 return Ok(());
             };
+            self.remember_place(main);
             let result = {
                 let Ok(mut client) = client.try_borrow_mut() else {
                     return Ok(());
@@ -533,6 +574,7 @@ impl<H: Host> Controller<H> {
                 client.folder(path, &self.measure)
             };
             result?;
+            self.return_to_place(main);
             if !self.state.borrow().terminated {
                 self.host.redraw(&win, main);
             }
@@ -577,6 +619,31 @@ impl<H: Host> Controller<H> {
         }
         Ok(())
     }
+    fn remember_place(&self, main: &H::Token) {
+        let Some((win, client)) = self.active() else {
+            return;
+        };
+        let frame = self.host.saved_frame(&win, main).ok().flatten();
+        if let Ok(mut client) = client.try_borrow_mut() {
+            client.placed(frame);
+        }
+    }
+    fn return_to_place(&self, main: &H::Token) {
+        let Some((win, client)) = self.active() else {
+            return;
+        };
+        let saved = client.try_borrow().ok().and_then(|c| c.placement());
+        let Some(saved) = saved.filter(|saved| frame_numbers(saved).is_some()) else {
+            return;
+        };
+        let restored = self.host.restore_frame(&win, main, &saved);
+        let restored = restored.and_then(|()| self.host.saved_frame(&win, main));
+        if let Ok(Some(restored)) = restored
+            && let Some(inside) = brought_inside(&saved, &restored)
+        {
+            let _ = self.host.restore_frame(&win, main, &inside);
+        }
+    }
     fn launched(self: &Rc<Self>, main: &H::Token) {
         let should_start = {
             let mut state = self.state.borrow_mut();
@@ -610,6 +677,8 @@ impl<H: Host> Controller<H> {
             return Ok(());
         }
         self.state.borrow_mut().window = Some(window.clone());
+        self.host.center(&window, main);
+        self.return_to_place(main);
         self.host.show_window(&window, main)?;
         if self.state.borrow().terminated {
             return Ok(());
@@ -624,10 +693,11 @@ impl<H: Host> Controller<H> {
         Ok(())
     }
 
-    fn terminating(&self) {
+    fn terminating(&self, main: &H::Token) {
         if self.state.borrow().terminated {
             return;
         }
+        self.remember_place(main);
         let _ = self.finish();
     }
 

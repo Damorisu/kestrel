@@ -687,9 +687,10 @@ if(check(class_getInstanceMethod([NSGraphicsContext class],sel_registerName("CGC
 "#);
     layout!(i16, "short", "s");
     source.push_str(&format!(
-        "_Static_assert(sizeof(NSApplicationActivationPolicy)==8 && NSApplicationActivationPolicyRegular=={} && NSEventTypeApplicationDefined=={},\"control\");\n",
+        "_Static_assert(sizeof(NSApplicationActivationPolicy)==8 && NSApplicationActivationPolicyRegular=={} && NSEventTypeApplicationDefined=={} && NSWindowStyleMaskFullScreen=={},\"control\");\n",
         app::control::ACTIVATION_POLICY_REGULAR,
-        app::control::EVENT_TYPE_APPLICATION_DEFINED
+        app::control::EVENT_TYPE_APPLICATION_DEFINED,
+        app::control::FULL_SCREEN
     ));
     source.push_str(r#"
 if(check(class_getInstanceMethod([NSApplication class],sel_registerName("activationPolicy")),"q16@0:8"))return __LINE__;
@@ -699,6 +700,9 @@ if(check(class_getInstanceMethod([NSApplication class],sel_registerName("setAppe
 if(check(class_getClassMethod([NSAppearance class],sel_registerName("appearanceNamed:")),"@24@0:8@16"))return __LINE__;
 if(check(class_getInstanceMethod([NSWindow class],sel_registerName("setTitle:")),"v24@0:8@16"))return __LINE__;
 if(check(class_getInstanceMethod([NSWindow class],sel_registerName("isKeyWindow")),"B16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("center")),"v16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("stringWithSavedFrame")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("setFrameFromString:")),"v24@0:8@16"))return __LINE__;
 "#);
     source.push_str(&format!(
         "_Static_assert(sizeof(NSEventModifierFlags)==8 && NSEventModifierFlagCommand=={} && (NSEventModifierFlagShift|NSEventModifierFlagControl|NSEventModifierFlagOption|NSEventModifierFlagCommand)=={},\"menu keys\");\n",

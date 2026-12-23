@@ -1,4 +1,4 @@
-use kestrel_base::atomic;
+use kestrel_base::{atomic, hash::fnv1a64};
 use kestrel_sys::fs::{Dir, ensure_private_dir};
 use kestrel_vault::{Vault, title_from};
 use std::ffi::OsStr;
@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 const VAULT: &str = "vault";
 const UNSAVED: &str = "unsaved";
+const LAYOUTS: &str = "layouts";
 const MAX_PATH_BYTES: u64 = 1024;
+const MAX_LAYOUT_BYTES: u64 = 512;
 
 fn folder(home: &Path) -> Option<Dir> {
     let home = Dir::open(home).ok()?;
@@ -28,6 +30,23 @@ pub(crate) fn last_vault(home: &Path) -> Option<PathBuf> {
 pub(crate) fn remember_vault(home: &Path, vault: &Path) -> Option<()> {
     let bytes = vault.as_os_str().as_bytes();
     atomic::write(&folder(home)?, Path::new(VAULT), bytes).ok()
+}
+
+fn layout_name(vault: &Path) -> PathBuf {
+    PathBuf::from(format!("{:016x}", fnv1a64(vault.as_os_str().as_bytes())))
+}
+
+pub(crate) fn layout(home: &Path, vault: &Path) -> Option<String> {
+    let layouts = Dir::open(&home.join(".kestrel/app").join(LAYOUTS)).ok()?;
+    let file = layouts.open_file(&layout_name(vault)).ok()?;
+    let mut text = String::new();
+    file.take(MAX_LAYOUT_BYTES).read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
+pub(crate) fn remember_layout(home: &Path, vault: &Path, layout: &str) -> Option<()> {
+    let layouts = ensure_private_dir(&folder(home)?, Path::new(LAYOUTS)).ok()?;
+    atomic::write(&layouts, &layout_name(vault), layout.as_bytes()).ok()
 }
 
 pub(crate) fn keep_unsaved(home: &Path, title: &str, text: &str) -> Option<()> {

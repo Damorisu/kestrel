@@ -673,17 +673,6 @@ impl<'a> Page<'a> {
         if let Some(back) = back {
             self.fill(area, CHIP, back);
         }
-        for (wanted, y) in [
-            (
-                dress.under || dress.glow && dress.pick.is_some(),
-                base + 3.0,
-            ),
-            (dress.strike, base - run.font.pt() * 0.3),
-        ] {
-            if wanted {
-                self.line((x, y), (x + width, y), 1.0, role);
-            }
-        }
         if let Some(pick) = dress.pick {
             self.hits.push(Hit {
                 area: Rect::new(x, row.y(), width, row.h())?,
@@ -697,6 +686,17 @@ impl<'a> Page<'a> {
             role,
             text,
         });
+        for (wanted, y) in [
+            (
+                dress.under || dress.glow && dress.pick.is_some(),
+                base + 3.0,
+            ),
+            (dress.strike, base - run.font.pt() * 0.3),
+        ] {
+            if wanted {
+                self.fill(Rect::new(x, y.round(), width, 1.0)?, 0.0, role);
+            }
+        }
         Ok(())
     }
 }

@@ -2,7 +2,7 @@ use crate::{
     Action, Builder, Command, Error, Event, Face, Font, Id, Key, KeyEvent, KeyState, Label,
     Measure, NamedKey, Point, PointerButton, PointerEvent, PointerKind, Rect, Result, Rgba, Role,
     Scroll, Size, Theme, Widget,
-    widget::{FOCUS_EDGE, RADIUS, surface},
+    widget::{FOCUS_EDGE, PADDING, RADIUS, surface},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -20,6 +20,7 @@ pub struct Row {
     pub id: Id,
     pub depth: usize,
     pub title: String,
+    pub detail: String,
     pub enabled: bool,
 }
 
@@ -28,6 +29,7 @@ struct Item {
     id: Id,
     depth: usize,
     title: Label,
+    detail: Label,
     enabled: bool,
     open: Option<bool>,
 }
@@ -69,7 +71,8 @@ impl Tree {
                 return Err(Error::Invalid("duplicate tree id"));
             }
             let title = Label::new(&row.title, font)?;
-            title_bytes += title.len();
+            let detail = Label::new(&row.detail, font)?;
+            title_bytes += title.len() + detail.len();
             if title_bytes > MAX_TITLE_BYTES {
                 return Err(Error::Limit("tree titles"));
             }
@@ -77,6 +80,7 @@ impl Tree {
                 id: row.id,
                 depth: row.depth,
                 title,
+                detail,
                 enabled: row.enabled,
                 open: None,
             });
@@ -310,6 +314,7 @@ impl Widget for Tree {
     ) -> Result<()> {
         let scroll = self.fitted(area)?;
         let rows = scroll.rows(Self::ROW_HEIGHT, self.shown.len())?;
+        let row_width = (area.w() - scroll.bar_room()).max(0.0);
         out.push(Command::PushClip(area))?;
         for index in rows {
             let Some((&at, item)) = self
@@ -320,7 +325,7 @@ impl Widget for Tree {
                 break;
             };
             let top = area.y() + index as f64 * Self::ROW_HEIGHT - scroll.position().y();
-            let row = Rect::new(area.x(), top, area.w(), Self::ROW_HEIGHT)?;
+            let row = Rect::new(area.x(), top, row_width, Self::ROW_HEIGHT)?;
             if self.selected == Some(at) {
                 let ring = if self.focused { FOCUS_EDGE } else { 0.0 };
                 surface(
@@ -347,9 +352,23 @@ impl Widget for Tree {
                     out,
                 )?;
             }
-            let title = Rect::new(x, top, (row.right() - x).max(0.0), Self::ROW_HEIGHT)?;
+            let mut right = row.right();
+            if item.detail.len() > 0 {
+                let width = item.detail.width(measure)?.ceil().min(area.w() / 2.0);
+                let start = (right - PADDING - width).max(area.x());
+                let place = Rect::new(start, top, width, Self::ROW_HEIGHT)?;
+                let faint = if self.selected == Some(at) {
+                    ink
+                } else {
+                    theme.color(Role::Muted)
+                };
+                item.detail.draw(place, false, faint, measure, out)?;
+                right = start - PADDING;
+            }
+            let title = Rect::new(x, top, (right - x).max(0.0), Self::ROW_HEIGHT)?;
             item.title.draw(title, false, ink, measure, out)?;
         }
+        scroll.paint(area, theme, out)?;
         out.push(Command::PopClip)
     }
 }

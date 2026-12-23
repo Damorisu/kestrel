@@ -15,7 +15,7 @@ use flow::FlowView;
 use kestrel_macos::{Binding, Client, EditorSnapshot, Error, Result};
 use kestrel_ui::{
     Action, Button, Capture, DisplayList, EditState, Event, Face, Field, FieldView, Font, Id, Key,
-    KeyEvent, KeyState, Label, Measure, NamedKey, PointerKind, Rect, Row, Size, Tabs, Target,
+    KeyEvent, KeyState, Label, Measure, NamedKey, PointerKind, Rect, Role, Row, Size, Tabs, Target,
     Targets, Tree, Widget, search,
 };
 use regions::{Area, Panes, Regions, regions};
@@ -28,13 +28,14 @@ const FLOW_TAB: Id = Id(1);
 const START_TAB: Id = Id(2);
 const START_TITLE: &str = "시작";
 const MAX_FOUND: usize = 200;
-const FOCUS_ORDER: [Area; 9] = [
+const FOCUS_ORDER: [Area; 10] = [
     Area::SidebarButton,
     Area::PaletteButton,
     Area::ContextButton,
     Area::Tree,
     Area::SidebarBar,
     Area::Tabs,
+    Area::OpenButton,
     Area::Page,
     Area::ContextBar,
     Area::Records,
@@ -49,9 +50,10 @@ struct Palette {
 }
 
 impl Palette {
-    fn new(all: Vec<Row>) -> kestrel_ui::Result<Self> {
+    fn new(all: Vec<Row>, hint: &str) -> kestrel_ui::Result<Self> {
+        let field = Field::new(Area::Field.id(), EditState::default());
         let mut palette = Self {
-            field: Field::new(Area::Field.id(), EditState::default()),
+            field: field.with_hint(hint)?,
             all,
             results: Tree::new(&[])?,
             rows: 0,
@@ -75,6 +77,7 @@ pub(crate) struct Shell {
     sidebar_button: Button,
     palette_button: Button,
     context_button: Button,
+    open_button: Button,
     tree: Tree,
     tabs: Tabs,
     start: bool,
@@ -85,11 +88,13 @@ pub(crate) struct Shell {
     pending: Option<String>,
     page: Rect,
     home: Option<PathBuf>,
+    vault: Option<PathBuf>,
+    frame: Option<String>,
     palette: Option<Palette>,
     focus: Area,
     active: bool,
     capture: Capture,
-    notice: Option<String>,
+    notice: Option<(Role, String)>,
     requested: Option<u16>,
     size: Cell<Option<Size>>,
     editor: Cell<Option<FieldView>>,
@@ -101,6 +106,7 @@ fn empty_rows() -> Vec<Row> {
         id: Id(id),
         depth: 0,
         title: title.to_owned(),
+        detail: String::new(),
         enabled: false,
     };
     (1..).zip(titles).map(row).collect()
@@ -115,7 +121,10 @@ fn first_tabs(demo: bool) -> kestrel_ui::Result<Tabs> {
 impl Shell {
     pub(crate) fn new(demo: bool) -> kestrel_ui::Result<Self> {
         let font = Font::new(Face::System, FONT_PT)?;
-        let button = |area: Area, text| Ok(Button::new(area.id(), Label::new(text, font)?, true));
+        let button = |area: Area, text: &str| -> kestrel_ui::Result<Button> {
+            Ok(Button::new(area.id(), Label::new(text, font)?, true))
+        };
+        let (key, open) = commands::hint(Binding::OPEN_FOLDER).unwrap_or_default();
         let flow = demo.then(|| FlowView::new(&flow::DEMO)).transpose()?;
         let notes = demo.then(Notes::demo).transpose();
         let notes = notes.map_err(|_| kestrel_ui::Error::Invalid("demo notes"))?;
@@ -125,6 +134,7 @@ impl Shell {
             sidebar_button: button(Area::SidebarButton, "사이드바")?,
             palette_button: button(Area::PaletteButton, "명령 팔레트")?,
             context_button: button(Area::ContextButton, "맥락")?,
+            open_button: button(Area::OpenButton, &format!("{open}  {key}"))?,
             focus: Area::Tabs,
             tree: Tree::new(&[])?,
             tabs: first_tabs(demo)?,
@@ -136,6 +146,8 @@ impl Shell {
             pending: None,
             page: Rect::ZERO,
             home: None,
+            vault: None,
+            frame: None,
             palette: None,
             active: false,
             capture: Capture::default(),
@@ -157,10 +169,14 @@ impl Shell {
         if let Some(vault) = crate::state::last_vault(&home) {
             self.open_vault(&vault)?;
         }
+        if self.notes.is_none() {
+            self.focus = Area::OpenButton;
+        }
         if crate::state::has_unsaved(&home) {
-            self.notice = Some("저장하지 못했던 글이 ~/.kestrel/app/unsaved에 있습니다".to_owned());
+            self.warn("저장하지 못했던 글이 ~/.kestrel/app/unsaved에 있습니다");
         }
         self.home = Some(home);
+        self.recall_layout();
         Ok(self)
     }
 
@@ -194,6 +210,7 @@ impl Shell {
             Area::SidebarButton => &mut self.sidebar_button,
             Area::PaletteButton => &mut self.palette_button,
             Area::ContextButton => &mut self.context_button,
+            Area::OpenButton => &mut self.open_button,
             Area::Tree => &mut self.tree,
             Area::SidebarBar => &mut self.panes.sidebar,
             Area::Tabs => &mut self.tabs,
@@ -220,7 +237,11 @@ impl Shell {
     fn regions(&self, panes: &Panes, size: Size) -> kestrel_ui::Result<Regions> {
         let rows = self.palette.as_ref().map(|palette| palette.rows);
         let summary = self.about().as_ref().map(paint::summary_height);
-        regions(panes, rows, summary, size)
+        regions(panes, rows, summary, self.notes.is_none(), size)
+    }
+
+    fn warn(&mut self, notice: impl Into<String>) {
+        self.notice = Some((Role::Danger, notice.into()));
     }
 
     fn has_page(&self) -> bool {
@@ -281,7 +302,7 @@ impl Shell {
             return Ok(());
         }
         let palette = open
-            .then(|| Palette::new(commands::palette_rows(self.usable())))
+            .then(|| Palette::new(commands::palette_rows(self.usable()), "명령 찾기"))
             .transpose()?;
         self.set_palette(palette, measure)
     }
@@ -347,6 +368,9 @@ impl Shell {
                 self.run(TOGGLE_CONTEXT, measure)
             }
             Action::Activate(id) if is(id, Area::PaletteButton) => self.run(OPEN_PALETTE, measure),
+            Action::Activate(id) if is(id, Area::OpenButton) => {
+                self.run(Binding::OPEN_FOLDER, measure)
+            }
             Action::Activate(Id(chosen)) if self.palette.is_some() => {
                 self.show_palette(false, measure)?;
                 match u16::try_from(chosen) {
@@ -482,6 +506,15 @@ impl Client for Shell {
         Ok(true)
     }
 
+    fn placement(&self) -> Option<String> {
+        self.frame.clone()
+    }
+
+    fn placed(&mut self, frame: Option<String>) {
+        self.frame = frame.or_else(|| self.frame.take());
+        self.remember_layout();
+    }
+
     fn rejected(&mut self, error: &Error) {
         let reason = match error {
             Error::Limit(_) | Error::Ui(kestrel_ui::Error::Limit(_)) => "글이 너무 깁니다",
@@ -491,7 +524,7 @@ impl Client for Shell {
             }
             _ => "넣을 수 없는 글자가 있습니다",
         };
-        self.notice = Some(reason.to_owned());
+        self.warn(reason);
     }
 
     fn editor(&self) -> Option<EditorSnapshot> {
@@ -526,7 +559,11 @@ impl Client for Shell {
 
     fn folder(&mut self, path: PathBuf, measure: &dyn Measure) -> Result<()> {
         self.show_palette(false, measure)?;
-        self.open_vault(&path).map_err(Into::into)
+        self.open_vault(&path)?;
+        if let Some(size) = self.size.get() {
+            self.arrange(size, measure)?;
+        }
+        Ok(())
     }
 
     fn wake(&self) -> Option<Duration> {

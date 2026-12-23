@@ -2,10 +2,10 @@
 
 use kestrel_base::rng::Rng;
 use kestrel_ui::{
-    Error, Point, Rect, Scroll,
+    Builder, Command, Error, Mode, Point, Rect, Rgba, Role, Scroll,
     ScrollPhase::{self, *},
     ScrollUnit::{self, *},
-    Size, WheelEvent,
+    Size, Theme, WheelEvent, contrast,
 };
 
 fn at(x: f64, y: f64) -> Point {
@@ -19,6 +19,61 @@ fn scroll(content: f64, viewport: f64) -> Scroll {
 }
 fn turn(dx: f64, dy: f64, unit: ScrollUnit, momentum: ScrollPhase) -> WheelEvent {
     WheelEvent::new(at(0., 0.), dx, dy, unit, None, momentum).unwrap()
+}
+
+fn bars(scroll: &Scroll, mode: Mode) -> Vec<(Rect, Rgba)> {
+    let mut out = Builder::new(size(200., 200.)).unwrap();
+    let area = Rect::new(10., 20., 100., 100.).unwrap();
+    scroll.paint(area, &Theme::new(mode), &mut out).unwrap();
+    let list = out.finish().unwrap();
+    let bar = |command: &Command| match command {
+        Command::Fill { rect, color, .. } => (*rect, *color),
+        _ => panic!("{command:?}"),
+    };
+    list.commands().iter().map(bar).collect()
+}
+
+#[test]
+fn a_thin_bar_shows_where_the_view_is() {
+    let rect = |x, y, w, h| Rect::new(x, y, w, h).unwrap();
+    let places = |s: &Scroll| -> Vec<Rect> {
+        let bars = bars(s, Mode::Light).into_iter();
+        bars.map(|(place, _)| place).collect()
+    };
+    let mut s = Scroll::new(size(200., 1000.), size(100., 100.));
+    assert_eq!(
+        places(&s),
+        [rect(104., 22., 4., 24.), rect(12., 114., 48., 4.)]
+    );
+    s.move_by(50., 450.).unwrap();
+    assert_eq!(
+        places(&s),
+        [rect(104., 58., 4., 24.), rect(36., 114., 48., 4.)]
+    );
+    s.move_by(f64::MAX, f64::MAX).unwrap();
+    assert_eq!(
+        places(&s),
+        [rect(104., 94., 4., 24.), rect(60., 114., 48., 4.)]
+    );
+    for (content, view) in [(100., 100.), (0., 0.), (1000., 27.)] {
+        assert_eq!(places(&scroll(content, view)), []);
+    }
+}
+
+#[test]
+fn the_bar_stands_out_on_everything_it_covers() {
+    for mode in [Mode::Light, Mode::Dark] {
+        let (_, bar) = bars(&scroll(200., 100.), mode)[0];
+        for role in [Role::Background, Role::Panel, Role::Track, Role::Selection] {
+            let back = Theme::new(mode).color(role);
+            let mix = |over: u8, under: u8| {
+                let share = f64::from(bar.a) / 255.;
+                (f64::from(over) * share + f64::from(under) * (1. - share)).round() as u8
+            };
+            let seen = Rgba::rgb(mix(bar.r, back.r), mix(bar.g, back.g), mix(bar.b, back.b));
+            assert!(contrast(seen, back) >= 3., "{mode:?} {role:?} {seen}");
+        }
+    }
 }
 
 #[test]

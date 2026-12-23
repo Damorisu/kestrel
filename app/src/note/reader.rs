@@ -176,6 +176,7 @@ impl Reader {
                 },
             })?;
         }
+        self.scroll.paint(area, theme, out)?;
         out.push(Command::PopClip)
     }
 }

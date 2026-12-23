@@ -82,6 +82,9 @@ fn draw_to_png(
 }
 
 mod command;
+mod place;
+
+const SCREEN: &str = "0 0 1728 1084";
 
 struct FakeToken;
 
@@ -111,6 +114,7 @@ struct FakeState {
     board: Option<String>,
     fail_board: bool,
     fail_later: bool,
+    frame: Option<String>,
     timers: Vec<TimerEntry>,
     controller: Option<Weak<Controller<FakeHost>>>,
     folder_hook: Option<FolderHook>,
@@ -135,6 +139,7 @@ impl FakeState {
             board: None,
             fail_board: false,
             fail_later: false,
+            frame: None,
             timers: Vec::new(),
             controller: None,
             folder_hook: None,
@@ -351,6 +356,22 @@ impl Host for FakeHost {
         st.is_key
     }
 
+    fn center(&self, _: &FakeWin, _: &FakeToken) {
+        self.0.borrow_mut().events.push("center".to_owned());
+    }
+
+    fn saved_frame(&self, _: &FakeWin, _: &FakeToken) -> Result<Option<String>> {
+        Ok(self.0.borrow().frame.clone())
+    }
+
+    fn restore_frame(&self, _: &FakeWin, _: &FakeToken, frame: &str) -> Result<()> {
+        let mut st = self.0.borrow_mut();
+        st.events.push(format!("restore {frame}"));
+        let window: Vec<_> = frame.split(' ').take(4).collect();
+        st.frame = Some(format!("{} {SCREEN} ", window.join(" ")));
+        Ok(())
+    }
+
     fn to_screen(&self, _: &FakeWin, _: &FakeToken, mut r: SysRect) -> Result<SysRect> {
         r.origin.x -= 1200.;
         r.origin.y = -300. - r.origin.y - r.size.height;
@@ -423,8 +444,8 @@ fn fake_delegate_handles_launch_and_terminate_once_and_ignores_draw_after_termin
         let _ = draw_to_png(ctrl, token, 320, 240, 1);
         assert_eq!(calls_script.borrow().len(), 1);
 
-        ctrl.terminating();
-        ctrl.terminating();
+        ctrl.terminating(token);
+        ctrl.terminating(token);
         ctrl.launched(token);
         ctrl.changed(
             token,
@@ -460,6 +481,7 @@ fn fake_delegate_handles_launch_and_terminate_once_and_ignores_draw_after_termin
             "run_app",
             "new_window",
             "title:Kestrel",
+            "center",
             "show",
             "is_key",
             "activate",
@@ -484,7 +506,7 @@ fn foreground_startup_order_calls_regular_and_activate_and_reshows_when_not_key(
         let client = Box::new(NoFrame);
         let host = FakeHost::new(|token, ctrl| {
             ctrl.launched(token);
-            ctrl.terminating();
+            ctrl.terminating(token);
             Ok(())
         });
         host.0.borrow_mut().is_key = is_key;
@@ -505,6 +527,7 @@ fn foreground_startup_order_calls_regular_and_activate_and_reshows_when_not_key(
             "run_app",
             "new_window",
             "title:Kestrel",
+            "center",
             "show",
             "is_key",
             "activate",
@@ -556,7 +579,7 @@ fn repeated_draw_in_same_state_produces_identical_pixels_and_frame_args() {
         ctrl.launched(token);
         *first_slot.borrow_mut() = Some(draw_to_png(ctrl, token, 320, 240, 1));
         *second_slot.borrow_mut() = Some(draw_to_png(ctrl, token, 320, 240, 1));
-        ctrl.terminating();
+        ctrl.terminating(token);
         Ok(())
     });
 
@@ -669,7 +692,7 @@ fn scale_change_preserves_pt_layout_and_updates_one_pixel_line_width() {
         let resized = draw_to_png(ctrl, token, 360, 260, 2);
         assert_eq!((resized.width, resized.height), (720, 520));
 
-        ctrl.terminating();
+        ctrl.terminating(token);
         Ok(())
     });
 
@@ -912,7 +935,7 @@ fn subsequent_frame_and_draw_failures_redraw_last_successful_list() {
                 .borrow_mut()
                 .push(draw_to_png(ctrl, token, 320, 240, 1));
         }
-        ctrl.terminating();
+        ctrl.terminating(token);
         Ok(())
     });
 
@@ -951,7 +974,7 @@ fn client_and_view_drop_exactly_once_without_reference_cycles() {
         let view_drops = view_drops_slot.borrow().as_ref().unwrap().clone();
         assert_eq!(view_drops.get(), 0);
 
-        ctrl.terminating();
+        ctrl.terminating(token);
         assert_eq!(client_drops_check.get(), 1);
         assert_eq!(view_drops.get(), 1);
         Ok(())
@@ -981,7 +1004,7 @@ fn client_and_view_drop_exactly_once_without_reference_cycles() {
     impl Client for ReentrantTerminateClient {
         fn frame(&self, s: Size, _dark: bool, _measure: &dyn Measure) -> Result<DisplayList> {
             if let Some(ctrl) = self.controller.borrow().as_ref().and_then(Weak::upgrade) {
-                ctrl.terminating();
+                ctrl.terminating(&FakeToken);
             }
             Ok(solid_list(s, RED))
         }
@@ -1220,7 +1243,7 @@ fn client_error_redraws_without_stop() -> Result<()> {
         };
         assert_eq!(c.event(m, flags.clone()), Disposition::Consume);
         assert!(!c.state.borrow().terminated);
-        c.terminating();
+        c.terminating(m);
         assert!(c.input(m, InputRequest::SelectedRange) == InputReply::None);
         assert_eq!(c.event(m, flags), Disposition::Consume);
         Ok(())

@@ -325,6 +325,7 @@ impl Log {
                 id: Id(id),
                 depth,
                 title,
+                detail: String::new(),
                 enabled: true,
             };
             [
@@ -428,6 +429,7 @@ pub(super) fn sidebar_rows() -> Vec<Row> {
         id: Id(id),
         depth,
         title: title.to_owned(),
+        detail: String::new(),
         enabled,
     };
     rows.map(row).into()

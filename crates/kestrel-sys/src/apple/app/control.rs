@@ -1,13 +1,22 @@
 use super::{
-    Application, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, Window, object_arg, required, set,
+    Application, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, Window, action, get, object_arg,
+    required, set,
 };
-use crate::apple::{CfString, Id, Main, Point, Raw, message::*, pool};
+use crate::apple::{
+    CfString, Id, Main, Point, Raw,
+    cf::{CfRef, CfStringTag},
+    input::unsigned,
+    message::*,
+    pool,
+};
 use crate::{Error, Result};
 use std::{mem::transmute, ptr};
 
 pub(in crate::apple) const ACTIVATION_POLICY_REGULAR: isize = 0;
 pub(in crate::apple) const EVENT_TYPE_APPLICATION_DEFINED: usize = 15;
+pub(in crate::apple) const FULL_SCREEN: usize = 1 << 14;
 const MAX_TITLE_BYTES: usize = 256;
+const MAX_FRAME_BYTES: usize = 256;
 
 fn activation_policy(receiver: Id) -> isize {
     type Send = unsafe extern "C-unwind" fn(Id, Id) -> isize;
@@ -149,6 +158,36 @@ impl Window {
 
     pub fn is_key(&self, _: &Main) -> bool {
         pool(|_| is_key_window(self.window.0))
+    }
+
+    pub fn center(&self, _: &Main) {
+        pool(|_| action(self.window.0, c"center"))
+    }
+
+    pub fn saved_frame(&self, _: &Main) -> Result<Option<String>> {
+        pool(|_| {
+            if unsigned(self.window.0, c"styleMask") & FULL_SCREEN != 0 {
+                return Ok(None);
+            }
+            let raw = get(self.window.0, c"stringWithSavedFrame");
+            let text = unsafe { CfRef::<CfStringTag>::from_get(raw, "stringWithSavedFrame") }?;
+            text.to_utf8(MAX_FRAME_BYTES).map(Some)
+        })
+    }
+
+    pub fn restore_frame(&self, _: &Main, frame: &str) -> Result<()> {
+        if frame.len() > MAX_FRAME_BYTES {
+            return Err(Error::Limit("window frame"));
+        }
+        pool(|_| {
+            let frame = CfString::new(frame)?;
+            set(
+                self.window.0,
+                c"setFrameFromString:",
+                frame.as_ptr().as_ptr(),
+            );
+            Ok(())
+        })
     }
 }
 

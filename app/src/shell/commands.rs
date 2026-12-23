@@ -119,6 +119,25 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
     bindings
 }
 
+fn shortcut(binding: &Binding) -> String {
+    let marks = [
+        (Modifiers::CONTROL, '⌃'),
+        (Modifiers::OPTION, '⌥'),
+        (Modifiers::SHIFT, '⇧'),
+        (Modifiers::COMMAND, '⌘'),
+    ];
+    let held = marks.iter();
+    let held = held.filter(|(one, _)| binding.modifiers.contains(*one));
+    held.map(|(_, mark)| *mark)
+        .chain(binding.key.to_uppercase().chars())
+        .collect()
+}
+
+pub(super) fn hint(id: u16) -> Option<(String, &'static str)> {
+    let binding = BINDINGS.iter().find(|binding| binding.id == id)?;
+    Some((shortcut(binding), binding.title))
+}
+
 pub(super) fn palette_rows(usable: Usable) -> Vec<Row> {
     let listed = |b: &&Binding| {
         b.id == Binding::OPEN_FOLDER || b.id < OWN_IDS && b.menu != EDIT && b.id != OPEN_PALETTE
@@ -127,6 +146,7 @@ pub(super) fn palette_rows(usable: Usable) -> Vec<Row> {
         id: Id(u64::from(b.id)),
         depth: 0,
         title: b.title.to_owned(),
+        detail: shortcut(b),
         enabled: b.enabled,
     };
     let bindings = bindings(usable);

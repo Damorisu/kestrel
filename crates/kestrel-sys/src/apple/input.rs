@@ -114,7 +114,7 @@ unsafe extern "C-unwind" {
     fn objc_autorelease(object: Id) -> Id;
     fn sel_getName(sel: Id) -> *const c_char;
 }
-fn unsigned(receiver: Id, name: &'static CStr) -> usize {
+pub(super) fn unsigned(receiver: Id, name: &'static CStr) -> usize {
     type Send = unsafe extern "C-unwind" fn(Id, Id) -> usize;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name)) }

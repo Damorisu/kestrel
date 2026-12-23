@@ -303,6 +303,48 @@ fn unrelated_wires_step_back_when_something_is_picked() {
 }
 
 #[test]
+fn a_picked_cell_lights_only_its_row_its_column_and_itself() {
+    let mut flow = sample();
+    let theme = Theme::new(Mode::Light);
+    let colors = |flow: &Flow, role: Role| {
+        let wanted = theme.color(role);
+        let list = paint_in(flow, area());
+        let table = spots(flow, "구석")[0].y() - 9.;
+        let text = |command: &Command| match command {
+            Command::Text {
+                text,
+                origin,
+                color,
+                ..
+            } if *color == wanted && origin.y() > table => Some(text.clone()),
+            _ => None,
+        };
+        let cell = |command: &Command| match command {
+            Command::Fill { rect, color, .. } => *color == wanted && rect.y() > table + 9.,
+            _ => false,
+        };
+        let commands = list.commands();
+        let cells = commands.iter().filter(|command| cell(command)).count();
+        (commands.iter().filter_map(text).collect::<Vec<_>>(), cells)
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(colors(&flow, Role::Focus).0, none);
+    assert_eq!(colors(&flow, Role::Selection).1, 0);
+    assert_eq!(colors(&flow, Role::Track).1, 4);
+    let pair = Pick::Pair {
+        from: Id(2),
+        to: Id(4),
+    };
+    flow.pick(Some(pair)).unwrap();
+    assert_eq!(colors(&flow, Role::Focus).0, ["칸4", "칸2"]);
+    assert_eq!(colors(&flow, Role::Selection).1, 1);
+    assert_eq!(colors(&flow, Role::Track).1, 3);
+    flow.pick(Some(Pick::Node(Id(2)))).unwrap();
+    assert_eq!(colors(&flow, Role::Focus).0, ["칸2", "칸2"]);
+    assert_eq!(colors(&flow, Role::Selection).1, 3);
+}
+
+#[test]
 fn any_size_draws() {
     let empty = build(&[], &[]).unwrap();
     for (w, h) in [(0., 0.), (1., 1.), (40., 900.), (900., 40.), (300., 200.)] {

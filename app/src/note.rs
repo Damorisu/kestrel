@@ -256,23 +256,28 @@ impl Notes {
         shorten(self.store.name())
     }
 
-    fn row(&self, entry: &Entry, depth: usize) -> Option<Row> {
+    fn row(&self, entry: &Entry, depth: usize, detail: &str) -> Option<Row> {
         Some(Row {
             id: *self.ids.get(&entry.path)?,
             depth,
             title: shorten(&entry.title),
+            detail: shorten(detail),
             enabled: true,
         })
     }
 
     pub(crate) fn rows(&self) -> Vec<Row> {
         let entries = self.entries.iter();
-        entries.filter_map(|e| self.row(e, e.depth)).collect()
+        entries.filter_map(|e| self.row(e, e.depth, "")).collect()
     }
 
     pub(crate) fn note_rows(&self) -> Vec<Row> {
         let notes = self.entries.iter().filter(|e| e.kind == Kind::Note);
-        notes.filter_map(|e| self.row(e, 0)).collect()
+        let row = |entry: &Entry| {
+            let folder = entry.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+            self.row(entry, 0, folder)
+        };
+        notes.filter_map(row).collect()
     }
 
     pub(crate) fn count(&self) -> usize {
