@@ -1,0 +1,13 @@
+[package]
+name = "kestrel-md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+kestrel-base = { path = "../kestrel-base" }
+kestrel-json = { path = "../kestrel-json" }
+
+[lints]
+workspace = true
