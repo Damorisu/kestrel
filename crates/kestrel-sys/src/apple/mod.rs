@@ -110,7 +110,12 @@ mod queue;
 pub use queue::{Main, dispatch};
 mod app;
 mod class;
-pub use app::{Application, Delegate, View, Window};
+pub use app::{
+    Application, Delegate, View, Window,
+    menu::{MenuAction, MenuItem},
+};
+mod board;
+pub use board::{copy, paste};
 
 mod text;
 pub use text::{Face, Font, Line, Metrics};

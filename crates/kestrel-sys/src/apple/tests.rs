@@ -533,13 +533,18 @@ int requiredInput=0;
         for class::Method(name, _, types) in methods {
             let name = name.to_str().unwrap();
             let types = types.to_str().unwrap();
-            if delegate {
-                source.push_str(&format!(r#"const char *{0}_types=protocol_getMethodDescription(@protocol(NSApplicationDelegate),sel_registerName("{1}"),NO,YES).types;
-if(!{0}_types || strcmp({0}_types,"{2}"))return __LINE__;
-"#,name.trim_end_matches(':'),name,types));
-            } else if matches!(name, "windowDidMove:" | "windowWillClose:") {
-                source.push_str(&format!(r#"{{const char *t=protocol_getMethodDescription(@protocol(NSWindowDelegate),sel_registerName("{name}"),NO,YES).types;
+            let declared = match name {
+                "validateMenuItem:" => Some(("NSMenuItemValidation", "YES")),
+                "windowDidMove:" | "windowWillClose:" => Some(("NSWindowDelegate", "NO")),
+                name if name.starts_with("application") => Some(("NSApplicationDelegate", "NO")),
+                _ => None,
+            };
+            if let Some((protocol, required)) = declared {
+                source.push_str(&format!(r#"{{const char *t=protocol_getMethodDescription(@protocol({protocol}),sel_registerName("{name}"),{required},YES).types;
 if(!t || strcmp(t,"{types}"))return __LINE__;}}
+"#));
+            } else if delegate {
+                source.push_str(&format!(r#"if(check(class_getInstanceMethod([NSApplication class],sel_registerName("terminate:")),"{types}"))return __LINE__;
 "#));
             } else {
                 source.push_str(&format!(r#"{{const char *t=protocol_getMethodDescription(@protocol(NSTextInputClient),sel_registerName("{name}"),YES,YES).types;
@@ -687,6 +692,29 @@ if(check(class_getInstanceMethod([NSApplication class],sel_registerName("setAppe
 if(check(class_getClassMethod([NSAppearance class],sel_registerName("appearanceNamed:")),"@24@0:8@16"))return __LINE__;
 if(check(class_getInstanceMethod([NSWindow class],sel_registerName("setTitle:")),"v24@0:8@16"))return __LINE__;
 if(check(class_getInstanceMethod([NSWindow class],sel_registerName("isKeyWindow")),"B16@0:8"))return __LINE__;
+"#);
+    source.push_str(&format!(
+        "_Static_assert(sizeof(NSEventModifierFlags)==8 && NSEventModifierFlagCommand=={} && (NSEventModifierFlagShift|NSEventModifierFlagControl|NSEventModifierFlagOption|NSEventModifierFlagCommand)=={},\"menu keys\");\n",
+        app::menu::COMMAND,
+        app::menu::KEY_MODIFIERS
+    ));
+    source.push_str(r#"
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("setMainMenu:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("hide:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("performMiniaturize:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSWindow class],sel_registerName("performClose:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSMenu class],sel_registerName("initWithTitle:")),"@24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSMenu class],sel_registerName("addItem:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSMenuItem class],sel_registerName("initWithTitle:action:keyEquivalent:")),"@40@0:8@16:24@32"))return __LINE__;
+if(check(class_getInstanceMethod([NSMenuItem class],sel_registerName("setKeyEquivalentModifierMask:")),"v24@0:8Q16"))return __LINE__;
+if(check(class_getInstanceMethod([NSMenuItem class],sel_registerName("setTag:")),"v24@0:8q16"))return __LINE__;
+if(check(class_getInstanceMethod([NSMenuItem class],sel_registerName("tag")),"q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSMenuItem class],sel_registerName("setSubmenu:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getClassMethod([NSPasteboard class],sel_registerName("generalPasteboard")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("stringForType:")),"@24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("clearContents")),"q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("setString:forType:")),"B32@0:8@16@24"))return __LINE__;
+if(!NSPasteboardTypeString)return __LINE__;
 "#);
     source.push_str(r#"
 Class value=[NSValue class];

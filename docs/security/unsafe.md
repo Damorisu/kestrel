@@ -297,7 +297,7 @@
 | crates/kestrel-sys/src/apple/app.rs | get | 3 | 풀 안에서 조회한다. alloc의 +1은 init에 이전하고 new의 +1은 return_object가 호출자 풀에 넘긴다. |
 | crates/kestrel-sys/src/apple/app.rs | set | 1 | arm64 객체 한 개와 void 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | set | 2 | objc_msgSend를 SDK와 대조한 객체 한 개와 void 반환 형으로 변환한다. |
-| crates/kestrel-sys/src/apple/app.rs | set | 3 | nil은 대리자 해제, 시스템 외관 복원이나 선택적 sender에만 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | set | 3 | nil은 대리자 해제, 시스템 외관 복원이나 선택적 sender에만 쓴다. 메뉴 연결에는 비널 메뉴와 항목을 넘긴다. |
 | crates/kestrel-sys/src/apple/app.rs | flag | 1 | arm64 BOOL 인자와 void 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | flag | 2 | objc_msgSend를 SDK와 대조한 BOOL 인자와 void 반환 형으로 변환한다. |
 | crates/kestrel-sys/src/apple/app.rs | flag | 3 | 창과 뷰의 불 속성에만 bool을 넘긴다. |
@@ -312,7 +312,7 @@
 | crates/kestrel-sys/src/apple/app.rs | query | 3 | 비널 응답자·외관 이름·클래스로 질의한다. |
 | crates/kestrel-sys/src/apple/app.rs | object_arg | 1 | arm64 객체 인자와 객체 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | object_arg | 2 | objc_msgSend를 SDK와 대조한 객체 인자와 객체 반환 형으로 변환한다. |
-| crates/kestrel-sys/src/apple/app.rs | object_arg | 3 | 배열·외관·속성 문자열에 비널 객체를 넘긴다. init의 +1은 return_object가 호출자 풀에 넘기고 나머지는 풀 안에서만 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | object_arg | 3 | 배열·외관·속성 문자열·메뉴 제목·클립보드 형식에 비널 객체를 넘긴다. 속성 문자열 init의 +1은 return_object가 호출자 풀에, 메뉴 init의 +1은 Owned가 받고 나머지는 풀 안에서만 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | bounds | 1 | arm64 무인자 CGRect 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | bounds | 2 | objc_msgSend를 SDK와 대조한 무인자 CGRect 반환 형으로 변환한다. |
 | crates/kestrel-sys/src/apple/app.rs | bounds | 3 | 비널 NSView에서 arm64 구조체 반환을 받는다. |
@@ -422,7 +422,7 @@
 | crates/kestrel-sys/src/apple/input.rs | unsigned | 3 | 콜백이 받은 비널 사건에 SDK와 대조한 NSUInteger 조회 선택자만 보낸다. |
 | crates/kestrel-sys/src/apple/input.rs | integer | 1 | arm64 고정 원형은 `(Id, Id) -> isize`이다. |
 | crates/kestrel-sys/src/apple/input.rs | integer | 2 | objc_msgSend를 integer의 고정 인자와 반환 형에 맞춰 변환한다. |
-| crates/kestrel-sys/src/apple/input.rs | integer | 3 | 마우스 사건으로 가린 뒤에만 buttonNumber·clickCount를 보낸다. |
+| crates/kestrel-sys/src/apple/input.rs | integer | 3 | 마우스 사건으로 가린 뒤에만 buttonNumber·clickCount를, NSMenuItem으로 확인한 항목에만 tag를, 비널 보드에만 clearContents를 보낸다. |
 | crates/kestrel-sys/src/apple/input.rs | boolean | 1 | arm64 고정 원형은 `(Id, Id) -> bool`이다. |
 | crates/kestrel-sys/src/apple/input.rs | boolean | 2 | objc_msgSend를 boolean의 고정 인자와 반환 형에 맞춰 변환한다. |
 | crates/kestrel-sys/src/apple/input.rs | boolean | 3 | 키 사건의 isARepeat와 스크롤 사건의 hasPreciseScrollingDeltas만 보낸다. |
@@ -520,3 +520,52 @@
 | crates/kestrel-sys/tests/input.rs | synthetic_events | 2 | 출처 없이 고정 인자 두 축의 지역 스크롤 사건을 만든다. |
 | crates/kestrel-sys/tests/input.rs | synthetic_events | 3 | 소유한 비널 지역 스크롤 사건의 두 단계 값만 바꾸고 시스템에 보내지 않는다. |
 | crates/kestrel-sys/tests/input.rs | main | 1 | 열거한 창의 비널 콘텐츠 뷰에서 실제 클래스를 읽는다. |
+| crates/kestrel-sys/src/apple/app/menu.rs | set_mask | 1 | arm64 NSUInteger 인자와 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app/menu.rs | set_mask | 2 | objc_msgSend를 SDK와 대조한 setKeyEquivalentModifierMask: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app/menu.rs | set_mask | 3 | 비널 메뉴 항목에 검사한 수정 키 마스크만 넘긴다. |
+| crates/kestrel-sys/src/apple/app/menu.rs | set_tag | 1 | arm64 NSInteger 인자와 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app/menu.rs | set_tag | 2 | objc_msgSend를 SDK와 대조한 setTag: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app/menu.rs | set_tag | 3 | 비널 메뉴 항목에 u16에서 넓힌 번호만 넘긴다. |
+| crates/kestrel-sys/src/apple/app/menu.rs | new_item | 1 | arm64 객체·선택자·객체 인자와 객체 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app/menu.rs | new_item | 2 | objc_msgSend를 SDK와 대조한 initWithTitle:action:keyEquivalent: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app/menu.rs | new_item | 3 | 비널 제목·키와 고정 선택자 또는 NULL을 넘긴다. alloc의 +1을 init에 이전하고 결과의 +1은 Owned가 받는다. |
+| crates/kestrel-sys/src/apple/app/menu.rs | numbered | 1 | 대리자 클래스에 등록한 콜백의 수신자에서만 대리자 상태를 읽는다. |
+| crates/kestrel-sys/src/apple/board.rs | - | 1 | 평문 형식 이름은 AppKit이 제공하는 변하지 않는 비널 전역 객체다. |
+| crates/kestrel-sys/src/apple/board.rs | put | 1 | arm64 객체 두 개와 BOOL 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/board.rs | put | 2 | objc_msgSend를 SDK와 대조한 setString:forType: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/board.rs | put | 3 | 비널 보드·문자열·형식 이름을 넘긴다. 보드가 글을 복사한다. |
+| crates/kestrel-sys/src/apple/board.rs | read | 1 | AppKit이 시작할 때 채운 비널 형식 이름을 읽기만 한다. |
+| crates/kestrel-sys/src/apple/board.rs | read | 2 | stringForType:이 돌려준 비널 NSString을 풀 안에서 CFString으로 유지한다. |
+| crates/kestrel-sys/src/apple/board.rs | write | 1 | AppKit이 시작할 때 채운 비널 형식 이름을 읽기만 한다. |
+| crates/kestrel-sys/src/apple/board/tests.rs | - | 1 | 일반 보드 이름은 AppKit이 제공하는 변하지 않는 비널 전역 객체다. |
+| crates/kestrel-sys/src/apple/board/tests.rs | count | 1 | 시험 클래스에 등록한 콜백의 수신자에서만 계수 상태를 읽는다. |
+| crates/kestrel-sys/src/apple/board/tests.rs | both_directions_stop_past_four_mebibytes | 1 | AppKit이 시작할 때 채운 비널 형식 이름을 읽기만 한다. |
+| crates/kestrel-sys/src/apple/board/tests.rs | public_functions_use_the_general_board | 1 | AppKit이 시작할 때 채운 비널 보드 이름을 읽기만 한다. |
+| crates/kestrel-sys/tests/menu.rs | - | 1 | 메시지 함수 주소를 담는 형이며 고정 인자 형으로 바꾼 뒤에만 부른다. |
+| crates/kestrel-sys/tests/menu.rs | - | 2 | Objective-C 런타임과 CoreGraphics·CoreFoundation의 공개 함수를 SDK 선언과 같은 형으로 선언한다. |
+| crates/kestrel-sys/tests/menu.rs | selector | 1 | NUL로 끝나는 고정 이름으로 선택자를 등록한다. |
+| crates/kestrel-sys/tests/menu.rs | class | 1 | NUL로 끝나는 고정 이름으로 AppKit 클래스를 찾는다. |
+| crates/kestrel-sys/tests/menu.rs | get | 1 | 시험 메시지는 무인자 객체 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/menu.rs | get | 2 | 메시지 주소를 무인자 객체 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/menu.rs | get | 3 | 풀 안에서 조회한 객체만 쓴다. |
+| crates/kestrel-sys/tests/menu.rs | number | 1 | 시험 메시지는 무인자 정수 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/menu.rs | number | 2 | 메시지 주소를 무인자 정수 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/menu.rs | number | 3 | 비널 메뉴와 항목의 개수·마스크만 읽는다. |
+| crates/kestrel-sys/tests/menu.rs | at | 1 | 시험 메시지는 정수 인자와 객체 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/menu.rs | at | 2 | 메시지 주소를 정수 인자와 객체 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/menu.rs | at | 3 | 개수보다 작은 순번의 항목만 조회한다. |
+| crates/kestrel-sys/tests/menu.rs | text | 1 | 풀 안에서 살아 있는 문자열의 비널 UTF-8 주소를 복사할 동안만 빌린다. |
+| crates/kestrel-sys/tests/menu.rs | action | 1 | 직접 만든 항목의 선택자 이름을 조회한다. |
+| crates/kestrel-sys/tests/menu.rs | action | 2 | 런타임이 보관하는 NUL로 끝나는 선택자 이름을 복사할 동안만 빌린다. |
+| crates/kestrel-sys/tests/menu.rs | act | 1 | 시험 메시지는 선택자와 객체 두 개를 받고 BOOL을 반환하는 C-unwind 형이다. |
+| crates/kestrel-sys/tests/menu.rs | act | 2 | 메시지 주소를 sendAction:to:from: 형으로 바꾼다. |
+| crates/kestrel-sys/tests/menu.rs | act | 3 | 살아 있는 앱에 고정 선택자를 보내고 보낸 이는 nil이거나 앱이다. |
+| crates/kestrel-sys/tests/menu.rs | press | 1 | 시험 메시지는 사건 주소 인자와 객체 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/menu.rs | press | 2 | 시험 메시지는 객체 인자와 BOOL 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/menu.rs | press | 3 | 출처 없이 고정 키 코드의 지역 키 사건을 만든다. |
+| crates/kestrel-sys/tests/menu.rs | press | 4 | 소유한 비널 지역 사건의 수정 키만 바꾸고 시스템에 보내지 않는다. |
+| crates/kestrel-sys/tests/menu.rs | press | 5 | 메시지 주소를 사건 주소 인자와 객체 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/menu.rs | press | 6 | 살아 있는 지역 사건에서 풀이 소유하는 NSEvent를 만든다. |
+| crates/kestrel-sys/tests/menu.rs | press | 7 | 직접 만든 사건의 +1을 한 번 해제한다. |
+| crates/kestrel-sys/tests/menu.rs | press | 8 | 메시지 주소를 객체 인자와 BOOL 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/menu.rs | press | 9 | 비널 메뉴 막대에 풀 안의 키 사건을 넘긴다. |

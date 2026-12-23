@@ -1,11 +1,14 @@
 use crate::{
-    CoreMeasure, EditorSnapshot, Error, Ime, Renderer, Result, event::modifiers, translate,
+    Binding, CoreMeasure, EditorSnapshot, Error, Ime, Renderer, Result, command::menu_items,
+    event::modifiers, ime::MISSING, translate,
 };
 use kestrel_sys::apple::{
-    Application, Canvas, Delegate, Disposition, InputReply, InputRequest, Main, NativeEvent,
-    Point as SysPoint, Rect as SysRect, Size as SysSize, View, Window, pool,
+    self, Application, Canvas, Delegate, Disposition, InputReply, InputRequest, Main, MenuItem,
+    NativeEvent, Point as SysPoint, Rect as SysRect, Size as SysSize, View, Window, pool,
 };
-use kestrel_ui::{DisplayList, Edit, Event, Key, Measure, NamedKey, PointerKind, Size};
+use kestrel_ui::{
+    DisplayList, Edit, Event, Key, Measure, NamedKey, PointerKind, Size, single_line,
+};
 use std::{
     cell::RefCell,
     rc::{Rc, Weak},
@@ -27,6 +30,15 @@ pub trait Client {
     fn rejected(&mut self, _: &Error) {}
     fn editor(&self) -> Option<EditorSnapshot> {
         None
+    }
+    fn bindings(&self) -> Vec<Binding> {
+        Vec::new()
+    }
+    fn command(&mut self, _: u16, _: &dyn Measure) -> Result<()> {
+        Ok(())
+    }
+    fn copied(&self) -> Option<String> {
+        self.editor()?.selected()
     }
     fn frame(&self, size: Size, dark: bool, measure: &dyn Measure) -> Result<DisplayList>;
 }
@@ -53,6 +65,9 @@ trait Host: Clone + Sized + 'static {
     fn regular(&self, app: &Self::App, main: &Self::Token) -> Result<()>;
     fn activate(&self, app: &Self::App, main: &Self::Token);
     fn appearance(&self, app: &Self::App, main: &Self::Token, dark: Option<bool>) -> Result<()>;
+    fn menu(&self, app: &Self::App, main: &Self::Token, items: &[MenuItem<'_>]) -> Result<()>;
+    fn read_board(&self, main: &Self::Token) -> Result<Option<String>>;
+    fn write_board(&self, main: &Self::Token, text: &str) -> Result<()>;
     fn stop(&self, app: &Self::App, main: &Self::Token) -> Result<()>;
     fn run_app(
         &self,
@@ -106,6 +121,18 @@ impl Host for SystemHost {
 
     fn appearance(&self, app: &Self::App, main: &Self::Token, dark: Option<bool>) -> Result<()> {
         app.appearance(main, dark).map_err(Error::Sys)
+    }
+
+    fn menu(&self, app: &Self::App, main: &Self::Token, items: &[MenuItem<'_>]) -> Result<()> {
+        app.menu(main, items).map_err(Error::Sys)
+    }
+
+    fn read_board(&self, main: &Self::Token) -> Result<Option<String>> {
+        apple::paste(main).map_err(|error| board_error(&error, "read"))
+    }
+
+    fn write_board(&self, main: &Self::Token, text: &str) -> Result<()> {
+        apple::copy(main, text).map_err(|error| board_error(&error, "write"))
     }
 
     fn stop(&self, app: &Self::App, main: &Self::Token) -> Result<()> {
@@ -163,6 +190,13 @@ impl Host for SystemHost {
     }
 }
 
+const fn board_error(error: &kestrel_sys::Error, step: &'static str) -> Error {
+    match error {
+        kestrel_sys::Error::Limit(_) => Error::Limit("clipboard text"),
+        _ => Error::Clipboard(step),
+    }
+}
+
 struct AppDelegate(Rc<Controller<SystemHost>>);
 
 impl Delegate for AppDelegate {
@@ -176,6 +210,14 @@ impl Delegate for AppDelegate {
 
     fn quit_on_close(&self, _main: &Main) -> bool {
         self.0.quit_on_close()
+    }
+
+    fn command(&self, main: &Main, id: u16) {
+        self.0.command(main, id);
+    }
+
+    fn enabled(&self, _main: &Main, id: u16) -> bool {
+        self.0.enabled(id)
     }
 }
 
@@ -360,6 +402,60 @@ impl<H: Host> Controller<H> {
         }
         reply
     }
+    fn enabled(&self, id: u16) -> bool {
+        self.active().is_some_and(|(_, client)| {
+            client.try_borrow().is_ok_and(|client| {
+                let mut bindings = client.bindings().into_iter();
+                bindings.any(|binding| binding.id == id && binding.enabled)
+            })
+        })
+    }
+    fn command(&self, main: &H::Token, id: u16) {
+        if !self.enabled(id) {
+            return;
+        }
+        if self.editor().flatten().is_some_and(|e| e.marked()) && !self.commit(main) {
+            return;
+        }
+        if let Err(error) = self.perform(main, id) {
+            self.reject(main, &error);
+        }
+    }
+    fn perform(&self, main: &H::Token, id: u16) -> Result<()> {
+        let Some((win, client)) = self.active() else {
+            return Ok(());
+        };
+        let native = |name: &str| self.input(main, InputRequest::Command(name.to_owned()));
+        match id {
+            Binding::SELECT_ALL => {
+                native("selectAll:");
+            }
+            Binding::COPY | Binding::CUT => {
+                let text = client.try_borrow().ok().and_then(|c| c.copied());
+                if let Some(text) = text {
+                    self.host.write_board(main, &text)?;
+                    if id == Binding::CUT {
+                        native("deleteBackward:");
+                    }
+                }
+            }
+            Binding::PASTE => {
+                let text = single_line(&self.host.read_board(main)?.unwrap_or_default())?;
+                if !text.is_empty() {
+                    let replacement = MISSING;
+                    self.input(main, InputRequest::Insert { text, replacement });
+                }
+            }
+            id => {
+                if let Ok(mut client) = client.try_borrow_mut() {
+                    client.command(id, &self.measure)?;
+                }
+                self.host.redraw(&win, main);
+                self.sync(main, false);
+            }
+        }
+        Ok(())
+    }
     fn launched(self: &Rc<Self>, main: &H::Token) {
         let should_start = {
             let mut state = self.state.borrow_mut();
@@ -532,6 +628,7 @@ fn run_with<H: Host>(host: H, options: WindowOptions, client: Box<dyn Client>) -
         let app = host.new_app(&main)?;
         host.regular(&app, &main)?;
         host.appearance(&app, &main, options.dark)?;
+        host.menu(&app, &main, &menu_items(&client.bindings())?)?;
         let measure = CoreMeasure::new()?;
         let renderer = Renderer::new()?;
         let controller = Rc::new(Controller {

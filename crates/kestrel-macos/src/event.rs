@@ -8,19 +8,28 @@ use std::ops::RangeInclusive;
 
 const FUNCTION_KEYS: RangeInclusive<char> = '\u{f700}'..='\u{f8ff}';
 
+const MODIFIER_FLAGS: [(usize, Modifiers); 4] = [
+    (1 << 17, Modifiers::SHIFT),
+    (1 << 18, Modifiers::CONTROL),
+    (1 << 19, Modifiers::OPTION),
+    (1 << 20, Modifiers::COMMAND),
+];
+
 pub(crate) fn modifiers(flags: usize) -> Modifiers {
     let mut result = Modifiers::NONE;
-    for (bit, value) in [
-        (17, Modifiers::SHIFT),
-        (18, Modifiers::CONTROL),
-        (19, Modifiers::OPTION),
-        (20, Modifiers::COMMAND),
-    ] {
-        if flags & (1 << bit) != 0 {
+    for (flag, value) in MODIFIER_FLAGS {
+        if flags & flag != 0 {
             result |= value;
         }
     }
     result
+}
+
+pub(crate) fn flags(modifiers: Modifiers) -> usize {
+    let held = MODIFIER_FLAGS
+        .iter()
+        .filter(|(_, m)| modifiers.contains(*m));
+    held.map(|(flag, _)| flag).sum()
 }
 
 fn phase(raw: usize) -> Option<ScrollPhase> {
