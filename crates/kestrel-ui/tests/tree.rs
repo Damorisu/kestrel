@@ -260,6 +260,41 @@ fn the_chevron_folds_without_selecting() {
 }
 
 #[test]
+fn updating_rows_keeps_folds_the_selection_a_press_and_the_scroll() {
+    let next = [
+        row(7, 0),
+        row(8, 1),
+        row(1, 0),
+        row(3, 1),
+        row(4, 2),
+        row(6, 0),
+        row(9, 1),
+    ];
+    for (fresh, shown) in [(false, "7136"), (true, "781369")] {
+        let mut tree = sample();
+        tree.toggle(Id(3)).unwrap();
+        mouse(&mut tree, PointerKind::Down, 100., 4);
+        assert_eq!(tree.selected(), Some(Id(6)));
+        tree.update(&next, fresh).unwrap();
+        assert_eq!(titles(&tree, 280.).concat(), shown);
+        assert_eq!(tree.selected(), Some(Id(6)));
+        let place = shown.find('6').unwrap();
+        let up = mouse(&mut tree, PointerKind::Up, 100., place);
+        assert_eq!(up, Some(Activate(Id(6))));
+        tree.update(&[disabled(6, 0), row(1, 0)], fresh).unwrap();
+        assert_eq!(tree.selected(), Some(Id(1)));
+    }
+    let rows: Vec<_> = (0..40).map(|id| row(id, 0)).collect();
+    let mut tree = Tree::new(&rows).unwrap();
+    tree.show(Id(30)).unwrap();
+    press(&mut tree, Named(Up));
+    let before = titles(&tree, 280.);
+    assert!(!before.contains(&"0".to_owned()));
+    tree.update(&rows, true).unwrap();
+    assert_eq!(titles(&tree, 280.), before);
+}
+
+#[test]
 fn only_shown_rows_are_drawn_and_the_selection_scrolls_into_view() {
     let rows: Vec<_> = (0..10_000).map(|id| row(id, 0)).collect();
     let mut tree = Tree::new(&rows).unwrap();

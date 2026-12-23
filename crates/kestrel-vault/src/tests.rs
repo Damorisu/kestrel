@@ -1,0 +1,250 @@
+use crate::{Error, MAX_NOTE_BYTES, path::clean_title, read_limited, scan, title_from, vault_name};
+use kestrel_base::rng::Rng;
+use kestrel_sys::fs::Dir;
+use kestrel_text::hangul::to_nfc;
+use std::{
+    cmp::Ordering,
+    ffi::OsStr,
+    fs,
+    io::{self, Read},
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
+};
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new(label: &str) -> Self {
+        let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "kestrel-vault-unit-{label}-{:016x}",
+            Rng::from_entropy().unwrap().next_u64()
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn compare_names(a: &str, b: &str) -> Ordering {
+    let ak = to_nfc(a).to_lowercase();
+    let bk = to_nfc(b).to_lowercase();
+    scan::natural_cmp(&ak, &bk).then_with(|| a.as_bytes().cmp(b.as_bytes()))
+}
+
+fn random_name(rng: &mut Rng) -> String {
+    const PIECES: &[&str] = &[
+        "0",
+        "00",
+        "01",
+        "1",
+        "2",
+        "9",
+        "10",
+        "007",
+        "999999999999999999999999",
+        "1000000000000000000000000",
+        "a",
+        "A",
+        "b",
+        "B",
+        "z",
+        " ",
+        "-",
+        "_",
+        ".",
+        "가",
+        "\u{1100}\u{1161}",
+        "각",
+        "\u{1100}\u{1161}\u{11A8}",
+        "주차",
+        "é",
+        "İ",
+        "i",
+    ];
+    let count = (rng.below(6) + 1) as usize;
+    let mut s = String::new();
+    for _ in 0..count {
+        s.push_str(rng.pick(PIECES).unwrap());
+    }
+    s
+}
+
+#[test]
+fn natural_order_antisymmetry_and_transitivity() {
+    let mut rng = Rng::from_seed(0x5EED_CAFE_1234_5678);
+    for _ in 0..10_000 {
+        let a = random_name(&mut rng);
+        let b = random_name(&mut rng);
+        let c = random_name(&mut rng);
+        assert_eq!(compare_names(&a, &a), Ordering::Equal);
+        assert_eq!(compare_names(&a, &b), compare_names(&b, &a).reverse());
+        assert_eq!(compare_names(&b, &c), compare_names(&c, &b).reverse());
+        assert_eq!(compare_names(&a, &c), compare_names(&c, &a).reverse());
+
+        let mut trio = [a, b, c];
+        trio.sort_by(|x, y| compare_names(x, y));
+        let ab = compare_names(&trio[0], &trio[1]);
+        let bc = compare_names(&trio[1], &trio[2]);
+        let ac = compare_names(&trio[0], &trio[2]);
+        assert_ne!(ab, Ordering::Greater);
+        assert_ne!(bc, Ordering::Greater);
+        assert_ne!(ac, Ordering::Greater);
+        if ab == Ordering::Less || bc == Ordering::Less {
+            assert_eq!(ac, Ordering::Less);
+        } else {
+            assert_eq!(ac, Ordering::Equal);
+        }
+    }
+}
+
+#[test]
+fn natural_order_examples() {
+    let mut names = vec![
+        "10주차",
+        "2주차",
+        "1주차",
+        "01주차",
+        "note 10",
+        "note 2",
+        "note",
+        "Alpha",
+        "alpha",
+        "\u{1100}\u{1161}",
+        "가",
+    ];
+    names.sort_by(|a, b| compare_names(a, b));
+    assert_eq!(
+        names,
+        vec![
+            "01주차",
+            "1주차",
+            "2주차",
+            "10주차",
+            "Alpha",
+            "alpha",
+            "note",
+            "note 2",
+            "note 10",
+            "\u{1100}\u{1161}",
+            "가",
+        ]
+    );
+}
+
+#[test]
+fn vault_name_edge_cases() {
+    assert_eq!(vault_name(Path::new("/")), "볼트");
+    assert_eq!(vault_name(Path::new("/tmp/\u{1112}\u{1161}\u{11AB}")), "한");
+    let invalid = Path::new(OsStr::from_bytes(b"/tmp/\xff\xfe"));
+    assert_eq!(vault_name(invalid), "볼트");
+}
+
+struct GrowingReader {
+    remaining: usize,
+    read_total: usize,
+}
+impl Read for GrowingReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.remaining == 0 {
+            return Ok(0);
+        }
+        let n = buf.len().min(self.remaining).min(4096);
+        buf[..n].fill(b'a');
+        self.remaining -= n;
+        self.read_total += n;
+        Ok(n)
+    }
+}
+
+#[test]
+fn read_limited_caps_growing_stream() {
+    let mut reader = GrowingReader {
+        remaining: MAX_NOTE_BYTES * 4,
+        read_total: 0,
+    };
+    let err = read_limited(&mut reader, 16).unwrap_err();
+    assert!(matches!(err, Error::Limit("note bytes")));
+    assert_eq!(reader.read_total, MAX_NOTE_BYTES + 1);
+}
+
+#[test]
+fn scan_limits_entries_and_visited() {
+    let tmp = Temp::new("limits");
+    fs::create_dir(tmp.0.join("empty")).unwrap();
+    fs::create_dir(tmp.0.join("sub")).unwrap();
+    fs::write(tmp.0.join("sub/a.md"), "a").unwrap();
+    fs::write(tmp.0.join("b.md"), "b").unwrap();
+    fs::write(tmp.0.join(".hidden1"), "h").unwrap();
+    fs::write(tmp.0.join(".hidden2"), "h").unwrap();
+    let dir = Dir::open(&tmp.0).unwrap();
+
+    let entries = scan::scan(&dir, 3, 100, 32).unwrap();
+    assert_eq!(entries.len(), 3);
+    assert!(matches!(
+        scan::scan(&dir, 2, 100, 32),
+        Err(Error::Limit("entries"))
+    ));
+    assert!(matches!(
+        scan::scan(&dir, 100, 5, 32),
+        Err(Error::Limit("visited"))
+    ));
+    assert_eq!(scan::scan(&dir, 100, 6, 32).unwrap().len(), 3);
+}
+
+#[test]
+fn error_display_and_source() {
+    use std::error::Error as _;
+
+    for err in [
+        Error::Limit("note bytes"),
+        Error::Invalid("path"),
+        Error::NotText,
+        Error::Changed,
+        Error::Missing,
+        Error::ReadOnly,
+    ] {
+        assert!(!err.to_string().is_empty());
+        assert!(err.source().is_none());
+    }
+    let io = Error::File(kestrel_base::Error::Io(io::Error::other("disk")));
+    assert_eq!(io.to_string(), io.source().unwrap().to_string());
+}
+
+#[test]
+fn any_text_becomes_a_title_that_can_be_created() {
+    let mut texts: Vec<String> = [
+        "",
+        " ",
+        "...",
+        ". .a",
+        "a/b:c#d^e[f]g|h\\i",
+        "\u{202E}거꾸로\n둘째 줄",
+        "\u{1112}\u{1161}\u{11AB}글",
+    ]
+    .map(str::to_owned)
+    .into();
+    texts.extend(["가", "a", "🙂", "\u{1112}\u{1161}"].map(|text| text.repeat(400)));
+    let mut rng = Rng::from_seed(7);
+    texts.extend((0..2000).map(|_| {
+        let chars = (0..rng.next_u64() % 90).map(|_| {
+            let bound = if rng.next_u64().is_multiple_of(2) {
+                0x80
+            } else {
+                0x1_1000
+            };
+            char::from_u32((rng.next_u64() % bound) as u32).unwrap_or(' ')
+        });
+        chars.collect()
+    }));
+    for text in texts {
+        for suffix in ["", " (충돌)"] {
+            let title = title_from(&text, suffix);
+            assert_eq!(clean_title(&title).unwrap(), title, "{text:?}");
+            assert!(title.ends_with(suffix));
+        }
+    }
+    assert_eq!(title_from("회의: 1/2", " (충돌)"), "회의  1 2 (충돌)");
+}

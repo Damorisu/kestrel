@@ -39,7 +39,7 @@
   - `Dir::open(path: &Path)`: 절대 경로만 받는다. `O_RDONLY|O_DIRECTORY|O_CLOEXEC`로 연다. 루트까지의 링크는 따른다(사용자가 고른 신뢰 경로).
   - 상대 경로 `rel: &Path`의 규칙. 하나라도 어기면 `Invalid`다.
     - 비어 있지 않고 `/`로 시작하거나 끝나지 않는다.
-    - 성분마다 비어 있지 않고 `.`·`..`가 아니며 NUL이 없고 255바이트 이하다.
+    - 성분마다 비어 있지 않고 `.`·`..`가 아니며 NUL이 없다. 이름의 길이는 파일 시스템이 판정한다(APFS는 UTF-16 255단위라 한글 이름은 765바이트까지 있다).
     - 전체 1,023바이트 이하, 성분 64개 이하다.
   - 해석
     - 여러 성분은 `openat(…, O_NOFOLLOW_ANY)`로 한 번에 열어 중간 링크까지 거부한다.
@@ -49,6 +49,7 @@
   - `open_file(&self, rel) -> Result<File>`
     - `O_RDONLY|O_NOFOLLOW_ANY|O_CLOEXEC|O_NONBLOCK`로 연다.
     - 연 fd를 `fstat`해 일반 파일이 아니면 `Invalid`다.
+  - `open_writable(&self, rel) -> Result<File>`: `open_file`과 같고 `O_RDWR`로 연다(만들지 않는다).
   - `create_file(&self, rel) -> Result<File>`: `O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW_ANY|O_CLOEXEC`, 권한 0600.
   - `open_or_create(&self, rel) -> Result<File>`
     - `O_RDWR|O_CREAT|O_NOFOLLOW_ANY|O_CLOEXEC|O_NONBLOCK`, 권한 0600.
@@ -64,15 +65,19 @@
     - `mode`는 권한 비트(`0o7777`)이고, `modified`는 (초, 나노초)다.
     - `kind`는 `File`·`Dir`·`Symlink`·`Other`다.
   - `entries(&self) -> Result<Vec<Entry>>`
-    - `openat(self, ".", O_RDONLY|O_DIRECTORY|O_CLOEXEC)`로 새로 연 fd(읽기 위치를 따로 갖는다)로 `fdopendir` → `readdir` → `closedir`. `readdir` 전에 errno를 0으로 두고, `NULL`이면 errno로 끝과 오류를 가린다.
-    - `.`·`..`를 빼고 `Entry { name: OsString, kind }`를 이름 바이트순으로 돌려준다. `DT_UNKNOWN`이면 `fstatat(AT_SYMLINK_NOFOLLOW)`으로 종류를 구한다.
+    - `openat(self, ".", O_RDONLY|O_DIRECTORY|O_CLOEXEC)`로 새로 연 fd(읽기 위치를 따로 갖는다)에 `getattrlistbulk`를 0이 나올 때까지 부른다.
+    - `.`·`..`를 빼고 `Entry { name: OsString, kind }`를 이름 바이트순으로 돌려준다. 종류를 알 수 없는 항목은 `Other`다.
+    - 묶음 안의 기록은 길이(4바이트), 돌려준 속성(20), 오류(4, 있을 때만), 이름의 위치와 길이(8), 종류(4) 순서이고, 읽을 때마다 기록의 길이 안인지 확인한다. 어긋나면 `Invalid`다.
+    - APFS는 풀어쓰면 255단위를 넘는 이름(완성형 한글 85자부터)에서 묶음이 끝나면 남은 항목이 있어도 0을 돌려준다. `readdir`도 같다. 그래서 자리가 모자라 끝난 묶음 바로 뒤의 0은 믿지 않고, 버퍼를 32 KiB에서 8배씩(128 MiB까지) 키워 처음부터 다시 읽는다.
+    - 같은 폴더에서 이름의 22비트 해시가 겹치는 둘 가운데 하나가 255단위를 넘으면 그 자리에서 목록이 끝난다. 어느 API로도 피할 수 없어 한계로 남긴다. 항목이 1,000개인 폴더에서 긴 이름 하나당 약 0.02%다.
     - 항목이 100,000개를 넘으면 `Limit`다.
   - `sync(&self)`: `fsync`.
+- `fs::copy_metadata(from: &File, to: &File) -> Result<()>`: `fcopyfile(…, NULL, COPYFILE_METADATA)`로 권한·ACL·확장 속성·시각을 옮긴다.
 - 완료 조건
-  1. ABI 대조가 ①이 쓰는 구조체(`stat`·`tm`·`timespec`·`dirent`)와 상수를 모두 확인한다.
-  2. 경로 규칙: 빈 문자열, `/a`, `a/`, `a//b`, `.`, `..`, `a/../b`, NUL, 256바이트 성분, 1,024바이트 경로, 65 성분이 모두 `Invalid`다.
+  1. ABI 대조가 ①이 쓰는 구조체(`stat`·`tm`·`timespec`·`attrlist`)와 상수를 모두 확인한다.
+  2. 경로 규칙: 빈 문자열, `/a`, `a/`, `a//b`, `.`, `..`, `a/../b`, NUL, 1,024바이트 경로, 65 성분이 모두 `Invalid`다. 한글 255자 이름은 만들고 열고 목록에서 볼 수 있다.
   3. 상대 경로의 링크: 중간 성분이 링크면 모든 호출이 실패한다. 마지막 성분이 링크면 위 해석 규칙대로 실패하거나 링크 자신만 다룬다. 어느 경우에도 링크가 가리키는 루트 밖은 읽히거나 바뀌지 않는다.
-  3a. `entries`를 같은 `Dir`에서 두 번, 두 스레드에서 함께 불러도 같은 목록이다.
+  3a. `entries`를 같은 `Dir`에서 두 번, 두 스레드에서 함께 불러도 같은 목록이다. 긴 한글 이름 100개를 섞은 700개가 하나도 빠지지 않는다.
   4. 경로 교체 경쟁: 다른 스레드가 루트 안 폴더를 루트 밖을 가리키는 링크와 계속 맞바꾸는 동안 `open_file`·`create_file`을 수천 번 불러도 루트 밖 파일을 읽거나 만들지 않는다.
   5. umask 022에서 만든 파일은 0600, 폴더는 0700이다.
   6. `rename_new`는 대상이 있으면 `EEXIST`이고, `rename`은 대상을 바꾼다.
@@ -220,6 +225,7 @@
 
 - `Main::get() -> Result<Main>`은 pthread_main_np가 1일 때만 성공한다. 필드는 비공개이고 Main과 모든 AppKit 핸들은 Send·Sync가 아니다. 아래 AppKit 함수는 &Main을 받고 풀 안에서만 실행한다. 해제도 메인에서 풀 안에 둔다.
 - `dispatch(f: impl FnOnce(&Main) + Send + 'static) -> Result<()>`은 대기 1,024개까지다. dispatch_async_f에 _dispatch_main_q의 주소를 주고 콜백이 소유 상태를 한 번 회수한다. 동기 대기하지 않는다.
+- `later(&Main, Duration, impl FnOnce(&Main) + 'static) -> Result<()>`은 `dispatch_time(0, 나노초)`와 `dispatch_after_f`로 메인 큐에 한 번 예약한다. 메인 스레드 전용이라 `Send`가 필요 없으며 1시간 초과는 `Invalid("delay")`, 대기 1,024개 한도는 `dispatch`와 공유한다.
 - 큐 콜백이 작업 소유권을 회수하면 대기 수에서 빼므로 실행 중에도 빈 자리에 새 작업을 예약할 수 있다.
 - 클래스 등록은 고정된 이름마다 OnceLock으로 직렬화한다. 할당 뒤 ivar(포인터 정렬 지수 3)·메서드·프로토콜 성공을 확인하고 등록한다. 실패한 미등록 쌍은 폐기한다. dealloc은 슬롯을 먼저 비우고 상태를 한 번 해제한 뒤 super에 넘긴다.
 - 모든 IMP와 큐 콜백은 `extern "C"`다. 본문 전체를 catch_unwind로 감싸고 패닉이면 고정 사건명만 기록하고 abort한다. 기본 패닉 출력에도 입력값을 남기지 않는다. 외래 예외를 복구하지 않고 경계에서 종료한다. 재진입 가능한 호출 전에는 가변 대여와 잠금을 푼다.
@@ -242,7 +248,7 @@
 
 ### ⑤ 글꼴·조판·커서
 
-- `Font::new(face: Face, pt: f64) -> Result<Self>`, `Font::metrics(&self) -> Result<Metrics>`, `Line::new(&Font, &str) -> Result<Line>`, `Line::metrics(&self) -> Result<Metrics>`. 시스템·강조·고정폭, 1~256pt, 줄 64 KiB까지다. Metrics는 폭·상승·하강·행간이며 글꼴 폭은 0이다.
+- `Font::new(face: Face, pt: f64) -> Result<Self>`, `Font::metrics(&self) -> Result<Metrics>`, `Line::new(&Font, &str) -> Result<Line>`, `Line::metrics(&self) -> Result<Metrics>`. 시스템·강조·기울임(Slanted, 시스템 글꼴에 `c = 0.2` 기울임 행렬 적용, 줄 높이 동일)·고정폭, 1~256pt, 줄 64 KiB까지다. Metrics는 폭·상승·하강·행간이며 글꼴 폭은 0이다.
 - 유한 CTTypesetter를 써서 전체 줄을 만든다. 무제한 옵션은 끈다. NULL은 Framework다. 글꼴과 문맥 전경색 속성을 유지한다. `Line::offset(&self, unit: usize) -> Result<f64>`, `index(&self, x: f64) -> Result<Option<usize>>`는 UTF-16 기준이다. 범위 밖·대리 쌍 내부 입력을 거부하고 kCFNotFound(-1)는 None이다.
 - `Canvas::text(&mut self, &Line, Point, Rgba) -> Result<()>`는 기준선마다 글 행렬 (1,0,0,-1,x,y)을 설정한다. 경로·글 위치·행렬은 그래픽 상태 복원에 의존하지 않는다.
 - 1~256pt 밖·비유한 글꼴 크기와 비유한 좌표는 호출 전에 Invalid, 65,536바이트 초과는 CF 호출 전에 Limit이며, 비유한·음수 지표, 비유한 오프셋, 범위 밖 인덱스 반환은 Framework다.
@@ -278,4 +284,5 @@
 - 종료·숨기기·최소화·창 닫기는 응답자 체인의 표준 동작이다. 전체 선택·복사·잘라내기·붙여넣기와 자체 동작은 1 이상의 명령 번호를 `Delegate::command(&self, &Main, u16)`로 전달한다. 메뉴 항목이 아닌 것이 보낸 동작은 전달하지 않는다. 활성 상태는 메뉴에 저장하지 않고 필요할 때마다 `Delegate::enabled(&self, &Main, u16)`로 묻는다(기본은 비활성).
 - AppKit이 스스로 더하는 표준 항목(모두 닫기, 받아쓰기, 이모지 및 기호 등)은 그대로 둔다. 이 항목으로 들어오는 글도 입력기 요청으로 와서 ⑪의 한도와 편집 상태의 검사를 거친다.
 - `paste(&Main) -> Result<Option<String>>`, `copy(&Main, &str) -> Result<()>`. 일반 보드의 NSPasteboardTypeString 전역 값만 쓴다. 평문 부재는 None, 변환·쓰기 실패는 오류다. 사용자 입력의 복사·잘라내기는 원문을 전달한다. 진단에 글을 남기지 않는다. ③의 4 MiB 한도를 적용하고 변환을 마친 뒤 clearContents와 setString을 호출한다.
+- `choose_folder(&Main, prompt: &str) -> Result<Option<PathBuf>>`. `NSOpenPanel`로 단일 폴더를 고르며 `runModal`이 1일 때만 파일 URL의 절대 경로(NUL 없음, 1,023바이트 이하)를 돌려주고 취소는 None, 위반은 `Invalid("folder")`다.
 - 완료 조건은 Shift 마스크 구별, nil 제목 전달 0회, 중복 명령 거부, 합성 보드의 평문 부재·한도 양쪽·쓰기 실패다. 일반 시험은 실제 보드를 바꾸지 않는다.

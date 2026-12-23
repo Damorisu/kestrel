@@ -6,7 +6,7 @@
 ## ⑨ 공용 그리기·PNG 렌더
 
 - `Renderer::new() -> Result<Self>`, `draw(&mut self, &mut Canvas<'_>, &DisplayList, scale: f64) -> Result<()>`, `png(&mut self, &DisplayList, scale: u8) -> Result<Vec<u8>>`. Canvas는 sys의 빌린 대상이다. 목록에서 논리 크기를 읽는다. PNG는 정수 200~4096pt, 배율 1·2, 화소 합 40,000,000까지다. 생성 전에 검사한다.
-- `CoreMeasure::new() -> Result<Self>`는 ui의 Measure를 구현한다. 글꼴은 CTFont의 System·EmphasizedSystem·UserFixedPitch를 쓴다. 한글 대체는 Core Text에 맡긴다. 줄 높이는 기준 글꼴 상승·하강·행간 합의 1.25배를 올림한다. 섞인 글의 실제 행간으로 행 위치를 바꾸지 않는다.
+- `CoreMeasure::new() -> Result<Self>`는 ui의 Measure를 구현한다. 글꼴은 CTFont의 System·EmphasizedSystem·기울인 System(Slanted)·UserFixedPitch를 쓴다. 한글 대체는 Core Text에 맡긴다. 줄 높이는 기준 글꼴 상승·하강·행간 합의 1.25배를 올림한다. 섞인 글의 실제 행간으로 행 위치를 바꾸지 않는다.
 - x는 문자소 경계를 확인하고 utf16::from_utf8_offset으로 바꿔 Line에 묻는다. hit는 Line의 UTF-16 결과를 to_utf8_offset으로 바꾸고 내부 위치라면 양쪽 문자소 경계의 x를 비교한다. 대리 쌍 내부는 이 조회에 한해 to_utf8_offset_floor로 앞 경계를 찾는다. 빈 줄은 0, 비어 있지 않은 줄의 조회 실패는 Measure 오류다.
 - 글꼴·크기·글이 같은 줄은 프레임 안에서 재사용한다. 최대 512줄·글 합 4 MiB, 오래 쓰지 않은 순으로 비운다. 조판 거부는 창에서 ‘표시할 수 없는 글’로 한 번 대체하고 편집을 막는다. 대체도 실패하거나 PNG를 만드는 중이면 오류다. 목록 한도 초과에는 대체하지 않는다.
 - 창은 이미 뒤집힌 pt 문맥을 빌린다. PNG는 sys ④ 비트맵에서 Canvas를 얻어 **같은 draw**를 부른 뒤 ⑥으로 인코딩한다. 창에서 배율이나 y 반전을 다시 적용하지 않는다. 첫 명령은 불투명 전체 배경이다. 명령 순서를 보존하며 클립은 저장·복원하고 글 행렬은 줄마다 재설정한다. 1화소 선은 폭 1/scale, 중심은 화소 중앙에 둔다.
@@ -22,13 +22,15 @@
 - 메인에서 Main 획득과 풀 생성을 마친 뒤 sharedApplication, 필요하면 Regular 설정, 대리자 설치, run 순이다. 시작 통지에서 창 하나와 flipped 뷰를 만들고 첫 응답자·키 창을 확인한 뒤 activate한다. 앱·창·뷰는 강한 참조 순환을 만들지 않는다.
 - effectiveAppearance에서 Aqua·DarkAqua를 판정한다. viewDidChangeEffectiveAppearance와 viewDidChangeBackingProperties, 크기 변경 때 외관·배율·영역을 갱신하고 캐시를 비운 뒤 setNeedsDisplay를 요청한다. 부분 갱신도 전체 콘텐츠 크기로 배치한다.
 - 마지막 창을 닫으면 종료한다. applicationWillTerminate에서 새 작업을 막고 대리자 연결·보류 작업을 정리한다. terminate가 main으로 돌아온다고 가정하지 않는다. 화면 밖 실행은 앱·창·사건 고리를 만들지 않는다.
+- Client의 `requested(&mut self) -> Option<u16>`(기본 None)는 사건을 처리한 뒤마다 한 번 묻는다. 번호가 있으면 콜백이 끝난 다음 차례에 메뉴에서 고른 것과 같은 길로 한 번 실행한다. 팔레트의 ‘볼트 열기’처럼 창이 처리하는 명령을 화면 안에서 고를 때 쓴다. 예약하지 못하면 `rejected`로 알린다.
+- Client의 `wake`·`tick`·`folder`·`closing` 기본 메서드를 제공한다. 시작·사건·명령·폴더·`tick` 뒤마다 걸린 시계가 없을 때만 `later`를 하나까지 걸며, `tick`이 `Ok(false)`가 아니면 다시 그린다. 종료 시 클라이언트를 놓기 전에 `closing`을 한 번 부른다.
 - 경계: 초기·최소 크기가 0 이하이거나 초기 크기가 최소보다 작으면 Invalid이며, `frame`이 넘긴 크기와 다른 목록을 돌려주면 Invalid로 실패 처리한다. `frame`이나 그리기가 실패했을 때 앞서 성공한 목록이 있으면 그것을 다시 그리고, 첫 성공 전 실패나 창 생성·제목·표시 실패는 오류를 보관하고 `stop`으로 고리를 멈춰 `run`이 그 오류를 돌려준다. 중복 시작·종료 통지와 종료 뒤의 변경·그리기는 무시한다.
 - 완료 조건은 가짜 대리자에서 시작·종료 각 1회, 반복 draw에 상태 변화 없음, 배율 변경 후 같은 pt 배치와 새 선 폭, 실패한 시작의 오류 전달이다. 실창 활성화·닫기는 ⑭에서 확인한다.
 
 ## ⑬ 사건 변환·한글 IME
 
-- Client에 더하는 메서드는 `event`(기본 Ok(false)), `editor`(기본 None), `rejected(&mut self, &Error)`(기본은 아무것도 하지 않음)다. 입력기가 보낸 변경을 거부하면 상태를 그대로 두고 이유를 `rejected`로 알린 뒤 다시 그린다. 상태 막대 표시는 ㉖에서 한다. 잘못된 조회는 알리지 않는다. `EditorSnapshot::new(&EditState, Font, Rect, f64, f64) -> Result<Self>`는 입력 영역·기준선·가로 이동을 뷰 좌표로 받는다.
-- Ime는 뷰 좌표만 쓴다. 창이 요청 전에 from_screen, 응답 뒤에 to_screen을 적용한다. 편집 이외의 확정·취소·탭·상하·쪽 이동 명령은 Event::Key 누름 한 건이다.
+- Client에 더하는 메서드는 `event`(기본 Ok(false)), `editor`(기본 None), `rejected(&mut self, &Error)`(기본은 아무것도 하지 않음)다. 입력기가 보낸 변경을 거부하면 상태를 그대로 두고 이유를 `rejected`로 알린 뒤 다시 그린다. 상태 막대 표시는 ㉖에서 한다. 잘못된 조회는 알리지 않는다. `EditorSnapshot::new(&EditState, Font, Rect, f64, f64) -> Result<Self>`는 입력 영역·기준선·가로 이동을 뷰 좌표로 받는다. `EditorSnapshot::lines(self)`는 여러 줄 편집기에서 `Insert`의 한 줄 미리 적용을 생략하되 범위·`Mark` 확인은 유지한다.
+- Ime는 뷰 좌표만 쓴다. 창이 요청 전에 from_screen, 응답 뒤에 to_screen을 적용한다. 편집 이외의 확정·취소·탭·상하·쪽 이동(선택 확장 포함) 명령은 Event::Key 누름 한 건이며, 줄·문서·단어 이동과 삭제·전체 선택은 `Edit::{Move,DeleteTo,SelectAll}`로 바꾼다.
 - 부분 문자열은 끝만 글 길이로 자르고 넘침이나 문자소 내부 경계는 nil이다. 알 수 없는 스크롤 단계, 글자가 없는 키와 기능 키(U+F700~F8FF)는 사건을 전달하지 않고 상위로 넘긴다.
 
 - `translate(NativeEvent) -> Result<Option<Event>>`, `Ime::handle(&EditorSnapshot, InputRequest, &dyn Measure) -> Result<(InputReply, Option<Event>)>`. EditorSnapshot은 현재 글·선택·조합·글꼴·뷰 안 입력 영역·기준선·가로 이동량의 불변 사본이다. 변경 요청은 검증한 Event::Edit로 만들어 Client에 한 번 전달한 뒤 다음 조회 전에 사본을 갱신한다. sys에는 결과 값만 돌려준다.
@@ -49,7 +51,7 @@
 | firstRectForCharacterRange:actualRange: | 시작점 x에서 가로 이동량을 빼고 입력 원점을 더한다. 폭 1pt·행 높이의 커서 사각형을 뷰→창→화면으로 바꾸고 실제 범위는 시작점 길이 0이다 |
 | characterIndexForPoint: | 화면→창→뷰 역변환 뒤 hit 결과를 UTF-16으로 돌려준다. 입력 영역 밖은 NSNotFound다 |
 
-- 초점 입력이 없거나 조회가 불가능하면 범위는 (NSNotFound, 0), 사각형은 영, 글은 nil이다. actualRange가 있으면 실제 결과 또는 미발견을 쓴다. 클릭·초점 이동 시 조합을 확정하고 discardMarkedText로 맞춘다. 창이 키 창에서 물러날 때도 같다. NativeEvent::Focus는 Event::Focus로 바꾸어 Client에 전달한다. 스크롤·창 이동 뒤 invalidateCharacterCoordinates를 부른다.
+- 초점 입력이 없거나 조회가 불가능하면 범위는 (NSNotFound, 0), 사각형은 영, 글은 nil이다. actualRange가 있으면 실제 결과 또는 미발견을 쓴다. 조합 표시가 있으면 클릭·초점 이동 시 조합을 확정하고 discardMarkedText로 맞춘다. 조합 표시 없이 앞 글자를 바꿔 넣는 두벌식은 키마다 선택 범위를 다시 물으므로 알리지 않는다. 창이 키 창에서 물러날 때도 같다. NativeEvent::Focus는 Event::Focus로 바꾸어 Client에 전달한다. 스크롤·창 이동 뒤 invalidateCharacterCoordinates를 부른다.
 - 완료 조건
   1. 합성 사건으로 버튼·수정 키·클릭 수·휠 한 칸·정밀 0.5pt·관성 종료가 보존된다. 알 수 없는 사건은 None이다.
   2. 비BMP 뒤 한글을 두 번 갱신하고 확정해 중복 삽입이 없다. 명시 교체가 조합보다 우선한다. NSNotFound와 kCFNotFound를 구분하고 잘못된 범위에서 상태는 불변이다.
@@ -59,9 +61,9 @@
 
 - Client에 더하는 메서드는 `bindings(&self) -> Vec<Binding>`(기본 빈 목록), `command(&mut self, u16, &dyn Measure) -> Result<()>`(기본 아무것도 하지 않음), `copied(&self) -> Option<String>`(기본은 편집 중인 글의 선택, 선택이 비면 None)다. Binding은 명령 번호·메뉴·제목·키·수정 키·활성 여부다. `app.md`의 표에서 메뉴와 키를 함께 만든다.
 - 앱을 시작할 때 Binding 목록으로 메뉴를 한 번 만든다. 키와 수정 키가 같은 항목이 둘이면 Invalid다. Shift는 수정 키로 적는다. 키 조합은 AppKit이 keyDown 전에 메뉴에서 처리하므로 창은 keyDown에서 다시 찾지 않는다. Caps Lock은 AppKit이 비교에서 뺀다.
-- 종료·숨기기·최소화·닫기·전체 선택·복사·잘라내기·붙여넣기의 번호는 `Binding::QUIT` 등으로 정해 둔다. 앞의 넷은 AppKit이 처리하고 뒤의 넷은 창이 처리한다. 나머지 번호는 Client::command로 한 번 보낸다. 활성 여부는 메뉴를 열거나 키를 누를 때마다 bindings에서 다시 읽고, 등록하지 않았거나 비활성인 번호는 실행하지 않는다.
+- 종료·숨기기·최소화·닫기·전체 선택·복사·잘라내기·붙여넣기·폴더 열기(`OPEN_FOLDER`)의 번호는 `Binding::QUIT` 등으로 정해 둔다. 앞의 넷은 AppKit이 처리하고 뒤의 다섯은 창이 처리한다. 나머지 번호는 Client::command로 한 번 보낸다. 활성 여부는 메뉴를 열거나 키를 누를 때마다 bindings에서 다시 읽고, 등록하지 않았거나 비활성인 번호는 실행하지 않는다. `OPEN_FOLDER`는 대여를 푼 채 `choose_folder(main, "볼트 열기")`를 불러 취소·종료를 무시하고 실패는 `rejected`, 선택 경로는 `folder` 뒤 다시 그린다.
 - 명령을 실행하기 전에 조합을 확정한다. 명령이 실패하면 이유를 `rejected`로 알리고 다시 그린다.
-- 붙여넣기는 명령을 받았을 때만 평문을 읽는다. 4 MiB를 넘으면 Limit이고, 글이 없거나 변환 결과가 비면 아무것도 하지 않는다. ui ㉒의 single_line으로 바꾼 글을 입력기 확정과 같은 길로 Insert 한 건으로 보낸다. 거부하면 상태를 유지하고 이유를 알린다.
+- 붙여넣기는 명령을 받았을 때만 평문을 읽는다. 4 MiB를 넘으면 Limit이고, 글이 없거나 변환 결과가 비면 아무것도 하지 않는다. 한 줄 편집기는 ui ㉒의 single_line으로 바꾼 글을, 여러 줄 편집기는 원문 그대로를 입력기 확정과 같은 길로 Insert 한 건으로 보낸다. 거부하면 상태를 유지하고 이유를 알린다.
 - 복사는 copied의 글을 그대로 쓴다. 잘라내기는 쓰기에 성공한 뒤에만 선택을 지운다. M2의 복사와 잘라내기는 사용자가 입력한 원문과 고정 명령 이름만 다룬다. 에이전트·노트에서 온 글의 비밀값은 M6부터 T-11에 따라 가린다. 입력 글은 진단에 남기지 않는다.
 - Shift와 함께 누른 줄 처음·끝 이동은 그곳까지 선택을 넓힌다.
 - 완료 조건은 명령 1회 실행, 비활성·미등록 무시, 조합 확정 뒤 실행, 메뉴 항목의 키와 Shift 구분, 중복 키 거부, 빈 보드·접근 실패·4 MiB 경계·입력 한도 초과·줄바꿈·탭 변환, 제어·방향 제어 문자 거부, 합성 선택 원문과 보드의 일치, 잘라내기 실패 시 선택 보존, 진단에 원문 0건이다. 일반 시험은 실제 보드를 바꾸지 않는다. 메뉴와 키의 실제 연결은 ㉖의 실창에서 확인한다.

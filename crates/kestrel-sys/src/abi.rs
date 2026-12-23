@@ -20,8 +20,6 @@ impl<const N: usize> Buffer<N> {
 pub type Stat = Buffer<144>;
 pub type Tm = Buffer<56>;
 pub type Timespec = Buffer<16>;
-#[cfg(test)]
-pub type Dirent = Buffer<1048>;
 pub const O_RDONLY: i32 = 0;
 pub const O_WRONLY: i32 = 1;
 pub const O_RDWR: i32 = 2;
@@ -37,15 +35,20 @@ pub const AT_REMOVEDIR: i32 = 128;
 pub const EINTR: i32 = 4;
 pub const ENOTSUP: i32 = 45;
 pub const RENAME_EXCL: u32 = 4;
+pub const COPYFILE_METADATA: u32 = 7;
 pub const CLOCK_MONOTONIC_RAW: u32 = 4;
 pub const S_IFMT: u16 = 0xf000;
 pub const S_IFREG: u16 = 0x8000;
 pub const S_IFDIR: u16 = 0x4000;
 pub const S_IFLNK: u16 = 0xa000;
-pub const DT_UNKNOWN: u8 = 0;
-pub const DT_DIR: u8 = 4;
-pub const DT_REG: u8 = 8;
-pub const DT_LNK: u8 = 10;
+pub const ATTR_BIT_MAP_COUNT: u16 = 5;
+pub const ATTR_CMN_NAME: u32 = 1;
+pub const ATTR_CMN_OBJTYPE: u32 = 8;
+pub const ATTR_CMN_ERROR: u32 = 0x2000_0000;
+pub const ATTR_CMN_RETURNED_ATTRS: u32 = 0x8000_0000;
+pub const VREG: u32 = 1;
+pub const VDIR: u32 = 2;
+pub const VLNK: u32 = 5;
 pub const DEV: usize = 0;
 pub const MODE: usize = 4;
 pub const INO: usize = 8;
@@ -55,8 +58,6 @@ pub const SIZE: usize = 96;
 pub const GMTOFF: usize = 40;
 pub const SEC: usize = 0;
 pub const NSEC: usize = 8;
-pub const TYPE: usize = 20;
-pub const NAME: usize = 21;
 pub type Handle = *mut std::ffi::c_void;
 pub const POSIX_SPAWN_SETPGROUP: i16 = 2;
 pub const POSIX_SPAWN_SETSIGDEF: i16 = 4;
@@ -91,6 +92,13 @@ pub struct PollFd {
     pub fd: i32,
     pub events: i16,
     pub revents: i16,
+}
+#[repr(C)]
+pub struct AttrList {
+    pub count: u16,
+    pub reserved: u16,
+    pub common: u32,
+    pub others: [u32; 4],
 }
 #[repr(C)]
 pub struct SigAction {

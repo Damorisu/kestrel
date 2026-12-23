@@ -1,11 +1,16 @@
 mod commands;
 mod flow;
+mod notes;
 mod paint;
 mod regions;
 #[cfg(test)]
 mod tests;
 
-use commands::{GO_BODY, GO_TOOLBAR, OPEN_PALETTE, SHOW_FLOW, TOGGLE_CONTEXT, TOGGLE_SIDEBAR};
+use crate::args::View;
+use crate::note::Notes;
+use commands::{
+    GO_BODY, GO_TOOLBAR, OPEN_PALETTE, SHOW_FLOW, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR,
+};
 use flow::FlowView;
 use kestrel_macos::{Binding, Client, EditorSnapshot, Error, Result};
 use kestrel_ui::{
@@ -15,10 +20,14 @@ use kestrel_ui::{
 };
 use regions::{Area, Panes, Regions, regions};
 use std::cell::Cell;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 const FONT_PT: f64 = 13.0;
 const FLOW_TAB: Id = Id(1);
 const START_TAB: Id = Id(2);
+const START_TITLE: &str = "시작";
+const MAX_FOUND: usize = 200;
 const FOCUS_ORDER: [Area; 9] = [
     Area::SidebarButton,
     Area::PaletteButton,
@@ -34,28 +43,26 @@ const OVERLAY: [Area; 3] = [Area::Scrim, Area::Field, Area::Results];
 
 struct Palette {
     field: Field,
+    all: Vec<Row>,
     results: Tree,
     rows: usize,
-    flow: bool,
 }
 
 impl Palette {
-    fn new(flow: bool) -> kestrel_ui::Result<Self> {
+    fn new(all: Vec<Row>) -> kestrel_ui::Result<Self> {
         let mut palette = Self {
             field: Field::new(Area::Field.id(), EditState::default()),
+            all,
             results: Tree::new(&[])?,
             rows: 0,
-            flow,
         };
         palette.search()?;
         Ok(palette)
     }
 
     fn search(&mut self) -> kestrel_ui::Result<()> {
-        let rows = search(
-            &commands::palette_rows(self.flow),
-            self.field.state().text(),
-        );
+        let mut rows = search(&self.all, self.field.state().text());
+        rows.truncate(MAX_FOUND);
         self.results = Tree::new(&rows)?;
         self.rows = rows.len();
         Ok(())
@@ -70,18 +77,26 @@ pub(crate) struct Shell {
     context_button: Button,
     tree: Tree,
     tabs: Tabs,
+    start: bool,
     flow: Option<FlowView>,
+    notes: Option<Notes>,
+    outline: Tree,
+    outlined: Option<(Id, u64)>,
+    pending: Option<String>,
+    page: Rect,
+    home: Option<PathBuf>,
     palette: Option<Palette>,
     focus: Area,
     active: bool,
     capture: Capture,
-    notice: Option<&'static str>,
+    notice: Option<String>,
+    requested: Option<u16>,
     size: Cell<Option<Size>>,
     editor: Cell<Option<FieldView>>,
 }
 
 fn empty_rows() -> Vec<Row> {
-    let titles = ["프로젝트", "프로젝트 없음", "볼트", "볼트 없음"];
+    let titles = ["프로젝트", "프로젝트 없음"];
     let row = |(id, title): (u64, &str)| Row {
         id: Id(id),
         depth: 0,
@@ -91,38 +106,87 @@ fn empty_rows() -> Vec<Row> {
     (1..).zip(titles).map(row).collect()
 }
 
+fn first_tabs(demo: bool) -> kestrel_ui::Result<Tabs> {
+    let tabs = [(FLOW_TAB, "흐름"), (START_TAB, START_TITLE)];
+    let tabs = tabs.map(|(id, title)| (id, title.to_owned()));
+    Tabs::new(tabs.get(usize::from(!demo)..).unwrap_or_default())
+}
+
 impl Shell {
-    pub(crate) fn new(demo: bool, palette: bool) -> kestrel_ui::Result<Self> {
+    pub(crate) fn new(demo: bool) -> kestrel_ui::Result<Self> {
         let font = Font::new(Face::System, FONT_PT)?;
         let button = |area: Area, text| Ok(Button::new(area.id(), Label::new(text, font)?, true));
         let flow = demo.then(|| FlowView::new(&flow::DEMO)).transpose()?;
-        let (rows, tabs) = if demo {
-            let tabs = vec![
-                (FLOW_TAB, "흐름".to_owned()),
-                (START_TAB, "시작".to_owned()),
-            ];
-            (flow::sidebar_rows(), tabs)
-        } else {
-            (empty_rows(), vec![(START_TAB, "시작".to_owned())])
-        };
-        let tree = Tree::new(&rows)?;
-        Ok(Self {
+        let notes = demo.then(Notes::demo).transpose();
+        let notes = notes.map_err(|_| kestrel_ui::Error::Invalid("demo notes"))?;
+        let mut shell = Self {
             demo,
             panes: Panes::new()?,
             sidebar_button: button(Area::SidebarButton, "사이드바")?,
             palette_button: button(Area::PaletteButton, "명령 팔레트")?,
             context_button: button(Area::ContextButton, "맥락")?,
-            focus: tree.selected().map_or(Area::Tabs, |_| Area::Tree),
-            tree,
-            tabs: Tabs::new(&tabs)?,
+            focus: Area::Tabs,
+            tree: Tree::new(&[])?,
+            tabs: first_tabs(demo)?,
+            start: true,
             flow,
-            palette: palette.then(|| Palette::new(demo)).transpose()?,
+            notes,
+            outline: Tree::new(&[])?,
+            outlined: None,
+            pending: None,
+            page: Rect::ZERO,
+            home: None,
+            palette: None,
             active: false,
             capture: Capture::default(),
             notice: None,
+            requested: None,
             size: Cell::new(None),
             editor: Cell::new(None),
-        })
+        };
+        let mut rows = shell.project_rows();
+        rows.extend(shell.vault_rows());
+        shell.tree = Tree::new(&rows)?;
+        if shell.tree.selected().is_some() {
+            shell.focus = Area::Tree;
+        }
+        Ok(shell)
+    }
+
+    pub(crate) fn at_home(mut self, home: PathBuf) -> kestrel_ui::Result<Self> {
+        if let Some(vault) = crate::state::last_vault(&home) {
+            self.open_vault(&vault)?;
+        }
+        if crate::state::has_unsaved(&home) {
+            self.notice = Some("저장하지 못했던 글이 ~/.kestrel/app/unsaved에 있습니다".to_owned());
+        }
+        self.home = Some(home);
+        Ok(self)
+    }
+
+    pub(crate) fn present(&mut self, view: View, measure: &dyn Measure) -> kestrel_ui::Result<()> {
+        match view {
+            View::Shell => Ok(()),
+            View::Palette => self.show_palette(true, measure),
+            View::Note | View::Edit => {
+                let notes = self.notes.as_ref();
+                if let Some(id) = notes.and_then(|notes| notes.find(flow::DEMO_NOTE)) {
+                    self.open_note(id, measure)?;
+                }
+                if view == View::Edit {
+                    self.run(commands::READ_OR_EDIT, measure)?;
+                }
+                self.list_headings(measure)
+            }
+        }
+    }
+
+    fn project_rows(&self) -> Vec<Row> {
+        if self.demo {
+            flow::sidebar_rows()
+        } else {
+            empty_rows()
+        }
     }
 
     fn widget(&mut self, area: Area) -> Option<&mut dyn Widget> {
@@ -133,8 +197,13 @@ impl Shell {
             Area::Tree => &mut self.tree,
             Area::SidebarBar => &mut self.panes.sidebar,
             Area::Tabs => &mut self.tabs,
+            Area::Page if self.note().is_some() => {
+                let note = self.note_mut().filter(|note| !note.reading)?;
+                &mut note.editor
+            }
             Area::Page => &mut self.flow.as_mut()?.flow,
             Area::ContextBar => &mut self.panes.context,
+            Area::Records if self.note().is_some() => &mut self.outline,
             Area::Records => &mut self.flow.as_mut()?.records,
             Area::Field => &mut self.palette.as_mut()?.field,
             Area::Results => &mut self.palette.as_mut()?.results,
@@ -150,16 +219,19 @@ impl Shell {
 
     fn regions(&self, panes: &Panes, size: Size) -> kestrel_ui::Result<Regions> {
         let rows = self.palette.as_ref().map(|palette| palette.rows);
-        let summary = self
-            .open_flow()
-            .map(|view| paint::summary_height(&view.summary));
+        let summary = self.about().as_ref().map(paint::summary_height);
         regions(panes, rows, summary, size)
+    }
+
+    fn has_page(&self) -> bool {
+        self.note().is_some() || self.open_flow().is_some()
     }
 
     fn arrange(&mut self, size: Size, measure: &dyn Measure) -> kestrel_ui::Result<Regions> {
         self.panes.fit(size.w())?;
+        self.settle(size, measure)?;
         let regions = self.regions(&self.panes, size)?;
-        let closed = self.focus == Area::Page && self.open_flow().is_none();
+        let closed = self.focus == Area::Page && !self.has_page();
         if closed || !regions.shows(self.focus) {
             self.move_focus(Area::Tabs, measure)?;
         }
@@ -176,7 +248,7 @@ impl Shell {
             id: area.id(),
             area: regions.get(*area),
             clip: regions.get(*area),
-            enabled: *area != Area::Page || self.open_flow().is_some(),
+            enabled: *area != Area::Page || self.has_page(),
             focusable: *area != Area::Tree || self.tree.selected().is_some(),
         };
         Targets::new(&areas.iter().map(target).collect::<Vec<_>>())
@@ -208,8 +280,17 @@ impl Shell {
         if open == self.palette.is_some() {
             return Ok(());
         }
-        let flow = self.flow.is_some();
-        let palette = open.then(|| Palette::new(flow)).transpose()?;
+        let palette = open
+            .then(|| Palette::new(commands::palette_rows(self.usable())))
+            .transpose()?;
+        self.set_palette(palette, measure)
+    }
+
+    fn set_palette(
+        &mut self,
+        palette: Option<Palette>,
+        measure: &dyn Measure,
+    ) -> kestrel_ui::Result<()> {
         self.signal(false, measure)?;
         self.capture = Capture::default();
         self.palette = palette;
@@ -217,7 +298,11 @@ impl Shell {
     }
 
     fn run(&mut self, command: u16, measure: &dyn Measure) -> kestrel_ui::Result<()> {
+        if !matches!(command, OPEN_PALETTE | SWITCH_NOTE) {
+            self.show_palette(false, measure)?;
+        }
         match command {
+            Binding::OPEN_FOLDER => self.requested = Some(command),
             OPEN_PALETTE => self.show_palette(self.palette.is_none(), measure)?,
             TOGGLE_SIDEBAR => {
                 self.panes.sidebar.toggle();
@@ -225,14 +310,23 @@ impl Shell {
             TOGGLE_CONTEXT => {
                 self.panes.context.toggle();
             }
-            GO_BODY if self.open_flow().is_some() => self.move_focus(Area::Page, measure)?,
+            GO_BODY if self.has_page() => self.move_focus(Area::Page, measure)?,
             GO_BODY => self.move_focus(Area::Tabs, measure)?,
             SHOW_FLOW if self.flow.is_some() => {
                 self.tabs.select(FLOW_TAB)?;
                 self.move_focus(Area::Page, measure)?;
             }
             GO_TOOLBAR => self.move_focus(Area::SidebarButton, measure)?,
-            _ => {}
+            _ => self.note_command(command, measure)?,
+        }
+        Ok(())
+    }
+
+    fn pick(&mut self, id: Id) -> kestrel_ui::Result<()> {
+        if let Some(view) = &mut self.flow
+            && view.pick(id)?
+        {
+            self.tabs.select(FLOW_TAB)?;
         }
         Ok(())
     }
@@ -253,19 +347,35 @@ impl Shell {
                 self.run(TOGGLE_CONTEXT, measure)
             }
             Action::Activate(id) if is(id, Area::PaletteButton) => self.run(OPEN_PALETTE, measure),
-            Action::Activate(Id(command)) if self.palette.is_some() => {
+            Action::Activate(Id(chosen)) if self.palette.is_some() => {
                 self.show_palette(false, measure)?;
-                u16::try_from(command).map_or(Ok(()), |command| self.run(command, measure))
+                match u16::try_from(chosen) {
+                    Ok(command) => self.run(command, measure),
+                    Err(_) => self.open_note(Id(chosen), measure).map(drop),
+                }
             }
-            Action::Edit(_) => self.palette.as_mut().map_or(Ok(()), Palette::search),
-            Action::Select(id) if area == Area::Tree => {
-                if let Some(view) = &mut self.flow
-                    && view.pick(id)?
-                {
-                    self.tabs.select(FLOW_TAB)?;
+            Action::Activate(id) if area == Area::Tree => {
+                if !self.open_note(id, measure)? {
+                    self.pick(id)?;
+                    let _ = self.tree.toggle(id);
                 }
                 Ok(())
             }
+            Action::Activate(Id(at)) if area == Area::Records && self.note().is_some() => {
+                self.go_heading(at as usize, measure)?;
+                self.move_focus(Area::Page, measure)
+            }
+            Action::Edit(_) if area == Area::Page => {
+                if let Some(note) = self.note_mut() {
+                    note.touch();
+                }
+                Ok(())
+            }
+            Action::Edit(_) => self.palette.as_mut().map_or(Ok(()), Palette::search),
+            Action::Select(Id(at)) if area == Area::Records && self.note().is_some() => {
+                self.go_heading(at as usize, measure)
+            }
+            Action::Select(id) if area == Area::Tree => self.pick(id),
             Action::Resize(id, width) if width > 0.0 => {
                 let (other, bar) = if is(id, Area::SidebarBar) {
                     (&mut self.panes.context, Area::ContextBar)
@@ -296,7 +406,7 @@ impl Shell {
                 Ok(None)
             }
             _ if self.palette.is_some() => Ok(Some(Area::Results)),
-            Key::Named(NamedKey::Tab) => {
+            Key::Named(NamedKey::Tab) if self.writing().is_none() => {
                 let next = targets.step(Some(self.focus.id()), key.modifiers().shift());
                 let next = FOCUS_ORDER.into_iter().find(|area| Some(area.id()) == next);
                 if let Some(next) = next.filter(|_| down) {
@@ -315,6 +425,13 @@ impl Client for Shell {
             self.active = active;
             self.capture = Capture::default();
             self.signal(active, measure)?;
+            if active {
+                self.rescan()?;
+                self.on_tick(Instant::now())?;
+            } else {
+                self.save_now()?;
+            }
+            self.list_headings(measure)?;
             return Ok(true);
         }
         let moved = matches!(&event, Event::Pointer(p) if p.kind() == PointerKind::Move);
@@ -325,7 +442,8 @@ impl Client for Shell {
         let targets = self.targets(&regions)?;
         let area = match &event {
             Event::Key(key) => self.key(*key, &targets, measure)?,
-            Event::Edit(_) => Some(Area::Field),
+            Event::Edit(_) if self.palette.is_some() => Some(Area::Field),
+            Event::Edit(_) => self.writing().map(|_| Area::Page),
             Event::Pointer(_) | Event::Wheel(_) => {
                 let id = self.capture.route(&targets, &event);
                 let areas = OVERLAY.into_iter().chain(FOCUS_ORDER);
@@ -344,9 +462,15 @@ impl Client for Shell {
         let Some(area) = area else {
             return Ok(true);
         };
+        let place = regions.get(area);
         let action = match self.widget(area) {
-            Some(widget) => widget.event(&event, regions.get(area), measure)?,
-            None => None,
+            Some(widget) => widget.event(&event, place, measure)?,
+            None => {
+                let page = self.note_mut().filter(|_| area == Area::Page);
+                let pick = page.map(|note| note.event(&event, place)).transpose()?;
+                self.follow(pick.flatten(), measure)?;
+                None
+            }
         };
         if let Some(action) = action {
             self.act(area, action, &regions, measure)?;
@@ -359,25 +483,69 @@ impl Client for Shell {
     }
 
     fn rejected(&mut self, error: &Error) {
-        self.notice = Some(match error {
+        let reason = match error {
             Error::Limit(_) | Error::Ui(kestrel_ui::Error::Limit(_)) => "글이 너무 깁니다",
             Error::Clipboard(_) => "클립보드를 쓸 수 없습니다",
+            Error::Sys(kestrel_sys::Error::Invalid("folder")) => {
+                "고른 폴더를 볼트로 쓸 수 없습니다"
+            }
             _ => "넣을 수 없는 글자가 있습니다",
-        });
+        };
+        self.notice = Some(reason.to_owned());
     }
 
     fn editor(&self) -> Option<EditorSnapshot> {
-        let palette = self.palette.as_ref().filter(|_| self.active)?;
-        let view = self.editor.get()?;
-        let state = palette.field.state();
-        EditorSnapshot::new(state, view.font, view.text, view.baseline, view.offset).ok()
+        let view = self.editor.get().filter(|_| self.active)?;
+        let snapshot = |state: &EditState| {
+            EditorSnapshot::new(state, view.font, view.text, view.baseline, view.offset).ok()
+        };
+        if let Some(palette) = &self.palette {
+            return snapshot(palette.field.state());
+        }
+        let state = self.writing()?.editor.state().ok()?;
+        snapshot(&state).map(EditorSnapshot::lines)
+    }
+
+    fn copied(&self) -> Option<String> {
+        let selected = if let Some(palette) = &self.palette {
+            let state = palette.field.state();
+            state.text().get(state.selection())
+        } else {
+            self.writing()?.editor.selected()
+        };
+        selected.filter(|text| !text.is_empty()).map(str::to_owned)
     }
 
     fn bindings(&self) -> Vec<Binding> {
-        commands::bindings(self.palette.is_some(), self.flow.is_some())
+        commands::bindings(self.usable())
+    }
+
+    fn requested(&mut self) -> Option<u16> {
+        self.requested.take()
+    }
+
+    fn folder(&mut self, path: PathBuf, measure: &dyn Measure) -> Result<()> {
+        self.show_palette(false, measure)?;
+        self.open_vault(&path).map_err(Into::into)
+    }
+
+    fn wake(&self) -> Option<Duration> {
+        self.notes.as_ref()?.wake(Instant::now())
+    }
+
+    fn tick(&mut self, measure: &dyn Measure) -> Result<bool> {
+        let changed = self.on_tick(Instant::now())?;
+        self.list_headings(measure)?;
+        Ok(changed)
+    }
+
+    fn closing(&mut self) {
+        let _ = self.save_now();
+        self.keep_unsaved();
     }
 
     fn command(&mut self, id: u16, measure: &dyn Measure) -> Result<()> {
+        self.notice = None;
         self.run(id, measure)?;
         if let Some(size) = self.size.get() {
             self.arrange(size, measure)?;

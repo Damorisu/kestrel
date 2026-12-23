@@ -15,13 +15,14 @@ mod text;
 mod theme;
 mod tree;
 mod widget;
+mod wrap;
 
 pub use display::{
     Builder, Command, DisplayList, MAX_CLIP_DEPTH, MAX_COMMANDS, MAX_TEXT_BYTES,
     MAX_TOTAL_TEXT_BYTES,
 };
 pub use divider::Divider;
-pub use edit::{Edit, EditState};
+pub use edit::{Edit, EditState, Motion, word_edge};
 pub use event::{
     Event, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerButton, PointerEvent, PointerKind,
     ScrollPhase, ScrollUnit, WheelEvent,
@@ -35,10 +36,11 @@ pub use scroll::Scroll;
 pub use search::search;
 pub use tabs::Tabs;
 pub use target::{Capture, Target, Targets};
-pub use text::{single_line, visible};
+pub use text::{is_hidden, single_line, visible};
 pub use theme::{Mode, Role, Theme, contrast};
 pub use tree::{Row, Tree};
-pub use widget::{Action, Button, Label, Widget};
+pub use widget::{Action, Button, Label, Widget, baseline};
+pub use wrap::{Piece, PieceKind, Span, Widths, WrappedRow, mark_label, wrap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {

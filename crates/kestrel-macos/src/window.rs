@@ -11,7 +11,9 @@ use kestrel_ui::{
 };
 use std::{
     cell::RefCell,
+    path::PathBuf,
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 const WINDOW_TITLE: &str = "Kestrel";
@@ -37,9 +39,22 @@ pub trait Client {
     fn command(&mut self, _: u16, _: &dyn Measure) -> Result<()> {
         Ok(())
     }
+    fn requested(&mut self) -> Option<u16> {
+        None
+    }
     fn copied(&self) -> Option<String> {
         self.editor()?.selected()
     }
+    fn wake(&self) -> Option<Duration> {
+        None
+    }
+    fn tick(&mut self, _: &dyn Measure) -> Result<bool> {
+        Ok(false)
+    }
+    fn folder(&mut self, _: PathBuf, _: &dyn Measure) -> Result<()> {
+        Ok(())
+    }
+    fn closing(&mut self) {}
     fn frame(&self, size: Size, dark: bool, measure: &dyn Measure) -> Result<DisplayList>;
 }
 
@@ -68,6 +83,13 @@ trait Host: Clone + Sized + 'static {
     fn menu(&self, app: &Self::App, main: &Self::Token, items: &[MenuItem<'_>]) -> Result<()>;
     fn read_board(&self, main: &Self::Token) -> Result<Option<String>>;
     fn write_board(&self, main: &Self::Token, text: &str) -> Result<()>;
+    fn later(
+        &self,
+        main: &Self::Token,
+        delay: Duration,
+        f: impl FnOnce(&Self::Token) + 'static,
+    ) -> Result<()>;
+    fn choose_folder(&self, main: &Self::Token, prompt: &str) -> Result<Option<PathBuf>>;
     fn stop(&self, app: &Self::App, main: &Self::Token) -> Result<()>;
     fn run_app(
         &self,
@@ -133,6 +155,19 @@ impl Host for SystemHost {
 
     fn write_board(&self, main: &Self::Token, text: &str) -> Result<()> {
         apple::copy(main, text).map_err(|error| board_error(&error, "write"))
+    }
+
+    fn later(
+        &self,
+        main: &Self::Token,
+        delay: Duration,
+        f: impl FnOnce(&Self::Token) + 'static,
+    ) -> Result<()> {
+        apple::later(main, delay, f).map_err(Error::Sys)
+    }
+
+    fn choose_folder(&self, main: &Self::Token, prompt: &str) -> Result<Option<PathBuf>> {
+        apple::choose_folder(main, prompt).map_err(Error::Sys)
     }
 
     fn stop(&self, app: &Self::App, main: &Self::Token) -> Result<()> {
@@ -256,6 +291,7 @@ type SharedClient = Rc<RefCell<Box<dyn Client>>>;
 struct State<W> {
     launched: bool,
     terminated: bool,
+    armed: bool,
     window: Option<W>,
     metrics: Option<ViewMetrics>,
     last_good: Option<Rc<DisplayList>>,
@@ -284,22 +320,79 @@ impl<H: Host> Controller<H> {
         let (_, client) = self.active()?;
         Some(client.try_borrow().ok()?.editor())
     }
-    fn send(&self, main: &H::Token, event: Event) -> bool {
+    fn arm(self: &Rc<Self>, main: &H::Token) {
+        let Some((_, client)) = self.active().filter(|_| !self.state.borrow().armed) else {
+            return;
+        };
+        let Some(delay) = client.try_borrow().ok().and_then(|c| c.wake()) else {
+            return;
+        };
+        let mut state = self.state.borrow_mut();
+        if state.terminated || state.armed {
+            return;
+        }
+        state.armed = true;
+        drop(state);
+        let weak = Rc::downgrade(self);
+        if self
+            .host
+            .later(main, delay, move |main| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.tick(main);
+                }
+            })
+            .is_err()
+        {
+            self.state.borrow_mut().armed = false;
+        }
+    }
+    fn tick(self: &Rc<Self>, main: &H::Token) {
+        self.state.borrow_mut().armed = false;
         let Some((win, client)) = self.active() else {
-            return false;
+            return;
         };
         let result = {
             let Ok(mut client) = client.try_borrow_mut() else {
-                return false;
+                return;
             };
-            client.event(event, &self.measure)
+            client.tick(&self.measure)
         };
         if !matches!(result, Ok(false)) && !self.state.borrow().terminated {
             self.host.redraw(&win, main);
         }
+        self.arm(main);
+    }
+    fn send(self: &Rc<Self>, main: &H::Token, event: Event) -> bool {
+        let Some((win, client)) = self.active() else {
+            return false;
+        };
+        let (result, requested) = {
+            let Ok(mut client) = client.try_borrow_mut() else {
+                return false;
+            };
+            (client.event(event, &self.measure), client.requested())
+        };
+        if !matches!(result, Ok(false)) && !self.state.borrow().terminated {
+            self.host.redraw(&win, main);
+        }
+        if let Some(id) = requested {
+            self.command_soon(main, id);
+        }
+        self.arm(main);
         result.is_ok()
     }
-    fn event(&self, main: &H::Token, native: NativeEvent) -> Disposition {
+    fn command_soon(self: &Rc<Self>, main: &H::Token, id: u16) {
+        let weak = Rc::downgrade(self);
+        let queued = self.host.later(main, Duration::ZERO, move |main| {
+            if let Some(controller) = weak.upgrade() {
+                controller.command(main, id);
+            }
+        });
+        if let Err(error) = queued {
+            self.reject(main, &error);
+        }
+    }
+    fn event(self: &Rc<Self>, main: &H::Token, native: NativeEvent) -> Disposition {
         let Some(editor) = self.editor() else {
             return Disposition::Consume;
         };
@@ -340,7 +433,7 @@ impl<H: Host> Controller<H> {
         }
         Disposition::Consume
     }
-    fn commit(&self, main: &H::Token) -> bool {
+    fn commit(self: &Rc<Self>, main: &H::Token) -> bool {
         let committed = self.send(main, Event::Edit(Edit::Unmark));
         if committed {
             self.sync(main, true);
@@ -361,7 +454,7 @@ impl<H: Host> Controller<H> {
             let _ = self.host.sync_input(&w, main, discard);
         }
     }
-    fn input(&self, main: &H::Token, mut request: InputRequest) -> InputReply {
+    fn input(self: &Rc<Self>, main: &H::Token, mut request: InputRequest) -> InputReply {
         let (Some((win, _)), Some(Some(editor))) = (self.active(), self.editor()) else {
             return InputReply::None;
         };
@@ -410,7 +503,7 @@ impl<H: Host> Controller<H> {
             })
         })
     }
-    fn command(&self, main: &H::Token, id: u16) {
+    fn command(self: &Rc<Self>, main: &H::Token, id: u16) {
         if !self.enabled(id) {
             return;
         }
@@ -420,8 +513,31 @@ impl<H: Host> Controller<H> {
         if let Err(error) = self.perform(main, id) {
             self.reject(main, &error);
         }
+        self.arm(main);
     }
-    fn perform(&self, main: &H::Token, id: u16) -> Result<()> {
+    fn perform(self: &Rc<Self>, main: &H::Token, id: u16) -> Result<()> {
+        if id == Binding::OPEN_FOLDER {
+            if self.active().is_none() {
+                return Ok(());
+            }
+            let Some(path) = self.host.choose_folder(main, "볼트 열기")? else {
+                return Ok(());
+            };
+            let Some((win, client)) = self.active() else {
+                return Ok(());
+            };
+            let result = {
+                let Ok(mut client) = client.try_borrow_mut() else {
+                    return Ok(());
+                };
+                client.folder(path, &self.measure)
+            };
+            result?;
+            if !self.state.borrow().terminated {
+                self.host.redraw(&win, main);
+            }
+            return Ok(());
+        }
         let Some((win, client)) = self.active() else {
             return Ok(());
         };
@@ -440,7 +556,12 @@ impl<H: Host> Controller<H> {
                 }
             }
             Binding::PASTE => {
-                let text = single_line(&self.host.read_board(main)?.unwrap_or_default())?;
+                let raw = self.host.read_board(main)?.unwrap_or_default();
+                let text = if self.editor().flatten().is_some_and(|e| e.multiline()) {
+                    raw
+                } else {
+                    single_line(&raw)?
+                };
                 if !text.is_empty() {
                     let replacement = MISSING;
                     self.input(main, InputRequest::Insert { text, replacement });
@@ -471,6 +592,8 @@ impl<H: Host> Controller<H> {
         }
         if let Err(err) = self.open_window(main) {
             self.fail_startup(main, err);
+        } else {
+            self.arm(main);
         }
     }
 
@@ -605,6 +728,7 @@ impl<H: Host> Controller<H> {
         let (window, last_good, client, error) = {
             let mut state = self.state.borrow_mut();
             state.terminated = true;
+            state.armed = false;
             (
                 state.window.take(),
                 state.last_good.take(),
@@ -612,6 +736,11 @@ impl<H: Host> Controller<H> {
                 state.startup_error.take(),
             )
         };
+        if let Some(client) = &client
+            && let Ok(mut client) = client.try_borrow_mut()
+        {
+            client.closing();
+        }
         self.renderer.borrow_mut().clear_cache();
         self.measure.clear_cache();
         drop(window);
@@ -640,6 +769,7 @@ fn run_with<H: Host>(host: H, options: WindowOptions, client: Box<dyn Client>) -
             state: RefCell::new(State {
                 launched: false,
                 terminated: false,
+                armed: false,
                 window: None,
                 metrics: None,
                 last_good: None,

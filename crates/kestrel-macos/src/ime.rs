@@ -5,8 +5,8 @@ use kestrel_sys::apple::{
 };
 use kestrel_text::utf16;
 use kestrel_ui::{
-    Edit, EditState, Event, Font, Key, KeyEvent, KeyState, Measure, Modifiers, NamedKey as N,
-    Point, Rect,
+    Edit, EditState, Event, Font, Key, KeyEvent, KeyState, Measure, Modifiers, Motion,
+    NamedKey as N, Point, Rect,
 };
 use std::ops::Range;
 
@@ -16,6 +16,7 @@ pub struct EditorSnapshot {
     area: Rect,
     baseline: f64,
     scroll: f64,
+    multiline: bool,
 }
 impl EditorSnapshot {
     pub fn new(
@@ -34,7 +35,15 @@ impl EditorSnapshot {
             area,
             baseline,
             scroll,
+            multiline: false,
         })
+    }
+    pub fn lines(mut self) -> Self {
+        self.multiline = true;
+        self
+    }
+    pub(crate) const fn multiline(&self) -> bool {
+        self.multiline
     }
     pub(crate) fn marked(&self) -> bool {
         self.state.marked().is_some()
@@ -70,12 +79,19 @@ fn bytes(text: &str, r: Range16) -> Result<Option<Range<usize>>> {
         .map(Some)
         .ok_or(INVALID)
 }
+fn boundaries(text: &str, r: Range16) -> Result<Option<Range<usize>>> {
+    match bytes(text, r)? {
+        Some(range)
+            if is_grapheme_boundary(text, range.start) && is_grapheme_boundary(text, range.end) =>
+        {
+            Ok(Some(range))
+        }
+        Some(_) => Err(INVALID),
+        None => Ok(None),
+    }
+}
 fn query(text: &str, r: Range16) -> Result<Range<usize>> {
-    bytes(text, r)?
-        .filter(|range| {
-            is_grapheme_boundary(text, range.start) && is_grapheme_boundary(text, range.end)
-        })
-        .ok_or(INVALID)
+    boundaries(text, r)?.ok_or(INVALID)
 }
 
 pub struct Ime;
@@ -143,7 +159,7 @@ impl Ime {
                 Reply::CharacterIndex(index)
             }
             Request::Command(name) => {
-                event = command(&name, text.len(), editor.marked())?;
+                event = command(&name, editor.marked())?;
                 Reply::None
             }
             Request::Unmark => {
@@ -156,7 +172,7 @@ impl Ime {
             } => {
                 event = Some(Event::Edit(Edit::Insert {
                     text: value,
-                    replace: bytes(text, replacement)?,
+                    replace: boundaries(text, replacement)?,
                 }));
                 Reply::None
             }
@@ -174,56 +190,81 @@ impl Ime {
                 Reply::None
             }
         };
-        if let Some(Event::Edit(edit)) = &event {
+        let skip = editor.multiline && matches!(event, Some(Event::Edit(Edit::Insert { .. })));
+        if !skip && let Some(Event::Edit(edit)) = &event {
             state.clone().apply(edit.clone())?;
         }
         Ok((reply, event))
     }
 }
-fn command(name: &str, end: usize, marked: bool) -> Result<Option<Event>> {
-    let edit = match name {
-        "deleteBackward:" | "deleteBackwardByDecomposingPreviousCharacter:" => Edit::Backspace,
-        "deleteForward:" => Edit::Delete,
-        "moveLeft:" | "moveBackward:" => Edit::Left { shift: false },
-        "moveRight:" | "moveForward:" => Edit::Right { shift: false },
-        "moveLeftAndModifySelection:" | "moveBackwardAndModifySelection:" => {
-            Edit::Left { shift: true }
+fn command(name: &str, marked: bool) -> Result<Option<Event>> {
+    let (base, shift) = match name.strip_suffix("AndModifySelection:") {
+        Some(prefix) => (prefix, true),
+        None => match name.strip_suffix(':') {
+            Some(prefix) => (prefix, false),
+            None => return Ok(None),
+        },
+    };
+    let edit = match (base, shift) {
+        ("moveLeft" | "moveBackward", shift) => Edit::Left { shift },
+        ("moveRight" | "moveForward", shift) => Edit::Right { shift },
+        ("moveToBeginningOfLine" | "moveToLeftEndOfLine" | "moveToBeginningOfParagraph", shift) => {
+            Edit::Move {
+                to: Motion::LineStart,
+                shift,
+            }
         }
-        "moveRightAndModifySelection:" | "moveForwardAndModifySelection:" => {
-            Edit::Right { shift: true }
+        ("moveToEndOfLine" | "moveToRightEndOfLine" | "moveToEndOfParagraph", shift) => {
+            Edit::Move {
+                to: Motion::LineEnd,
+                shift,
+            }
         }
-        "moveToBeginningOfLine:"
-        | "moveToLeftEndOfLine:"
-        | "moveToBeginningOfParagraph:"
-        | "moveToBeginningOfDocument:" => Edit::Select(0..0),
-        "moveToEndOfLine:"
-        | "moveToRightEndOfLine:"
-        | "moveToEndOfParagraph:"
-        | "moveToEndOfDocument:" => Edit::Select(end..end),
-        "moveToBeginningOfLineAndModifySelection:"
-        | "moveToLeftEndOfLineAndModifySelection:"
-        | "moveToBeginningOfParagraphAndModifySelection:"
-        | "moveToBeginningOfDocumentAndModifySelection:" => Edit::Extend(0),
-        "moveToEndOfLineAndModifySelection:"
-        | "moveToRightEndOfLineAndModifySelection:"
-        | "moveToEndOfParagraphAndModifySelection:"
-        | "moveToEndOfDocumentAndModifySelection:" => Edit::Extend(end),
-        "selectAll:" => Edit::Select(0..end),
-        "cancelOperation:" if marked => Edit::Cancel,
+        ("moveToBeginningOfDocument", shift) => Edit::Move {
+            to: Motion::TextStart,
+            shift,
+        },
+        ("moveToEndOfDocument", shift) => Edit::Move {
+            to: Motion::TextEnd,
+            shift,
+        },
+        ("moveWordLeft" | "moveWordBackward", shift) => Edit::Move {
+            to: Motion::WordLeft,
+            shift,
+        },
+        ("moveWordRight" | "moveWordForward", shift) => Edit::Move {
+            to: Motion::WordRight,
+            shift,
+        },
+        ("deleteBackward" | "deleteBackwardByDecomposingPreviousCharacter", false) => {
+            Edit::Backspace
+        }
+        ("deleteForward", false) => Edit::Delete,
+        ("deleteWordBackward", false) => Edit::DeleteTo(Motion::WordLeft),
+        ("deleteWordForward", false) => Edit::DeleteTo(Motion::WordRight),
+        ("deleteToBeginningOfLine" | "deleteToBeginningOfParagraph", false) => {
+            Edit::DeleteTo(Motion::LineStart)
+        }
+        ("deleteToEndOfLine" | "deleteToEndOfParagraph", false) => Edit::DeleteTo(Motion::LineEnd),
+        ("selectAll", false) => Edit::SelectAll,
+        ("cancelOperation", false) if marked => Edit::Cancel,
         _ => {
-            let key = match name {
-                "cancelOperation:" => N::Escape,
-                "insertNewline:" => N::Enter,
-                "insertTab:" | "insertBacktab:" => N::Tab,
-                "moveUp:" => N::Up,
-                "moveDown:" => N::Down,
-                "pageUp:" | "scrollPageUp:" => N::PageUp,
-                "pageDown:" | "scrollPageDown:" => N::PageDown,
-                "scrollToBeginningOfDocument:" => N::Home,
-                "scrollToEndOfDocument:" => N::End,
+            let (key, shift) = match (base, shift) {
+                ("cancelOperation", false) => (N::Escape, false),
+                ("insertNewline", false) => (N::Enter, false),
+                ("insertTab", false) => (N::Tab, false),
+                ("insertBacktab", false) => (N::Tab, true),
+                ("moveUp", shift) => (N::Up, shift),
+                ("moveDown", shift) => (N::Down, shift),
+                ("pageUp", shift) => (N::PageUp, shift),
+                ("pageDown", shift) => (N::PageDown, shift),
+                ("scrollPageUp", false) => (N::PageUp, false),
+                ("scrollPageDown", false) => (N::PageDown, false),
+                ("scrollToBeginningOfDocument", false) => (N::Home, false),
+                ("scrollToEndOfDocument", false) => (N::End, false),
                 _ => return Ok(None),
             };
-            let mods = if name == "insertBacktab:" {
+            let mods = if shift {
                 Modifiers::SHIFT
             } else {
                 Modifiers::NONE
@@ -388,38 +429,108 @@ mod tests {
                 Edit::Right { shift: true },
             ),
             (
-                "moveToBeginningOfLine: moveToLeftEndOfLine: moveToBeginningOfParagraph: moveToBeginningOfDocument:",
-                Edit::Select(0..0),
+                "moveToBeginningOfLine: moveToLeftEndOfLine: moveToBeginningOfParagraph:",
+                Edit::Move {
+                    to: Motion::LineStart,
+                    shift: false,
+                },
             ),
             (
-                "moveToEndOfLine: moveToRightEndOfLine: moveToEndOfParagraph: moveToEndOfDocument:",
-                Edit::Select(3..3),
+                "moveToEndOfLine: moveToRightEndOfLine: moveToEndOfParagraph:",
+                Edit::Move {
+                    to: Motion::LineEnd,
+                    shift: false,
+                },
             ),
             (
-                "moveToBeginningOfLineAndModifySelection: moveToLeftEndOfLineAndModifySelection:",
-                Edit::Extend(0),
+                "moveToBeginningOfDocument:",
+                Edit::Move {
+                    to: Motion::TextStart,
+                    shift: false,
+                },
             ),
             (
-                "moveToBeginningOfParagraphAndModifySelection:",
-                Edit::Extend(0),
+                "moveToEndOfDocument:",
+                Edit::Move {
+                    to: Motion::TextEnd,
+                    shift: false,
+                },
+            ),
+            (
+                "moveWordLeft: moveWordBackward:",
+                Edit::Move {
+                    to: Motion::WordLeft,
+                    shift: false,
+                },
+            ),
+            (
+                "moveWordRight: moveWordForward:",
+                Edit::Move {
+                    to: Motion::WordRight,
+                    shift: false,
+                },
+            ),
+            (
+                "moveToBeginningOfLineAndModifySelection: moveToLeftEndOfLineAndModifySelection: moveToBeginningOfParagraphAndModifySelection:",
+                Edit::Move {
+                    to: Motion::LineStart,
+                    shift: true,
+                },
+            ),
+            (
+                "moveToEndOfLineAndModifySelection: moveToRightEndOfLineAndModifySelection: moveToEndOfParagraphAndModifySelection:",
+                Edit::Move {
+                    to: Motion::LineEnd,
+                    shift: true,
+                },
             ),
             (
                 "moveToBeginningOfDocumentAndModifySelection:",
-                Edit::Extend(0),
+                Edit::Move {
+                    to: Motion::TextStart,
+                    shift: true,
+                },
             ),
             (
-                "moveToEndOfLineAndModifySelection: moveToRightEndOfLineAndModifySelection:",
-                Edit::Extend(3),
+                "moveToEndOfDocumentAndModifySelection:",
+                Edit::Move {
+                    to: Motion::TextEnd,
+                    shift: true,
+                },
             ),
             (
-                "moveToEndOfParagraphAndModifySelection: moveToEndOfDocumentAndModifySelection:",
-                Edit::Extend(3),
+                "moveWordLeftAndModifySelection: moveWordBackwardAndModifySelection:",
+                Edit::Move {
+                    to: Motion::WordLeft,
+                    shift: true,
+                },
             ),
-            ("selectAll:", Edit::Select(0..3)),
+            (
+                "moveWordRightAndModifySelection: moveWordForwardAndModifySelection:",
+                Edit::Move {
+                    to: Motion::WordRight,
+                    shift: true,
+                },
+            ),
+            ("deleteWordBackward:", Edit::DeleteTo(Motion::WordLeft)),
+            ("deleteWordForward:", Edit::DeleteTo(Motion::WordRight)),
+            (
+                "deleteToBeginningOfLine: deleteToBeginningOfParagraph:",
+                Edit::DeleteTo(Motion::LineStart),
+            ),
+            (
+                "deleteToEndOfLine: deleteToEndOfParagraph:",
+                Edit::DeleteTo(Motion::LineEnd),
+            ),
+            ("selectAll:", Edit::SelectAll),
             ("cancelOperation:", Edit::Cancel),
         ] {
             for name in names.split_whitespace() {
-                assert_eq!(command(name, 3, true)?, Some(Event::Edit(edit.clone())));
+                assert_eq!(
+                    command(name, true)?,
+                    Some(Event::Edit(edit.clone())),
+                    "{name}"
+                );
             }
         }
         for (name, key, modifiers) in [
@@ -429,26 +540,110 @@ mod tests {
             ("insertBacktab:", N::Tab, Modifiers::SHIFT),
             ("moveUp:", N::Up, Modifiers::NONE),
             ("moveDown:", N::Down, Modifiers::NONE),
+            ("moveUpAndModifySelection:", N::Up, Modifiers::SHIFT),
+            ("moveDownAndModifySelection:", N::Down, Modifiers::SHIFT),
             ("pageUp:", N::PageUp, Modifiers::NONE),
             ("scrollPageUp:", N::PageUp, Modifiers::NONE),
             ("pageDown:", N::PageDown, Modifiers::NONE),
             ("scrollPageDown:", N::PageDown, Modifiers::NONE),
+            ("pageUpAndModifySelection:", N::PageUp, Modifiers::SHIFT),
+            ("pageDownAndModifySelection:", N::PageDown, Modifiers::SHIFT),
             ("scrollToBeginningOfDocument:", N::Home, Modifiers::NONE),
             ("scrollToEndOfDocument:", N::End, Modifiers::NONE),
         ] {
             assert_eq!(
-                command(name, 3, false)?,
+                command(name, false)?,
                 Some(Event::Key(KeyEvent::new(
                     Key::Named(key),
                     KeyState::Down,
                     false,
                     modifiers
-                )?))
+                )?)),
+                "{name}"
             );
         }
-        for name in ["noop:", "unknown:"] {
-            assert_eq!(command(name, 3, false)?, None);
+        for name in [
+            "noop:",
+            "unknown:",
+            "moveLeft",
+            "selectAllAndModifySelection:",
+            "deleteWordBackwardAndModifySelection:",
+            "insertNewlineAndModifySelection:",
+            "scrollPageUpAndModifySelection:",
+        ] {
+            assert_eq!(command(name, false)?, None, "{name}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn multiline_snapshot_skips_insert_dry_run_but_keeps_range_and_mark_checks() -> Result<()> {
+        let s = EditState::new("𐐀a\u{301}")?;
+        let multi = snapshot(&s)?.lines();
+        assert_eq!(
+            Ime::handle(
+                &multi,
+                Request::Insert {
+                    text: "첫 줄\n둘째 줄\t끝".into(),
+                    replacement: range(0, 2),
+                },
+                &Fixed
+            )?
+            .1,
+            Some(Event::Edit(Edit::Insert {
+                text: "첫 줄\n둘째 줄\t끝".into(),
+                replace: Some(0..4),
+            }))
+        );
+        for bad in [range(1, 0), range(3, 0), range(5, 0), range(2, usize::MAX)] {
+            assert!(
+                Ime::handle(
+                    &multi,
+                    Request::Insert {
+                        text: "ok\nline".into(),
+                        replacement: bad,
+                    },
+                    &Fixed
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            Ime::handle(
+                &multi,
+                Request::SetMarked {
+                    text: "a\nb".into(),
+                    selected: MISSING,
+                    replacement: MISSING,
+                },
+                &Fixed
+            )
+            .is_err()
+        );
+        assert!(
+            Ime::handle(
+                &multi,
+                Request::SetMarked {
+                    text: "𐐀".into(),
+                    selected: range(1, 0),
+                    replacement: MISSING,
+                },
+                &Fixed
+            )
+            .is_err()
+        );
+        assert!(
+            Ime::handle(
+                &multi,
+                Request::SetMarked {
+                    text: "한".into(),
+                    selected: MISSING,
+                    replacement: MISSING,
+                },
+                &Fixed
+            )
+            .is_ok()
+        );
         Ok(())
     }
 

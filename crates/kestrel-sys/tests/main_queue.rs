@@ -1,11 +1,13 @@
 use kestrel_sys::{
     Error,
-    apple::{Main, dispatch},
+    apple::{Main, dispatch, later},
 };
 use std::{
+    cell::Cell,
     ffi::{c_char, c_void},
     os::unix::process::ExitStatusExt,
     process::{self, Command, Stdio},
+    rc::Rc,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
     thread,
     time::{Duration, Instant},
@@ -76,12 +78,86 @@ fn queue_once_and_limit() -> Result<(), Error> {
     Ok(())
 }
 
+fn later_once_drop_and_limits(main: &Main) -> Result<(), Error> {
+    assert_eq!(
+        later(
+            main,
+            Duration::from_secs(3600) + Duration::from_nanos(1),
+            |_| process::exit(9)
+        ),
+        Err(Error::Invalid("delay"))
+    );
+    assert_eq!(
+        later(main, Duration::MAX, |_| process::exit(9)),
+        Err(Error::Invalid("delay"))
+    );
+
+    let calls = Rc::new(Cell::new(0usize));
+    let drops = Rc::new(Cell::new(0usize));
+    static DISPATCHED: AtomicUsize = AtomicUsize::new(0);
+    struct Capture(Rc<Cell<usize>>);
+    impl Drop for Capture {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    for _ in 0..1023 {
+        dispatch(|_| {
+            DISPATCHED.fetch_add(1, Relaxed);
+        })?;
+    }
+
+    let delay = Duration::from_millis(40);
+    let start = Instant::now();
+    let capture = Capture(Rc::clone(&drops));
+    let calls_run = Rc::clone(&calls);
+    let drops_check = Rc::clone(&drops);
+    later(main, delay, move |main| {
+        let _capture = capture;
+        if Main::get().is_err()
+            || start.elapsed() < Duration::from_millis(35)
+            || calls_run.get() != 0
+            || DISPATCHED.load(Relaxed) != 1023
+        {
+            process::exit(5)
+        }
+        calls_run.set(calls_run.get() + 1);
+        let calls_after = Rc::clone(&calls_run);
+        if later(main, Duration::ZERO, move |main| {
+            if calls_after.get() != 1 || drops_check.get() != 1 {
+                process::exit(6)
+            }
+            if later(main, Duration::from_secs(3600), |_| process::exit(11)).is_err() {
+                process::exit(12)
+            }
+            process::exit(0)
+        })
+        .is_err()
+        {
+            process::exit(7)
+        }
+    })?;
+
+    assert!(matches!(
+        later(main, Duration::ZERO, |_| process::exit(8)),
+        Err(Error::Limit(_))
+    ));
+    assert!(matches!(
+        dispatch(|_| process::exit(8)),
+        Err(Error::Limit(_))
+    ));
+    Ok(())
+}
+
 fn child(mode: String) -> Result<(), Error> {
-    Main::get()?;
+    let main = Main::get()?;
     if mode == "queue" {
         thread::spawn(queue_once_and_limit)
             .join()
             .map_err(|_| Error::Invalid("worker"))??;
+    } else if mode == "later" {
+        later_once_drop_and_limits(&main)?;
     } else {
         dispatch(move |_| {
             assert_ne!(mode, "panic", "{}", ["synthetic", "body"].join("_"));
@@ -110,7 +186,7 @@ fn callback_exit(mode: &str) -> std::io::Result<()> {
     }
     let output = child.wait_with_output()?;
     let log = String::from_utf8_lossy(&output.stderr);
-    if mode == "queue" {
+    if matches!(mode, "queue" | "later") {
         assert!(output.status.success(), "{:?} {log}", output.status)
     } else {
         assert_eq!(output.status.signal(), Some(6), "{mode} {log}");
@@ -129,7 +205,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(mode) = std::env::var("KESTREL_QUEUE_CHILD") {
         child(mode)?
     } else {
-        for mode in ["queue", "panic", "exception"] {
+        for mode in ["queue", "later", "panic", "exception"] {
             callback_exit(mode)?;
             println!("{mode} ok");
         }

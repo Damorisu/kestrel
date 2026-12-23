@@ -57,6 +57,20 @@ impl Tabs {
         Ok(())
     }
 
+    pub fn put(&mut self, id: Id, title: &str) -> Result<()> {
+        let mut tabs: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|(id, label)| (*id, label.text().to_owned()))
+            .collect();
+        match tabs.iter_mut().find(|(tab, _)| *tab == id) {
+            Some((_, name)) => title.clone_into(name),
+            None => tabs.push((id, title.to_owned())),
+        }
+        self.tabs = Self::new(&tabs)?.tabs;
+        Ok(())
+    }
+
     pub fn close(&mut self, id: Id) -> Result<Option<Id>> {
         let at = self.position(id)?;
         self.tabs.remove(at);

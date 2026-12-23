@@ -1,7 +1,7 @@
 use crate::{
     Error,
     abi::*,
-    fs::{Dir, Kind, ensure_private_dir},
+    fs::{Dir, Kind, copy_metadata, ensure_private_dir},
     lineage::*,
     lock::LockFile,
     peer::identity,
@@ -112,7 +112,7 @@ fn p(s: &str) -> &Path {
 fn abi_probe() {
     let temp = Temp::new("abi");
     let mut src = String::from(
-        "#include <sys/types.h>\n#include <sys/socket.h>\n#include <sys/un.h>\n#include <sys/sysctl.h>\n#include <sys/file.h>\n#include <mach/message.h>\n#include <poll.h>\n#include <spawn.h>\n#include <sys/wait.h>\n#include <signal.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <time.h>\n#include <fcntl.h>\n#include <errno.h>\n#include <sys/stat.h>\n#include <dirent.h>\nint main(void){\n",
+        "#include <copyfile.h>\n#include <sys/types.h>\n#include <sys/attr.h>\n#include <sys/vnode.h>\n#include <unistd.h>\n#include <sys/socket.h>\n#include <sys/un.h>\n#include <sys/sysctl.h>\n#include <sys/file.h>\n#include <mach/message.h>\n#include <poll.h>\n#include <spawn.h>\n#include <sys/wait.h>\n#include <signal.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <time.h>\n#include <fcntl.h>\n#include <errno.h>\n#include <sys/stat.h>\nint main(void){\nint (*fcopyfile_fn)(int, int, copyfile_state_t, copyfile_flags_t) = fcopyfile;\n(void)fcopyfile_fn;\nint (*bulk_fn)(int, void *, void *, size_t, uint64_t) = getattrlistbulk;\n(void)bulk_fn;\n",
     );
     let checks = [
         ("POSIX_SPAWN_SETPGROUP", POSIX_SPAWN_SETPGROUP as i64),
@@ -210,15 +210,40 @@ fn abi_probe() {
         ("EINTR", EINTR as i64),
         ("ENOTSUP", ENOTSUP as i64),
         ("RENAME_EXCL", RENAME_EXCL as i64),
+        ("COPYFILE_METADATA", COPYFILE_METADATA as i64),
+        ("sizeof(copyfile_flags_t)", size_of::<u32>() as i64),
+        (
+            "sizeof(copyfile_state_t)",
+            size_of::<*mut std::ffi::c_void>() as i64,
+        ),
         ("CLOCK_MONOTONIC_RAW", CLOCK_MONOTONIC_RAW as i64),
         ("S_IFMT", S_IFMT as i64),
         ("S_IFREG", S_IFREG as i64),
         ("S_IFDIR", S_IFDIR as i64),
         ("S_IFLNK", S_IFLNK as i64),
-        ("DT_UNKNOWN", DT_UNKNOWN as i64),
-        ("DT_DIR", DT_DIR as i64),
-        ("DT_REG", DT_REG as i64),
-        ("DT_LNK", DT_LNK as i64),
+        ("ATTR_BIT_MAP_COUNT", ATTR_BIT_MAP_COUNT as i64),
+        ("ATTR_CMN_NAME", ATTR_CMN_NAME as i64),
+        ("ATTR_CMN_OBJTYPE", ATTR_CMN_OBJTYPE as i64),
+        ("ATTR_CMN_ERROR", ATTR_CMN_ERROR as i64),
+        ("ATTR_CMN_RETURNED_ATTRS", ATTR_CMN_RETURNED_ATTRS as i64),
+        ("VREG", VREG as i64),
+        ("VDIR", VDIR as i64),
+        ("VLNK", VLNK as i64),
+        ("sizeof(fsobj_type_t)", size_of::<u32>() as i64),
+        ("sizeof(struct attrlist)", size_of::<AttrList>() as i64),
+        ("_Alignof(struct attrlist)", align_of::<AttrList>() as i64),
+        (
+            "offsetof(struct attrlist,commonattr)",
+            std::mem::offset_of!(AttrList, common) as i64,
+        ),
+        (
+            "offsetof(struct attrlist,volattr)",
+            std::mem::offset_of!(AttrList, others) as i64,
+        ),
+        ("sizeof(attribute_set_t)", 20),
+        ("offsetof(attribute_set_t,commonattr)", 0),
+        ("sizeof(attrreference_t)", 8),
+        ("offsetof(attrreference_t,attr_length)", 4),
         ("sizeof(struct stat)", size_of::<Stat>() as i64),
         ("_Alignof(struct stat)", align_of::<Stat>() as i64),
         ("offsetof(struct stat,st_dev)", DEV as i64),
@@ -234,10 +259,6 @@ fn abi_probe() {
         ("_Alignof(struct timespec)", align_of::<Timespec>() as i64),
         ("offsetof(struct timespec,tv_sec)", SEC as i64),
         ("offsetof(struct timespec,tv_nsec)", NSEC as i64),
-        ("sizeof(struct dirent)", size_of::<Dirent>() as i64),
-        ("_Alignof(struct dirent)", align_of::<Dirent>() as i64),
-        ("offsetof(struct dirent,d_type)", TYPE as i64),
-        ("offsetof(struct dirent,d_name)", NAME as i64),
         ("sizeof(audit_token_t)", size_of::<AuditToken>() as i64),
         ("_Alignof(audit_token_t)", align_of::<AuditToken>() as i64),
         ("sizeof(socklen_t)", 4),
@@ -293,19 +314,22 @@ fn paths() {
         "..",
         "a/../b",
         "a\0b",
-        &"a".repeat(256),
         &[255, 255, 255, 254, 1].map(|n| "a".repeat(n)).join("/"),
         &vec!["a"; 65].join("/"),
     ] {
         assert!(matches!(d.open_file(p(s)), Err(Error::Invalid(_))), "{s}");
     }
     for s in [
-        "a".repeat(255),
+        "a".repeat(256),
         vec!["a"; 64].join("/"),
         vec!["a".repeat(255); 4].join("/"),
     ] {
         assert!(matches!(d.open_file(p(&s)), Err(Error::Os { .. })));
     }
+    let long = "가".repeat(255);
+    d.create_file(p(&long)).unwrap();
+    assert!(d.open_file(p(&long)).is_ok());
+    assert!(d.entries().unwrap().iter().any(|e| *e.name == *long));
 }
 #[test]
 fn links() {
@@ -376,6 +400,27 @@ fn entries_parallel() {
         assert_eq!(expected, a.join().unwrap());
         assert_eq!(expected, b.join().unwrap());
     });
+}
+#[test]
+fn entries_keep_every_long_name() {
+    let t = Temp::new("long-names");
+    let d = t.dir();
+    let mut expected: Vec<_> = (0..700)
+        .map(|n| match n % 7 {
+            0 => format!("{n:03}{}", "각".repeat(250)),
+            _ => format!("{n:03} 짧은 이름"),
+        })
+        .collect();
+    for name in &expected {
+        d.create_file(p(name)).unwrap();
+    }
+    expected.sort_unstable();
+    let listed = d.entries().unwrap().into_iter();
+    let listed: Vec<_> = listed.map(|e| e.name.into_string().unwrap()).collect();
+    for name in &expected {
+        d.remove_file(p(name)).unwrap();
+    }
+    assert_eq!(listed, expected);
 }
 #[test]
 fn swap_race() {
@@ -864,4 +909,70 @@ fn peer_after_transfer() {
     assert_eq!(identity(local.as_fd()).unwrap(), original);
     drop(local);
     assert_eq!(child.finish(), ExitStatus::Exited(0));
+}
+
+#[test]
+fn open_writable_and_copy_metadata() {
+    let temp = Temp::new("writable-meta");
+    let dir = temp.dir();
+    let src_path = temp.0.join("src");
+    let dst_path = temp.0.join("dst");
+    fs::write(&src_path, b"hello").unwrap();
+    fs::set_permissions(&src_path, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(
+        Command::new("/usr/bin/touch")
+            .args(["-t", "202001020304.05"])
+            .arg(&src_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("/usr/bin/xattr")
+            .args(["-w", "user.kestrel.tag", "green"])
+            .arg(&src_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let created_before = fs::metadata(&src_path).unwrap().created().unwrap();
+    let mut from = dir.open_writable(p("src")).unwrap();
+    let mut contents = Vec::new();
+    from.read_to_end(&mut contents).unwrap();
+    assert_eq!(contents, b"hello");
+    let to = dir.create_file(p("dst")).unwrap();
+    copy_metadata(&from, &to).unwrap();
+    drop(to);
+    drop(from);
+    let dst_meta = fs::metadata(&dst_path).unwrap();
+    assert_eq!(dst_meta.mode() & 0o7777, 0o640);
+    assert_eq!(dst_meta.created().unwrap(), created_before);
+    let xattr_out = Command::new("/usr/bin/xattr")
+        .args(["-p", "user.kestrel.tag"])
+        .arg(&dst_path)
+        .output()
+        .unwrap();
+    assert!(xattr_out.status.success());
+    assert_eq!(String::from_utf8(xattr_out.stdout).unwrap().trim(), "green");
+
+    assert!(matches!(
+        dir.open_writable(p("missing")),
+        Err(Error::Os {
+            call: "openat",
+            errno: 2
+        })
+    ));
+    dir.create_dir(p("sub")).unwrap();
+    assert!(dir.open_writable(p("sub")).is_err());
+    symlink("src", temp.0.join("link")).unwrap();
+    assert!(dir.open_writable(p("link")).is_err());
+    fs::set_permissions(&src_path, fs::Permissions::from_mode(0o444)).unwrap();
+    assert!(matches!(
+        dir.open_writable(p("src")),
+        Err(Error::Os {
+            call: "openat",
+            errno: 13
+        })
+    ));
+    fs::set_permissions(&src_path, fs::Permissions::from_mode(0o640)).unwrap();
 }
