@@ -9,7 +9,8 @@ const DEFAULT_RENDER_SCALE: u8 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum View {
-    Probe,
+    Shell,
+    Palette,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +97,7 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options, Error> {
         }
     }
 
-    let view = view.unwrap_or(View::Probe);
+    let view = view.unwrap_or(View::Shell);
     match render {
         Some(path) => {
             let (width, height) = size.unwrap_or((DEFAULT_RENDER_WIDTH, DEFAULT_RENDER_HEIGHT));
@@ -177,7 +178,8 @@ fn parse_scale(raw: &OsStr) -> Result<u8, Error> {
 
 fn parse_view(raw: &OsStr) -> Result<View, Error> {
     match ascii_str(raw, "view")? {
-        "probe" => Ok(View::Probe),
+        "shell" => Ok(View::Shell),
+        "palette" => Ok(View::Palette),
         _ => Err(Error::Usage("view")),
     }
 }
@@ -213,15 +215,15 @@ mod tests {
             parse(&args(&[])),
             Ok(Options::Window(WindowSpec {
                 demo: false,
-                view: View::Probe,
+                view: View::Shell,
                 theme: None,
             }))
         );
         assert_eq!(
-            parse(&args(&["--demo", "--view", "probe", "--theme", "dark"])),
+            parse(&args(&["--demo", "--view", "palette", "--theme", "dark"])),
             Ok(Options::Window(WindowSpec {
                 demo: true,
-                view: View::Probe,
+                view: View::Palette,
                 theme: Some(Theme::Dark),
             }))
         );
@@ -233,7 +235,7 @@ mod tests {
                 height: 900,
                 scale: 1,
                 demo: false,
-                view: View::Probe,
+                view: View::Shell,
                 theme: Theme::Light,
             }))
         );
@@ -258,7 +260,7 @@ mod tests {
             &["--size", "960x600"],
             &["--scale", "2"],
             &["--demo"],
-            &["--view", "probe"],
+            &["--view", "palette"],
             &["--theme", "dark"],
         ];
         let expected = Options::Render(RenderSpec {
@@ -267,7 +269,7 @@ mod tests {
             height: 600,
             scale: 2,
             demo: true,
-            view: View::Probe,
+            view: View::Palette,
             theme: Theme::Dark,
         });
         let mut order = [0usize, 1, 2, 3, 4, 5];
@@ -360,12 +362,11 @@ mod tests {
             ][..],
             &["--render", "a.png", "--scale", "1", "--scale", "2"][..],
             &["--demo", "--demo"][..],
-            &["--view", "probe", "--view", "probe"][..],
+            &["--view", "shell", "--view", "shell"][..],
             &["--theme", "light", "--theme", "dark"][..],
-            &["--view", "shell"][..],
-            &["--view", "palette"][..],
+            &["--view", "probe"][..],
             &["--view", "unknown"][..],
-            &["--view", "Probe"][..],
+            &["--view", "Shell"][..],
             &["--theme", "Light"][..],
             &["--theme", "DARK"][..],
             &["--theme", "system"][..],
@@ -377,7 +378,7 @@ mod tests {
             &["-NSApplicationCrashOnExceptions", "NO"][..],
             &["-psn_0_1"][..],
             &[""][..],
-            &["probe.png"][..],
+            &["shell.png"][..],
             &["--render=a.png"][..],
             &["--Version"][..],
             &["--"][..],
@@ -398,7 +399,7 @@ mod tests {
                 height: 900,
                 scale: 1,
                 demo: false,
-                view: View::Probe,
+                view: View::Shell,
                 theme: Theme::Light,
             }))
         );

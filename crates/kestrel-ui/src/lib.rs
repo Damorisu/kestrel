@@ -3,10 +3,12 @@ mod divider;
 mod edit;
 mod event;
 mod field;
+mod flow;
 mod geometry;
 mod layout;
 mod measure;
 mod scroll;
+mod search;
 mod tabs;
 mod target;
 mod text;
@@ -25,10 +27,12 @@ pub use event::{
     ScrollPhase, ScrollUnit, WheelEvent,
 };
 pub use field::{Field, FieldView};
+pub use flow::{Flow, FlowLink, FlowNode, Pick};
 pub use geometry::{Point, Rect, Size};
 pub use layout::{Axis, Node, layout};
 pub use measure::{Face, Fixed, Font, MAX_FONT_PT, MIN_FONT_PT, Measure, Metrics};
 pub use scroll::Scroll;
+pub use search::search;
 pub use tabs::Tabs;
 pub use target::{Capture, Target, Targets};
 pub use text::{single_line, visible};

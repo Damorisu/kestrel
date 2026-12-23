@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const USAGE_LINE: &str = "usage: kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view probe] [--theme light|dark]\n";
+const USAGE_LINE: &str = "usage: kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view shell|palette] [--theme light|dark]\n";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct TempDir(PathBuf);
@@ -150,8 +150,8 @@ fn unknown_and_rejected_arguments_exit_2_without_echoing_values() -> TestResult 
             &["--scale"],
         ),
         (
-            vec![OsString::from("--view"), OsString::from("shell")],
-            &["shell"],
+            vec![OsString::from("--view"), OsString::from("probe")],
+            &["probe"],
         ),
         (
             vec![OsString::from("--help"), OsString::from("--demo")],
@@ -209,7 +209,7 @@ fn render_output_atomically_replaces_and_rejects_unsafe_targets() -> TestResult 
             "--scale",
             "1",
             "--view",
-            "probe",
+            "shell",
         ])
         .output()?;
     assert_eq!(out.status.code(), Some(0));
@@ -320,7 +320,7 @@ fn render_output_atomically_replaces_and_rejects_unsafe_targets() -> TestResult 
 }
 
 #[test]
-fn render_probe_six_size_scale_combinations_write_expected_ihdr_dimensions() -> TestResult {
+fn render_shell_six_size_scale_combinations_write_expected_ihdr_dimensions() -> TestResult {
     let tmp = TempDir::new("matrix")?;
     let cases = [
         (960u32, 600u32, 1u8, "light", false),
@@ -332,13 +332,13 @@ fn render_probe_six_size_scale_combinations_write_expected_ihdr_dimensions() -> 
     ];
 
     for (w, h, scale, theme, demo) in cases {
-        let file = tmp.0.join(format!("probe-{w}x{h}-{scale}x.png"));
+        let file = tmp.0.join(format!("shell-{w}x{h}-{scale}x.png"));
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_kestrel"));
         cmd.args([
             OsStr::new("--render"),
             file.as_os_str(),
             OsStr::new("--view"),
-            OsStr::new("probe"),
+            OsStr::new("shell"),
             OsStr::new("--size"),
             OsStr::new(&format!("{w}x{h}")),
             OsStr::new("--scale"),

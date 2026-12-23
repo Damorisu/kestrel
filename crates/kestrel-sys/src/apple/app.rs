@@ -258,6 +258,16 @@ impl State for Content {
         ),
         Method(c"windowDidMove:", input::moved as *const (), c"v24@0:8@16"),
         Method(
+            c"windowDidBecomeKey:",
+            input::became_key as *const (),
+            c"v24@0:8@16",
+        ),
+        Method(
+            c"windowDidResignKey:",
+            input::resigned_key as *const (),
+            c"v24@0:8@16",
+        ),
+        Method(
             c"insertText:replacementRange:",
             input::insert as *const (),
             c"v40@0:8@16{_NSRange=QQ}24",
