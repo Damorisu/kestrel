@@ -78,11 +78,11 @@
 
 ## ㉘ 번들·렌더 모음
 
-- 이 절의 Error는 xtask 자체의 빌드·파일·서명·검증 오류다. `bundle() -> Result<PathBuf, Error>`. `cargo xtask bundle`은 잠금 파일을 고정한 release 빌드 뒤 `target/release/Kestrel.app`을 만든다. Contents 아래 MacOS/kestrel, Info.plist, 빈 Resources만 둔다. 아이콘·알림·문서 연결·공증·배포·버전 태그는 범위 밖이다.
+- `cargo xtask bundle`은 잠금 파일을 고정한 release 빌드 뒤 `target/release/Kestrel.app`을 만들고 `bundle: target/release/Kestrel.app`을 쓴다. Contents 아래 MacOS/kestrel, Info.plist, 빈 Resources만 두고, 서명이 _CodeSignature를 더한다. 아이콘·알림·문서 연결·공증·배포·버전 태그는 범위 밖이다.
 - Info.plist의 CFBundleExecutable은 kestrel, CFBundleIdentifier는 dev.kestrel.app, CFBundleName과 CFBundleDisplayName은 Kestrel, CFBundlePackageType은 APPL이다. CFBundleShortVersionString은 작업 공간 버전, CFBundleVersion은 1, LSMinimumSystemVersion은 14.2, NSHighResolutionCapable은 참, NSPrincipalClass는 NSApplication이다.
-- 새 작업 폴더에 조립하고 `codesign --force --sign - --options runtime`의 마지막 인자로 번들을 넘긴다. `codesign --verify --strict`와 서명 정보에서 ad-hoc·runtime을 확인한 뒤 게시한다. 링크와 예상 밖 기존 내용은 거부한다. 실패 시 기존 정상 번들을 유지한다. 명령은 개발 도구 규칙대로 절대 경로와 고정 인자 배열을 쓴다.
-- `render() -> Result<(), Error>`. `cargo xtask render`는 release 실행 파일에 --demo와 모든 렌더 옵션을 명시한다. shell·palette × light·dark × 세 크기(960×600, 1440×900, 2560×1440pt) × 두 배율의 24장을 한 번에 하나씩 새 결과 폴더에 만든다. 파일명은 `<화면>-<외관>-<폭>x<높이>-<배율>x.png`다. 저장 위치는 루트 .shots 아래다.
-- 완료 조건은 plist 구문·키와 실행 권한, 서명 검증, 두 번 빌드, 서명 실패 시 이전 번들 보존, 실창 기동·종료다. 24장 각각 화소 크기와 좌상단 기준 (4,4), (4,H−4), (4,80)pt의 막대·막대·패널 색을 배율에 맞춰 확인한다. 팔레트는 이 지점을 덮지 않는다. 한 건이라도 실패하면 명령은 1로 끝난다.
+- 결과 폴더 안의 새 작업 폴더에 조립하고 `codesign --force --sign - --options runtime`의 마지막 인자로 번들을 넘긴다. `codesign --verify --strict`와 서명 정보의 `(adhoc,runtime)`을 확인한 뒤 이름을 바꿔 게시한다. 기존 번들에 링크나 위 목록에 없는 항목이 있으면 시작하지 않는다. 조립·서명·게시가 실패하면 기존 번들이 남고, 작업 폴더는 성공과 실패 모두 지운다.
+- `cargo xtask render`는 release 빌드 뒤 shell·palette × light·dark × 세 크기(960×600, 1440×900, 2560×1440pt) × 두 배율의 24장을 한 번에 하나씩 만들고 `render: 24 images in <폴더>`를 쓴다. 실행 파일에는 --demo와 모든 렌더 옵션을 명시한다. 새 결과 폴더는 `.shots/render-<유닉스 초>`이고, 이미 있으면 시작하지 않는다. 파일명은 `<화면>-<외관>-<폭>x<높이>-<배율>x.png`다.
+- 완료 조건은 plist 구문과 실행 권한, 서명 검증, 두 번 만들기, 서명 실패 시 이전 번들 보존, 링크와 모르는 항목의 거부, 만든 번들의 실창 기동·종료, 24장의 화소 크기 = 포인트 크기 × 배율이다. 영역별 색은 ㉖의 창 시험이 확인한다. 한 건이라도 실패하면 명령은 1로 끝난다.
 
 ## ㉚ 흐름 화면
 

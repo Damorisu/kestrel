@@ -1,9 +1,11 @@
+mod bundle;
 mod ci;
 mod comments;
 mod cursor;
 mod deps;
 mod files;
 mod out;
+mod render;
 mod report;
 mod secrets;
 mod toml;
@@ -14,7 +16,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask <ci | gen-unicode [--check] | check-comments | check-deps | check-unsafe | scan-secrets | fuzz [--seconds N]>";
+const USAGE: &str = "usage: cargo xtask <ci | bundle | render | gen-unicode [--check] | check-comments | check-deps | check-unsafe | scan-secrets | fuzz [--seconds N]>";
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -24,6 +26,8 @@ fn main() -> ExitCode {
     };
     match args.as_slice() {
         [command] if command == "ci" => ci::run(&root),
+        [command] if command == "bundle" => verdict(bundle::run(&root)),
+        [command] if command == "render" => verdict(render::run(&root)),
         [command] if command == "gen-unicode" => verdict(unicode::run(&root, false)),
         [command, flag] if command == "gen-unicode" && flag == "--check" => {
             verdict(unicode::check(&root))

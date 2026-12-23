@@ -121,6 +121,14 @@ fn cargo_path() -> Option<PathBuf> {
     cargo.is_absolute().then_some(cargo)
 }
 
+pub fn cargo(root: &Path, args: &[&str]) -> bool {
+    let Some(cargo) = cargo_path() else {
+        out::error("cargo: CARGO is not an absolute path; run it through `cargo xtask`");
+        return false;
+    };
+    run_cargo(Command::new(cargo).args(args), root, false)
+}
+
 pub fn fuzz(root: &Path, seconds: u64) -> bool {
     let Some(cargo) = cargo_path() else {
         out::error("fuzz: CARGO is not an absolute path");
