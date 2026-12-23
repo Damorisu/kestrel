@@ -29,7 +29,7 @@ fn empty_and_mixed_lines_share_exact_fixed_line_height_per_font() {
         "\u{1F469}\u{200D}\u{1F4BB}",
     ];
 
-    for face in [Face::System, Face::Emphasis, Face::Mono] {
+    for face in [Face::System, Face::Emphasis, Face::Slanted, Face::Mono] {
         for pt in [12.0, 13.0, 18.0, 24.0] {
             let font = ui_font(face, pt);
             let sys_font = SysFont::new(to_sys_face(face), pt).unwrap();
@@ -66,7 +66,7 @@ fn hangul_latin_nfd_combining_and_trailing_non_bmp_hit_and_x_stay_on_grapheme_bo
         "AB \u{1F469}\u{200D}\u{1F4BB} C",
     ];
 
-    for face in [Face::System, Face::Emphasis, Face::Mono] {
+    for face in [Face::System, Face::Emphasis, Face::Slanted, Face::Mono] {
         let font = ui_font(face, 16.0);
         assert_eq!(measure.x(font, "", 0), Ok(0.0));
         assert_eq!(measure.x(font, "", 1), Err(UiError::Invalid("text offset")));

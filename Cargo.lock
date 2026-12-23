@@ -7,9 +7,13 @@ name = "kestrel"
 version = "0.0.0"
 dependencies = [
  "kestrel-base",
+ "kestrel-edit",
  "kestrel-macos",
+ "kestrel-md",
  "kestrel-sys",
+ "kestrel-text",
  "kestrel-ui",
+ "kestrel-vault",
 ]
 
 [[package]]
@@ -17,6 +21,15 @@ name = "kestrel-base"
 version = "0.0.0"
 dependencies = [
  "kestrel-sys",
+]
+
+[[package]]
+name = "kestrel-edit"
+version = "0.0.0"
+dependencies = [
+ "kestrel-base",
+ "kestrel-text",
+ "kestrel-ui",
 ]
 
 [[package]]
@@ -60,6 +73,15 @@ name = "kestrel-ui"
 version = "0.0.0"
 dependencies = [
  "kestrel-base",
+ "kestrel-text",
+]
+
+[[package]]
+name = "kestrel-vault"
+version = "0.0.0"
+dependencies = [
+ "kestrel-base",
+ "kestrel-sys",
  "kestrel-text",
 ]
 

@@ -107,7 +107,7 @@ mod message;
 mod tests;
 
 mod queue;
-pub use queue::{Main, dispatch};
+pub use queue::{Main, dispatch, later};
 mod app;
 mod class;
 pub use app::{
@@ -116,6 +116,8 @@ pub use app::{
 };
 mod board;
 pub use board::{copy, paste};
+mod panel;
+pub use panel::choose_folder;
 
 mod text;
 pub use text::{Face, Font, Line, Metrics};

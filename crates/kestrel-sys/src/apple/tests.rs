@@ -195,11 +195,14 @@ int main(void){
 _Static_assert(_Alignof(void*)==(1<<3),"ivar alignment");
 if(pthread_main_np()!=1 || dispatch_get_main_queue()!=(dispatch_queue_t)&_dispatch_main_q)return __LINE__;
 void (*enqueue)(dispatch_queue_t,void*,dispatch_function_t)=dispatch_async_f;
+dispatch_time_t (*dtime)(dispatch_time_t,int64_t)=dispatch_time;
+void (*after)(dispatch_time_t,dispatch_queue_t,void*,dispatch_function_t)=dispatch_after_f;
+_Static_assert(DISPATCH_TIME_NOW==0 && sizeof(dispatch_time_t)==8,"dispatch_time");
 BOOL (*ivar)(Class,const char*,size_t,uint8_t,const char*)=class_addIvar;
 BOOL (*method)(Class,SEL,IMP,const char*)=class_addMethod;
 BOOL (*protocol)(Class,Protocol*)=class_addProtocol;
 ptrdiff_t (*offset)(Ivar)=ivar_getOffset;
-if(!enqueue || !ivar || !method || !protocol || !offset)return __LINE__;
+if(!enqueue || !dtime || !after || !ivar || !method || !protocol || !offset)return __LINE__;
 
 _Static_assert(__OBJC_BOOL_IS_BOOL==1,"BOOL");
 "#,
@@ -372,6 +375,7 @@ CFDictionaryRef (*f_dict_create)(CFAllocatorRef, const void **, const void **, C
 const void *(*f_dict_get)(CFDictionaryRef, const void *) = CFDictionaryGetValue;
 CFAttributedStringRef (*f_attr_create)(CFAllocatorRef, CFStringRef, CFDictionaryRef) = CFAttributedStringCreate;
 CTFontRef (*f_font_ui)(CTFontUIFontType, CGFloat, CFStringRef) = CTFontCreateUIFontForLanguage;
+CTFontRef (*f_font_copy)(CTFontRef, CGFloat, const CGAffineTransform *, CTFontDescriptorRef) = CTFontCreateCopyWithAttributes;
 CGFloat (*f_font_ascent)(CTFontRef) = CTFontGetAscent;
 CGFloat (*f_font_descent)(CTFontRef) = CTFontGetDescent;
 CGFloat (*f_font_leading)(CTFontRef) = CTFontGetLeading;
@@ -394,7 +398,7 @@ if (!f_data_create || !f_data_mut || !f_data_len || !f_data_ptr || !f_array_crea
 if (!f_bmp_image || !f_img_release || !f_img_w || !f_img_h || !f_draw_img) return __LINE__;
 if (!f_dst_create || !f_dst_add || !f_dst_fin) return __LINE__;
 if (!f_src_allow || !f_src_create || !f_src_type || !f_src_count || !f_src_img) return __LINE__;
-if (!f_dict_create || !f_dict_get || !f_attr_create || !f_font_ui || !f_font_ascent || !f_font_descent || !f_font_leading) return __LINE__;
+if (!f_dict_create || !f_dict_get || !f_attr_create || !f_font_ui || !f_font_copy || !f_font_ascent || !f_font_descent || !f_font_leading) return __LINE__;
 if (!f_ts_create || !f_ts_line || !f_line_bounds || !f_line_offset || !f_line_index || !f_line_draw || !f_text_matrix) return __LINE__;
 "#
     ));
@@ -471,6 +475,7 @@ if (!f_ts_create || !f_ts_line || !f_line_bounds || !f_line_offset || !f_line_in
         "kCTForegroundColorFromContextAttributeName",
         "kCTTypesetterOptionAllowUnboundedLayout",
         "CTFontCreateUIFontForLanguage",
+        "CTFontCreateCopyWithAttributes",
         "CTFontGetAscent",
         "CTFontGetDescent",
         "CTFontGetLeading",
@@ -483,6 +488,8 @@ if (!f_ts_create || !f_ts_line || !f_line_bounds || !f_line_offset || !f_line_in
         "CGContextSetTextMatrix",
         "pthread_main_np",
         "dispatch_async_f",
+        "dispatch_time",
+        "dispatch_after_f",
         "_dispatch_main_q",
         "CFRunLoopRun",
         "objc_allocateClassPair",
@@ -715,6 +722,24 @@ if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("stringFo
 if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("clearContents")),"q16@0:8"))return __LINE__;
 if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("setString:forType:")),"B32@0:8@16@24"))return __LINE__;
 if(!NSPasteboardTypeString)return __LINE__;
+"#);
+    source.push_str(&format!(
+        "_Static_assert(NSModalResponseOK=={},\"modal ok\");\n",
+        panel::MODAL_OK
+    ));
+    source.push_str(r#"
+if(check(class_getClassMethod([NSOpenPanel class],sel_registerName("openPanel")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSOpenPanel class],sel_registerName("setCanChooseFiles:")),"v20@0:8B16"))return __LINE__;
+if(check(class_getInstanceMethod([NSOpenPanel class],sel_registerName("setCanChooseDirectories:")),"v20@0:8B16"))return __LINE__;
+if(check(class_getInstanceMethod([NSOpenPanel class],sel_registerName("setAllowsMultipleSelection:")),"v20@0:8B16"))return __LINE__;
+if(check(class_getInstanceMethod([NSOpenPanel class],sel_registerName("setCanCreateDirectories:")),"v20@0:8B16"))return __LINE__;
+if(check(class_getInstanceMethod([NSOpenPanel class],sel_registerName("setPrompt:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSOpenPanel class],sel_registerName("runModal")),"q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSOpenPanel class],sel_registerName("URL")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSURL class],sel_registerName("isFileURL")),"B16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSURL class],sel_registerName("path")),"@16@0:8"))return __LINE__;
+if(check(class_getClassMethod([NSURL class],sel_registerName("URLWithString:")),"@24@0:8@16"))return __LINE__;
+if(check(class_getClassMethod([NSURL class],sel_registerName("fileURLWithPath:")),"@24@0:8@16"))return __LINE__;
 "#);
     source.push_str(r#"
 Class value=[NSValue class];

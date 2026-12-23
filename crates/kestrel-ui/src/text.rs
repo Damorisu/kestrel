@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 
 const MAX_PASTE_BYTES: usize = 4_194_304;
 
-pub(crate) fn is_hidden(ch: char) -> bool {
+pub fn is_hidden(ch: char) -> bool {
     matches!(
         ch,
         '\u{0000}'..='\u{001F}'

@@ -54,11 +54,12 @@ pub(super) struct Log {
     records: &'static [Record],
 }
 
+#[derive(Clone)]
 pub(super) struct Summary {
     pub(super) title: String,
     pub(super) note: String,
     pub(super) relations: Vec<String>,
-    pub(super) records: usize,
+    pub(super) list: String,
 }
 
 pub(super) struct FlowView {
@@ -113,6 +114,7 @@ const SERVER: u64 = 106;
 const CHANGE: u64 = 107;
 const NOTE: u64 = 108;
 
+pub(super) const DEMO_NOTE: &str = "입력 사건 순서";
 const AGENT: &str = "에이전트";
 const HELPER: &str = "하위 에이전트";
 const TERMINAL: &str = "Ghostty · 백그라운드";
@@ -374,7 +376,7 @@ impl Log {
             title,
             note,
             relations: self.links().iter().filter_map(relation).collect(),
-            records,
+            list: format!("명령 기록 {records}건"),
         }
     }
 }
@@ -421,10 +423,6 @@ pub(super) fn sidebar_rows() -> Vec<Row> {
         part(STUDY, 3),
         part(TESTS, 2),
         part(SERVER, 2),
-        (3, 0, "볼트", false),
-        (4, 0, "연습장", true),
-        (5, 1, "노트", true),
-        (6, 1, "자료", true),
     ];
     let row = |(id, depth, title, enabled): (u64, usize, &str, bool)| Row {
         id: Id(id),

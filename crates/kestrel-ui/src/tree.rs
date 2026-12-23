@@ -4,7 +4,7 @@ use crate::{
     Scroll, Size, Theme, Widget,
     widget::{FOCUS_EDGE, RADIUS, surface},
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const MAX_ROWS: usize = 100_000;
 const MAX_DEPTH: usize = 64;
@@ -104,6 +104,59 @@ impl Tree {
             .and_then(|(at, item)| Some((at, item.open.as_mut()?)))
             .ok_or(Error::Invalid("tree row"))?;
         *open = !*open;
+        self.unfold();
+        self.selected = self
+            .selected
+            .map(|selected| self.shown_index(selected).map_or(at, |_| selected));
+        Ok(())
+    }
+
+    pub fn update(&mut self, rows: &[Row], fresh: bool) -> Result<()> {
+        let mut next = Self::new(rows)?;
+        let known: HashMap<Id, Option<bool>> =
+            self.items.iter().map(|item| (item.id, item.open)).collect();
+        for item in &mut next.items {
+            if let Some(open) = &mut item.open {
+                *open = known.get(&item.id).copied().flatten().unwrap_or(fresh);
+            }
+        }
+        next.unfold();
+        let still = |at: Option<usize>| {
+            let id = self.items.get(at?)?.id;
+            let mut shown = next.shown.iter().copied();
+            shown.find(|&at| {
+                let item = next.items.get(at);
+                item.is_some_and(|item| item.enabled && item.id == id)
+            })
+        };
+        let (selected, pressed) = (still(self.selected), still(self.pressed));
+        next.selected = selected.or(next.selected);
+        next.pressed = pressed;
+        next.focused = self.focused;
+        next.scroll = self.scroll;
+        *self = next;
+        Ok(())
+    }
+
+    pub fn show(&mut self, id: Id) -> Result<()> {
+        let mut items = self.items.iter();
+        let at = items
+            .position(|item| item.id == id && item.enabled)
+            .ok_or(Error::Invalid("tree row"))?;
+        let mut depth = usize::MAX;
+        for item in self.items.iter_mut().take(at + 1).rev() {
+            if item.depth < depth {
+                if depth != usize::MAX {
+                    item.open = Some(true);
+                }
+                depth = item.depth;
+            }
+        }
+        self.unfold();
+        self.select(Some(at)).map(drop)
+    }
+
+    fn unfold(&mut self) {
         let mut closed_at = usize::MAX;
         self.shown.clear();
         for (index, item) in self.items.iter().enumerate() {
@@ -116,10 +169,6 @@ impl Tree {
                 };
             }
         }
-        self.selected = self
-            .selected
-            .map(|selected| self.shown_index(selected).map_or(at, |_| selected));
-        Ok(())
     }
 
     fn selected_item(&self) -> Option<(usize, &Item)> {

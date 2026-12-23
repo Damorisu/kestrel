@@ -272,6 +272,7 @@ pub(crate) const fn to_sys_face(face: UiFace) -> SysFace {
     match face {
         UiFace::System => SysFace::System,
         UiFace::Emphasis => SysFace::Emphasis,
+        UiFace::Slanted => SysFace::Slanted,
         UiFace::Mono => SysFace::Mono,
     }
 }

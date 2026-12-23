@@ -49,7 +49,7 @@ pub(super) fn set(receiver: Id, name: &'static CStr, object: Raw) {
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name), object) }
 }
-fn flag(receiver: Id, name: &'static CStr, enabled: bool) {
+pub(super) fn flag(receiver: Id, name: &'static CStr, enabled: bool) {
     type Send = unsafe extern "C-unwind" fn(Id, Id, bool) -> ();
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name), enabled) }

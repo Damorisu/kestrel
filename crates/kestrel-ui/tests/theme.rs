@@ -27,17 +27,20 @@ const SPEC: [(Role, &str, &str); 15] = [
 const TEXT: f64 = 4.5;
 const MARK: f64 = 3.0;
 
-const USED: [(Role, Role, f64); 15] = [
+const USED: [(Role, Role, f64); 18] = [
     (Role::Text, Role::Background, TEXT),
     (Role::Text, Role::Panel, TEXT),
     (Role::Text, Role::Bar, TEXT),
+    (Role::Text, Role::Track, TEXT),
     (Role::Text, Role::Selection, TEXT),
     (Role::Muted, Role::Background, TEXT),
     (Role::Muted, Role::Panel, TEXT),
     (Role::Muted, Role::Bar, TEXT),
+    (Role::Muted, Role::Track, TEXT),
     (Role::KeyText, Role::KeyBackground, TEXT),
-    (Role::Focus, Role::Background, MARK),
-    (Role::Focus, Role::Panel, MARK),
+    (Role::Focus, Role::Background, TEXT),
+    (Role::Focus, Role::Panel, TEXT),
+    (Role::Focus, Role::Track, TEXT),
     (Role::Focus, Role::Bar, MARK),
     (Role::Focus, Role::Selection, MARK),
     (Role::Provider1, Role::Background, MARK),

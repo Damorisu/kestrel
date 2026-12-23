@@ -124,7 +124,7 @@ pub(super) fn integer(receiver: Id, name: &'static CStr) -> isize {
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name)) }
 }
-fn boolean(receiver: Id, name: &'static CStr) -> bool {
+pub(super) fn boolean(receiver: Id, name: &'static CStr) -> bool {
     type Send = unsafe extern "C-unwind" fn(Id, Id) -> bool;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name)) }

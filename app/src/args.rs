@@ -11,6 +11,8 @@ const DEFAULT_RENDER_SCALE: u8 = 1;
 pub(crate) enum View {
     Shell,
     Palette,
+    Note,
+    Edit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +182,8 @@ fn parse_view(raw: &OsStr) -> Result<View, Error> {
     match ascii_str(raw, "view")? {
         "shell" => Ok(View::Shell),
         "palette" => Ok(View::Palette),
+        "note" => Ok(View::Note),
+        "edit" => Ok(View::Edit),
         _ => Err(Error::Usage("view")),
     }
 }

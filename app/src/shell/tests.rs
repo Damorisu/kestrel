@@ -4,12 +4,14 @@ use kestrel_ui::{
 };
 use std::collections::HashSet;
 
+mod notes;
+
 fn size(w: f64, h: f64) -> Size {
     Size::new(w, h).unwrap()
 }
 
 fn opened(w: f64, h: f64) -> Shell {
-    let mut shell = Shell::new(true, false).unwrap();
+    let mut shell = Shell::new(true).unwrap();
     show(&shell, w, h);
     send(&mut shell, Event::Focus(true));
     shell
@@ -46,6 +48,12 @@ fn click(shell: &mut Shell, area: Area, y: f64) {
     let (x, y) = (rect.x() + rect.w() / 2.0, rect.y() + y);
     point(shell, PointerKind::Down, x, y);
     point(shell, PointerKind::Up, x, y);
+}
+
+fn press_text(shell: &mut Shell, area: Area, text: &str) {
+    let at = spot(shell, area, text);
+    point(shell, PointerKind::Down, at.x() + 1.0, at.y());
+    point(shell, PointerKind::Up, at.x() + 1.0, at.y());
 }
 
 fn typed(shell: &mut Shell, text: &str) {
@@ -195,7 +203,8 @@ fn initials_find_one_command_and_enter_runs_it_once() {
 
 #[test]
 fn a_window_that_opens_active_takes_text_at_once() {
-    let mut shell = Shell::new(true, true).unwrap();
+    let mut shell = Shell::new(true).unwrap();
+    shell.present(View::Palette, &Fixed).unwrap();
     assert!(shell.event(Event::Focus(true), &Fixed).unwrap());
     show(&shell, 960.0, 600.0);
     assert!(shell.editor().is_some());
@@ -212,7 +221,7 @@ fn the_palette_closes_without_running_anything() {
             typed(shell, "없는 명령");
             press(shell, NamedKey::Enter, Modifiers::NONE);
             assert!(shell.palette.is_some());
-            assert!(show(shell, 960.0, 600.0).contains("명령 없음"));
+            assert!(show(shell, 960.0, 600.0).contains("찾은 것이 없습니다"));
             press(shell, NamedKey::Escape, Modifiers::NONE);
         },
         |shell| point(shell, PointerKind::Down, 4.0, 300.0),
@@ -233,14 +242,15 @@ fn the_palette_closes_without_running_anything() {
 fn results_run_by_arrow_keys_and_by_clicking() {
     let mut shell = opened(960.0, 600.0);
     command(&mut shell, OPEN_PALETTE);
-    press(&mut shell, NamedKey::Down, Modifiers::NONE);
+    typed(&mut shell, "전환");
     press(&mut shell, NamedKey::Down, Modifiers::NONE);
     press(&mut shell, NamedKey::Enter, Modifiers::NONE);
-    assert_eq!(shell.focus, Area::Page);
+    assert_eq!(widths(&mut shell), [0.0, 280.0]);
     command(&mut shell, OPEN_PALETTE);
+    typed(&mut shell, "맥락");
     click(&mut shell, Area::Results, 14.0);
     assert!(shell.palette.is_none());
-    assert_eq!(widths(&mut shell), [0.0, 280.0]);
+    assert_eq!(widths(&mut shell), [0.0, 0.0]);
 }
 
 #[test]
@@ -255,7 +265,7 @@ fn a_refused_input_is_explained_until_the_next_one() {
 
 #[test]
 fn only_the_demo_names_sample_projects() {
-    let real = Shell::new(false, false).unwrap();
+    let real = Shell::new(false).unwrap();
     assert_eq!(real.focus, Area::Tabs);
     let (real, demo) = (
         show(&real, 960.0, 600.0),
@@ -274,14 +284,17 @@ fn shortcuts_are_unique_and_unfinished_commands_stay_off() {
     let keys = bindings.iter().filter(|b| !b.key.is_empty());
     let unique: HashSet<_> = keys.clone().map(|b| (b.key, b.modifiers)).collect();
     assert_eq!(unique.len(), keys.count());
-    let off = |editing| -> Vec<&str> {
-        let off = commands::bindings(editing, true)
-            .into_iter()
-            .filter(|b| !b.enabled);
+    let off = |shell: &Shell| -> Vec<&str> {
+        let off = shell.bindings().into_iter().filter(|b| !b.enabled);
         off.map(|b| b.key).collect()
     };
-    assert_eq!(off(true), ["n", "p", "t", "f"]);
-    assert_eq!(off(false), ["n", "p", "t", "a", "c", "x", "v", "f"]);
+    let nothing_open = ["o", "t", "s", "w", "z", "z", "a", "c", "x", "v", "f", "e"];
+    assert_eq!(off(&shell), nothing_open);
+    let mut shell = shell;
+    shell.present(View::Edit, &Fixed).unwrap();
+    assert_eq!(off(&shell), ["o", "t", "z", "z", "f"]);
+    let empty = Shell::new(false).unwrap();
+    assert!(["n", "p", "3"].iter().all(|key| off(&empty).contains(key)));
 }
 
 #[test]
@@ -289,7 +302,10 @@ fn fixed_points_show_the_bar_and_panel_colors() {
     for palette in [false, true] {
         for (w, h) in [(960.0, 600.0), (1440.0, 900.0), (2560.0, 1440.0)] {
             for (dark, mode) in [(false, Mode::Light), (true, Mode::Dark)] {
-                let shell = Shell::new(true, palette).unwrap();
+                let mut shell = Shell::new(true).unwrap();
+                if palette {
+                    shell.present(View::Palette, &Fixed).unwrap();
+                }
                 let list = shell.frame(size(w, h), dark, &Fixed).unwrap();
                 let color = |x, y| -> Option<Rgba> {
                     let at = Point::new(x, y).unwrap();
@@ -310,7 +326,8 @@ fn fixed_points_show_the_bar_and_panel_colors() {
 
 fn records(shell: &Shell) -> (String, usize) {
     let summary = &shell.flow.as_ref().unwrap().summary;
-    (summary.title.clone(), summary.records)
+    let count = summary.list.trim_matches(|c: char| !c.is_ascii_digit());
+    (summary.title.clone(), count.parse().unwrap())
 }
 
 fn spot(shell: &Shell, area: Area, text: &str) -> Point {
@@ -349,7 +366,7 @@ fn a_demo_project_opens_on_its_flow() {
 
 #[test]
 fn an_empty_window_has_no_flow_to_open() {
-    let mut shell = Shell::new(false, false).unwrap();
+    let mut shell = Shell::new(false).unwrap();
     let before = show(&shell, 1440.0, 900.0);
     assert!(!before.contains("흐름"));
     let flow = shell.bindings().into_iter().find(|b| b.id == SHOW_FLOW);
@@ -367,9 +384,7 @@ fn the_sidebar_and_the_card_pick_the_same_part() {
     for (area, name) in ways {
         let mut shell = opened(1440.0, 900.0);
         assert_eq!(records(&shell), ("모든 명령".to_owned(), 17));
-        let at = spot(&shell, area, name);
-        point(&mut shell, PointerKind::Down, at.x(), at.y());
-        point(&mut shell, PointerKind::Up, at.x(), at.y());
+        press_text(&mut shell, area, name);
         assert_eq!(records(&shell), (name.to_owned(), 11), "{area:?}");
         let relations = &shell.flow.as_ref().unwrap().summary.relations;
         assert_eq!(relations.len(), 8);
@@ -382,17 +397,16 @@ fn the_sidebar_and_the_card_pick_the_same_part() {
 #[test]
 fn a_part_in_the_sidebar_opens_the_flow_and_a_folder_shows_everything() {
     let mut shell = opened(1440.0, 900.0);
-    shell.tabs.select(START_TAB).unwrap();
-    let start = show(&shell, 1440.0, 900.0);
-    assert!(start.contains("열린 항목이 없습니다") && !start.contains("명령 기록"));
-    for (row, title, count) in [("조사 담당", "조사 담당", 4), ("노트", "모든 명령", 17)]
-    {
-        let at = spot(&shell, Area::Tree, row);
-        point(&mut shell, PointerKind::Down, at.x(), at.y());
-        point(&mut shell, PointerKind::Up, at.x(), at.y());
+    for _ in 0..2 {
+        shell.tabs.select(START_TAB).unwrap();
+        let start = show(&shell, 1440.0, 900.0);
+        assert!(start.contains("열린 항목이 없습니다") && !start.contains("명령 기록"));
+        press_text(&mut shell, Area::Tree, "조사 담당");
         assert_eq!(shell.tabs.selected(), Some(FLOW_TAB));
-        assert_eq!(records(&shell), (title.to_owned(), count));
+        assert_eq!(records(&shell), ("조사 담당".to_owned(), 4));
     }
+    press_text(&mut shell, Area::Tree, "노트");
+    assert_eq!(records(&shell), ("모든 명령".to_owned(), 17));
 }
 
 #[test]

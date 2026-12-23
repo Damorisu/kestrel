@@ -1,4 +1,4 @@
-# kestrel-ui 명세 (M2)
+# kestrel-ui 명세 (M2·M3)
 
 - `m2.md` 1장을 따른다. 실행 의존은 kestrel-text 하나다. 플랫폼 형과 실제 글꼴 이름을 모른다.
 - Result<T>의 Error는 Invalid(수치·범위·중복 ID·구조), Limit(한도), Measure(조판 실패)다. 변경에 실패하면 직전 상태를 보존한다. Id는 화면 안에서 고유하고 프레임 사이에 안정적인 u64다.
@@ -7,11 +7,11 @@
 ## ⑧ 좌표·측정·표시 목록
 
 - Point(x,y), Size(w,h), Rect(x,y,w,h)는 좌상단 원점에서 오른쪽·아래가 양수인 f64 pt다. 유한한 값만 받고 크기는 0 이상이다. 계산한 끝점도 검사한다. `Rect::contains(self, Point) -> bool`은 왼쪽·위만 포함한다. `intersect(self, Rect) -> Option<Rect>`는 면적이 없으면 None이다.
-- Font는 System·Emphasis·Mono와 1~256pt다. Measure의 `metrics(&self, Font, &str) -> Result<Metrics>`, `x(&self, Font, &str, usize) -> Result<f64>`, `hit(&self, Font, &str, f64) -> Result<usize>`는 폭·상승·하강·행간과 문자소 경계의 UTF-8 바이트 위치를 다룬다. hit는 가장 가까운 삽입점, 동률이면 앞이다.
+- Font는 System·Emphasis·Slanted·Mono와 1~256pt다. Measure의 `metrics(&self, Font, &str) -> Result<Metrics>`, `x(&self, Font, &str, usize) -> Result<f64>`, `hit(&self, Font, &str, f64) -> Result<usize>`는 폭·상승·하강·행간과 문자소 경계의 UTF-8 바이트 위치를 다룬다. hit는 가장 가까운 삽입점, 동률이면 앞이다.
 - 시험용 Fixed는 글꼴에 관계없이 확장 문자소당 8pt, 상승 12·하강 4·행간 0이다. 빈 줄 폭과 위치는 0이다.
 - `Builder::new(Size) -> Result<Self>`, `push(&mut self, Command) -> Result<()>`, `finish(self) -> Result<DisplayList>`, `DisplayList::commands(&self) -> &[Command]`, `snapshot(&self) -> String`. 완성한 목록은 불변이다.
 - Command는 아래 표의 순서로 값을 가진다. 선 폭은 양수, 반지름은 0부터 짧은 변 절반까지다. 클립은 교집합으로 64단까지 쌓는다. 빈 스택 해제와 닫히지 않은 목록은 Invalid다.
-- 클립 포함 100,000개, Text 하나 65,536바이트, 화면의 Text 합 4,194,304바이트까지다. 같은 글도 매번 센다. push 실패 뒤 finish도 실패한다. 화면에 보이지 않는 명령도 한도를 적용한다.
+- 클립 포함 100,000개, Text 하나 65,536바이트, 화면의 Text 합 4,194,304바이트까지다. 같은 글도 매번 센다. push 실패 뒤 finish도 실패한다. 화면에 보이지 않는 명령도 한도를 적용한다. `Builder::is_crowded(&self) -> bool`은 명령 수나 글 합이 한도의 절반을 넘었는지 알려 준다. 노트처럼 양을 미리 알 수 없는 화면은 이때 남은 조각을 그리지 않는다.
 - `visible(&str) -> Result<String>`은 C0·DEL·C1, U+061C·200E·200F·2028·2029·202A~202E·2066~2069를 대문자 4자리 `<U+XXXX>`로 표시한다. 변환 후 길이도 검사한다. Text는 이 문자가 그대로 남았으면 거부한다. 원문은 실행·링크로 해석하지 않는다.
 - 경계: 겹치지 않는 중첩 클립은 (0,0,0,0) 빈 클립으로 쌓고, Fixed는 65,536바이트 초과와 비유한 hit 좌표를 거부하며, 실패한 push는 목록·클립·바이트 합을 바꾸지 않고 첫 오류를 finish로 넘긴다.
 
@@ -23,7 +23,7 @@ UTF-8, BOM 없이 LF로 끝낸다. 첫 줄은 `display 1 w h`다. 명령마다 �
 |---|---|
 | Fill | `fill x y w h radius color` |
 | Line | `line x1 y1 x2 y2 width color` |
-| Text | `text x baseline system/emphasis/mono pt color "글"` (글꼴은 하나만) |
+| Text | `text x baseline system/emphasis/slanted/mono pt color "글"` (글꼴은 하나만) |
 | PushClip | `clip x y w h` |
 | PopClip | `pop` |
 
@@ -39,6 +39,8 @@ UTF-8, BOM 없이 LF로 끝낸다. 첫 줄은 `display 1 w h`다. 명령마다 �
 - `EditState::new(&str) -> Result<Self>`, `apply(&mut self, Edit) -> Result<()>`, `text(&self) -> &str`, `selection(&self) -> Range<usize>`, `cursor(&self) -> usize`, `marked(&self) -> Option<Range<usize>>`. 초기 커서는 끝이다. 임시 글을 포함한 한 줄 전체가 64 KiB까지다. 줄 구분자 U+2028·2029와 ⑧의 무해화 대상은 편집 단계에서 거부한다.
 - Edit의 Mark(글, 상대 선택, 선택적 교체 범위)와 Insert(글, 선택적 교체 범위)는 명시한 범위, 현재 조합, 선택 순으로 대상을 정한다. 범위는 반열린 UTF-8 바이트다. 입력·결과 양쪽에서 문자소 경계를 확인한다. Mark는 새 글 시작에 상대 선택을 더하고 빈 조합은 표시를 푼다. Insert는 삽입 끝에 커서를 두고 조합을 푼다.
 - Unmark는 글을 그대로 확정한다. Cancel은 첫 Mark 전 글과 선택을 되돌린다. Select·Left·Right·Backspace·Delete는 확정 뒤 문자소 단위로 움직인다. 선택이 있으면 삭제는 선택부터 지운다. Shift 이동은 기준점을 유지한다. Extend(위치)는 기준점을 두고 커서만 그 위치로 옮긴다.
+- Move(Motion, Shift 여부)·DeleteTo(Motion)·SelectAll은 낱말·줄·글 단위 명령이다. Motion은 WordLeft·WordRight·LineStart·LineEnd·TextStart·TextEnd이고 한 줄에서는 줄과 글의 끝이 같다. 고른 글이 있으면 DeleteTo는 그것을 지운다. `word_edge(&str, usize, forward: bool) -> Option<usize>`는 문자나 숫자가 든 낱말의 끝(앞으로)이나 처음(뒤로)을 찾는다.
+- `EditState::view(String, anchor: usize, cursor: usize, Option<Range<usize>>) -> Result<Self>`는 여러 줄 편집기가 입력기에 줄 한 줄 사본을 만든다. 위치가 글자 경계가 아니면 Invalid이고 빈 조합은 없는 것으로 본다.
 - 경계: Key는 숨은 문자를 거부하는 Char와 13개 Named(Enter·Escape·Tab·Backspace·Delete·화살표 넷·Home·End·PageUp·PageDown)로 나누고 뗌의 반복을 거부한다. Pointer는 Down·Drag·Up에 버튼(Down은 클릭 수 1 이상), Move·Cancel에 버튼 없음·클릭 수 0을 요구하고 Wheel은 비유한 델타를 거부한다. 비조합 중 Unmark·Cancel은 변화 없이 성공하고, 선택 중 일반 좌우 이동은 끝으로 접히며, 삭제 뒤 인접 문자소가 합쳐져 커서가 경계 밖이면 상태를 보존한 채 Invalid다.
 - 완료 조건은 `ㅎ → 하 → 한` 갱신 뒤 확정이 한 글자, 선택 교체 후 취소가 원문, 빈 조합 뒤 marked가 None인 것이다. NFD·ZWJ·결합 문자 삭제, 잘못된 상대 선택·초과 시 상태 불변을 시험한다. 무작위 편집 뒤 모든 범위가 유효한지 퍼즈한다.
 
@@ -63,6 +65,7 @@ UTF-8, BOM 없이 LF로 끝낸다. 첫 줄은 `display 1 w h`다. 명령마다 �
 - 원본 TRACK #2A2A2A와 AXIS #474747은 다크 장식용으로도 쓴다. HEAT 순서는 #242424·#0F4A96·#1B64BE·#257DE0·#519CED·#9DC8F7이다. M2에 열지도는 없다.
 - 채널을 255로 나눈 c가 0.04045 이하면 c/12.92, 그 밖은 ((c+0.055)/1.055)의 2.4승이다. 선형 RGB에 0.2126·0.7152·0.0722를 곱해 더한 밝기 L로 (밝은 L+0.05)/(어두운 L+0.05)를 구한다.
 - 글은 4.5:1, 초점·필수 경계·식별 기호는 3:1 이상이다. 선택 행은 본문색만 쓴다. 공급자 색은 바탕 위 구분 기호에만 쓴다. 상태는 본문색 기호와 상태명을 함께 쓰고 경고·위험 원색은 장식에만 쓴다.
+- 노트의 링크는 바탕·패널·트랙 위의 초점색 글이고, 낱말 속 코드는 트랙 위의 글이며, 숨은 문자 표시는 키 배경 위의 키 글이다. 모두 글의 기준인 4.5:1을 지킨다.
 - 경계: Role은 표의 순서대로 Background·Panel·Bar·Track·Selection·Text·Muted·Focus·KeyBackground·KeyText·Warning·Danger·Provider1~3이다(본문·선택 글은 Text 하나, 키 배경·글은 둘로 나눈다). contrast는 불투명색을 전제하고 알파를 보지 않는다. 라이트의 공급자 3은 바탕에서만 3:1을 넘으므로(패널 위 약 2.77) 공급자 기호를 패널·막대·선택 행 위에 두지 않는다. HEAT 순서는 쓰는 기능이 생길 때 만든다.
 - 완료 조건은 두 외관의 모든 사용 쌍을 반올림 없이 검사하고 다크 선택 행에 보조색을 쓰면 실패하는 것이다. 흑백에서도 상태명이 남는다.
 
@@ -119,6 +122,7 @@ pub enum Node {
 - Row의 필드는 `id`·`depth`·`title`·`enabled`다. 처음에는 모두 펼치고 첫 활성 행을 고른다. 활성 행이 없으면 고른 행도 없다. 제목은 ⑧의 `visible`을 거친 길이로 센다.
 - 행은 28pt(`Tree::ROW_HEIGHT`), 글은 시스템 13pt다. 들여쓰기는 단마다 16pt이고 폭의 절반에서 멈춘다. 자식이 있는 행은 제목 앞 20pt에 접힘 화살표를 선으로 그린다. 고른 행은 선택 배경이고 초점이 있으면 2pt 초점선을 두른다. 비활성 글은 보조색이다.
 - 활성 행을 누르면 고르고 같은 행에서 놓으면 활성화한다. 화살표를 누르면 고르지 않고 접거나 펼친다. Enter·Space는 고른 행을 한 번 활성화한다. 위아래는 끝에서 멈추고 반복 키를 받는다. 수정 키가 있으면 받지 않는다.
+- `update(&mut self, &[Row], fresh: bool) -> Result<()>`는 행을 바꾸되 같은 Id의 펼침·선택·누름과 초점·스크롤을 유지한다. 자식이 새로 생긴 행은 `fresh`면 펼치고 아니면 접는다. 고른 행이 사라지면 첫 활성 행을 고른다. `show(&mut self, Id) -> Result<()>`는 조상을 펼치고 그 행을 고른다. 없는 행이나 비활성 행은 Invalid다.
 - 경계: `toggle`은 자식이 있는 활성 행만 받고 그 밖은 Invalid다. 왼쪽 키의 부모는 가장 가까운 활성 조상이다. 접었다 펴도 안쪽의 접힘은 그대로다. 깊이 도약과 중복 Id는 Invalid, 단·행·제목 합 초과는 Limit다.
 - `Scroll::reveal(&mut self, Rect) -> Result<Point>`은 영역이 보일 만큼만 움직이고, 영역이 창보다 크면 시작점에 맞춘다.
 
@@ -126,7 +130,7 @@ pub enum Node {
 
 - `Tabs::new(&[(Id, String)]) -> Result<Self>`, `select(&mut self, Id) -> Result<()>`, `close(&mut self, Id) -> Result<Option<Id>>`. 256개, 제목당 256바이트다. 처음은 첫 탭, 빈 경우 None이다.
 - 완료 조건은 좌우 순환과 클릭의 동일 선택, 선택 탭 닫기 뒤 오른쪽 우선·없으면 왼쪽, 마지막 닫기 뒤 빈 본문, 알 수 없는 Id 거부다.
-- `selected(&self) -> Option<Id>`. `close`는 닫은 뒤 고른 탭을 돌려준다. 고르지 않은 탭을 닫으면 선택은 그대로다.
+- `selected(&self) -> Option<Id>`. `close`는 닫은 뒤 고른 탭을 돌려준다. 고르지 않은 탭을 닫으면 선택은 그대로다. `put(&mut self, Id, &str) -> Result<()>`는 그 Id의 제목을 바꾸고, 없으면 끝에 더한다. 고른 탭은 그대로다.
 - 탭 폭은 영역을 탭 수로 나눈 값을 96~200pt로 제한하고 1pt 단위로 내린다. 넘치면 가로로 스크롤하고, 고른 탭이 바뀌면 그 탭이 보이게 움직인다. 휠로도 움직인다.
 - 바닥은 막대색이고 고른 탭은 바탕색에 위쪽 2pt 초점색 표시와 본문색 글을 쓴다. 나머지 글은 보조색이다. 글은 좌우 8pt를 비우고 그 안에서 자른다. 초점이 있으면 고른 탭에 2pt 초점선을 두른다.
 - 경계: 왼쪽 버튼을 누르는 순간 고른다. 방향키는 반복을 받고 수정 키가 있으면 받지 않는다. 중복·미지 Id는 Invalid, 개수·제목 초과는 Limit다.
@@ -140,6 +144,14 @@ pub enum Node {
 - `single_line(&str) -> Result<String>`이 아래의 붙여넣기 변환을 한다.
 - 붙여넣기는 원문 4 MiB까지 받는다. 끝의 CR·LF를 모두 지운 뒤 내부 CRLF 한 쌍, 단독 CR·LF, 탭을 각각 공백 하나로 바꾼다. 나머지 ⑫ 금지 문자나 교체 후 64 KiB 초과는 전체를 거부하고 화면에 이유를 보인다. 글·선택·조합은 유지한다.
 - 완료 조건은 `가\r\n나\t다\n`이 ‘가 나 다’가 되고 NUL·U+202E가 섞이면 전체 거부되는 것, 한글 조합 밑줄의 두 끝과 확정 뒤 제거, Shift 선택·끌기, 좁은 칸의 끝 커서 클릭 왕복, 붙여넣기 초과 뒤 원문 유지 스냅숏이다.
+
+## 줄바꿈
+
+- `wrap(&[Span], max: f64, &dyn Measure, &mut Widths) -> Result<Vec<WrappedRow>>`. Span은 글과 글꼴이다. 행의 Piece는 Span 번호, 바이트 범위, 종류(Text·Tab·Mark), 가로 위치, 폭이다. 줄바꿈 문자는 어느 조각에도 넣지 않는다.
+- 한글과 라틴 낱말은 통째로 다음 행에 보내고, 한자와 가나는 글자 사이에서 나눈다. 닫는 괄호와 문장부호로 행을 시작하지 않고 여는 괄호로 끝내지 않는다. 낱말 뒤의 공백은 폭을 넘어도 그 행에 남는다.
+- 폭보다 긴 낱말과 256바이트를 넘는 낱말은 문자소 사이에서 자른다. 탭은 공백 네 칸 간격의 다음 자리까지다. 숨은 문자와 256바이트를 넘는 문자소는 Mark이고 `mark_label(&str) -> Result<String>`이 `<U+XXXX>`나 `<N bytes>`를 만든다. 행 하나는 4,096바이트까지다.
+- `Widths`는 잰 낱말의 폭을 글꼴마다 65,536개까지 기억하고 넘으면 비운다.
+- 완료 조건은 무작위 글에서 줄바꿈을 뺀 모든 바이트가 순서대로 한 번씩 나오고, 조각의 위치가 앞 조각의 끝이며, 조각이 둘 이상인 행이 공백을 빼면 폭을 넘지 않는 것이다. 폭보다 넓은 Mark는 예외다.
 
 ## ㉓ 나눔 막대·접기
 

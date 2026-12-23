@@ -136,13 +136,24 @@ impl Shell {
         p.widget(&panes.sidebar, area(Area::SidebarBar))?;
         p.widget(&panes.context, area(Area::ContextBar))?;
         p.widget(&self.tabs, area(Area::Tabs))?;
-        if let Some(view) = self.open_flow() {
+        if let Some(note) = self.note() {
+            let page = area(Area::Page);
+            if note.reading {
+                note.lay(&|name| self.knows(name), page, measure)?;
+            } else {
+                self.editor.set(note.editor.view(page, measure)?);
+            }
+            note.paint(page, &p.theme, measure, &mut p.out)?;
+            p.widget(&self.outline, area(Area::Records))?;
+        } else if let Some(view) = self.open_flow() {
             p.widget(&view.flow, area(Area::Page))?;
-            summary(&mut p, area(Area::Summary), &view.summary)?;
             p.widget(&view.records, area(Area::Records))?;
         } else {
             page(&mut p, area(Area::Page))?;
             context(&mut p, area(Area::Context))?;
+        }
+        if let Some(about) = self.about() {
+            summary(&mut p, area(Area::Summary), &about)?;
         }
         self.status(&mut p, inset(area(Area::Status), GAP * 1.5)?)?;
         if let Some(palette) = &self.palette {
@@ -157,7 +168,7 @@ impl Shell {
             if palette.rows == 0 {
                 let font = Font::new(Face::System, FONT_PT)?;
                 let row = inset(area(Area::Results), GAP)?;
-                p.text(row, "명령 없음", font, Role::Muted, false)?;
+                p.text(row, "찾은 것이 없습니다", font, Role::Muted, false)?;
             }
             self.editor
                 .set(Some(palette.field.view(area(Area::Field), measure)?));
@@ -167,9 +178,11 @@ impl Shell {
 
     fn status(&self, p: &mut Painter<'_>, area: Rect) -> Result<()> {
         let font = Font::new(Face::System, FONT_PT - 1.0)?;
-        let states = ["데모", "데몬 연결 안 됨", "색인 대기"];
+        let notes = self.notes.as_ref().map(|n| format!("노트 {}개", n.count()));
+        let states = ["데모".to_owned(), "데몬 연결 안 됨".to_owned()];
+        let states = states.into_iter().skip(usize::from(!self.demo));
         let mut x = area.x();
-        for text in states.iter().skip(usize::from(!self.demo)) {
+        for text in &states.chain(notes).collect::<Vec<_>>() {
             let y = area.y() + (area.h() - DOT) / 2.0;
             let width = p.width(text, font)?;
             if x + DOT + GAP + width > area.right() {
@@ -186,10 +199,10 @@ impl Shell {
             )?;
             x += width + GAP * 2.0;
         }
-        if let Some(notice) = self.notice {
+        if let Some(notice) = &self.notice {
             let width = p.width(notice, font)?.min((area.right() - x).max(0.0));
             let place = Rect::new(area.right() - width, area.y(), width, area.h())?;
-            p.text(place, notice, font, Role::Danger, false)?;
+            p.text(place, notice, font, Role::Text, false)?;
         }
         Ok(())
     }
@@ -290,10 +303,9 @@ fn summary(p: &mut Painter<'_>, area: Rect, summary: &Summary) -> Result<()> {
         y += RELATION;
     }
     p.fill(line(inner, y + GAP, 1.0)?, 0.0, Role::Track)?;
-    let heading = format!("명령 기록 {}건", summary.records);
     p.text(
         line(inner, y + GAP * 2.0, LINE)?,
-        &heading,
+        &summary.list,
         strong,
         Role::Text,
         false,

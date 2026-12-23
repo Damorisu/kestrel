@@ -1,6 +1,7 @@
 use kestrel_ui::{
-    Edit, EditState, Error, Event, Key, KeyEvent, KeyState, MAX_TEXT_BYTES, Modifiers, NamedKey,
-    Point, PointerButton, PointerEvent, PointerKind, Result, ScrollPhase, ScrollUnit, WheelEvent,
+    Edit, EditState, Error, Event, Key, KeyEvent, KeyState, MAX_TEXT_BYTES, Modifiers, Motion,
+    NamedKey, Point, PointerButton, PointerEvent, PointerKind, Result, ScrollPhase, ScrollUnit,
+    WheelEvent, word_edge,
 };
 
 use std::ops::Range;
@@ -1020,5 +1021,63 @@ fn extending_keeps_the_anchor_and_refuses_broken_positions() -> Result<()> {
     }
     state.apply(Edit::Extend(0))?;
     assert_eq!((state.selection(), state.marked()), (0..3, None));
+    Ok(())
+}
+
+#[test]
+fn motions_and_deletions_by_word_line_and_text() -> Result<()> {
+    let text = "노트를 열어, read it";
+    let edge = |from, forward| word_edge(text, from, forward);
+    let read = text.find("read").unwrap();
+    assert_eq!(edge(0, true), Some("노트를".len()));
+    assert_eq!(edge("노트를".len(), true), Some("노트를 열어".len()));
+    assert_eq!(edge("노트를 열어".len(), true), Some(read + 4));
+    assert_eq!(edge(text.len(), true), None);
+    assert_eq!(edge(text.len(), false), Some(read + 5));
+    assert_eq!(edge(read, false), Some("노트를 ".len()));
+    assert_eq!(edge(0, false), None);
+
+    let mut state = EditState::new(text)?;
+    state.apply(Edit::Move {
+        to: Motion::WordLeft,
+        shift: true,
+    })?;
+    assert_eq!(state.selection(), read + 5..text.len());
+    state.apply(Edit::DeleteTo(Motion::WordLeft))?;
+    assert_eq!(state.text(), "노트를 열어, read ");
+    state.apply(Edit::DeleteTo(Motion::WordLeft))?;
+    assert_eq!(state.text(), "노트를 열어, ");
+    state.apply(Edit::Move {
+        to: Motion::LineStart,
+        shift: false,
+    })?;
+    state.apply(Edit::DeleteTo(Motion::WordRight))?;
+    assert_eq!(state.text(), " 열어, ");
+    state.apply(Edit::SelectAll)?;
+    assert_eq!(state.selection(), 0..state.text().len());
+    state.apply(Edit::Move {
+        to: Motion::TextEnd,
+        shift: false,
+    })?;
+    state.apply(Edit::DeleteTo(Motion::LineStart))?;
+    assert_eq!(state.text(), "");
+    state.apply(Edit::DeleteTo(Motion::TextEnd))?;
+    assert_eq!(state.text(), "");
+    Ok(())
+}
+
+#[test]
+fn a_view_keeps_its_ranges_and_refuses_bad_ones() -> Result<()> {
+    let state = EditState::view("한글".to_owned(), 6, 3, Some(0..3))?;
+    assert_eq!((state.selection(), state.cursor()), (3..6, 3));
+    assert_eq!(state.marked(), Some(0..3));
+    assert_eq!(
+        EditState::view("한".to_owned(), 0, 0, Some(0..0))?.marked(),
+        None
+    );
+    assert!(EditState::view("한".to_owned(), 1, 0, None).is_err());
+    assert!(EditState::view("한".to_owned(), 0, 4, None).is_err());
+    assert!(EditState::view("한".to_owned(), 0, 0, Some(0..2)).is_err());
+    assert!(EditState::view("a\tb".to_owned(), 0, 0, None).is_err());
     Ok(())
 }

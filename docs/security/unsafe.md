@@ -23,12 +23,8 @@
 | crates/kestrel-sys/src/fs.rs | remove | 1 | 부모 fd와 NUL 종단 이름을 호출이 끝날 때까지 유지하고 바이트를 수정하지 않는다. |
 | crates/kestrel-sys/src/fs.rs | move_to | 1 | 두 부모 fd와 두 NUL 종단 이름을 배타적 이동 호출 내내 유지하며 이름은 읽기 전용이다. |
 | crates/kestrel-sys/src/fs.rs | move_to | 2 | 두 부모 fd와 두 불변 NUL 종단 바이트열은 renameat이 돌아올 때까지 살아 있다. |
-| crates/kestrel-sys/src/fs.rs | entries_up_to | 1 | 독립적으로 연 디렉터리 fd는 성공한 경우에만 스트림으로 소유권을 한 번 이전한다. |
+| crates/kestrel-sys/src/fs.rs | entries_through | 1 | 호출 동안 새로 연 폴더 fd와 ABI 대조한 요청 구조체를 유지하고, 독점한 버퍼의 시작과 정확한 길이를 넘긴다. 커널은 그 안에만 쓰고 포인터를 보관하지 않으며, 결과는 길이를 확인하며 바이트로만 읽는다. |
 | crates/kestrel-sys/src/fs.rs | stat_at | 1 | 부모와 불변 NUL 종단 이름을 유지하며 독점 8정렬 144바이트 stat에만 출력한다. |
-| crates/kestrel-sys/src/fs.rs | next | 1 | 이 스레드가 보유한 열린 스트림을 독점 대여하며 이전 레코드 대여는 끝났다. |
-| crates/kestrel-sys/src/fs.rs | next | 2 | 성공한 readdir의 현재 레코드 안에서 대조한 d_type 위치의 한 바이트를 다음 호출 전에 읽는다. |
-| crates/kestrel-sys/src/fs.rs | next | 3 | 현재 레코드 안의 NUL 종단 d_name을 바이트 단위로 빌린다. 스트림 독점 대여가 끝나기 전에는 재호출과 해제가 불가능하다. |
-| crates/kestrel-sys/src/fs.rs | drop | 1 | 레코드 대여가 모두 끝난 뒤 공유하지 않은 유효한 스트림을 한 번만 해제한다. |
 | crates/kestrel-sys/src/process/native.rs | - | 1 | Darwin arm64 선언은 C 원형을 따른다. kill과 killpg는 정수 두 개만 받고 호출자 메모리 주소를 받지 않는다. |
 | crates/kestrel-sys/src/process/native.rs | configured | 1 | 정렬된 지역 핸들 한 개에만 쓰며 성공해야 소유권을 받는다. |
 | crates/kestrel-sys/src/process/native.rs | configured | 2 | 초기화된 속성을 단독 대여하며 플래그는 값으로 전달한다. |
@@ -62,6 +58,7 @@
 | crates/kestrel-sys/src/signal.rs | install | 2 | 게시 전 단독 소유한 fd에 F_SETFD가 요구하는 int를 넘기며 포인터가 없다. |
 | crates/kestrel-sys/src/signal.rs | install | 3 | ABI 대조한 정렬된 지역 구조체를 호출 동안 빌려 주고 이전 값 출력은 null이다. 복사되는 처리기와 원자 상태는 모든 스레드에서 프로세스 종료까지 유효하다. |
 | crates/kestrel-sys/src/fs.rs | ensure_private_dir | 1 | 열린 폴더를 호출 동안 유지하며 단독 지역 Stat의 정렬된 144바이트에만 쓴다. |
+| crates/kestrel-sys/src/fs.rs | copy_metadata | 1 | 호출 동안 살아 있는 열린 두 파일 fd와 NULL 상태 및 ABI 대조한 COPYFILE_METADATA만 넘긴다. |
 | crates/kestrel-sys/src/lock.rs | - | 1 | flock은 정수 fd와 연산만 받고 커널 잠금만 조작하며 사용자 포인터가 없다. |
 | crates/kestrel-sys/src/peer.rs | - | 1 | Darwin socklen_t는 u32다. libbsm의 pid, pidversion, euid 변환은 각각 32바이트 토큰을 값으로 받아 복사본에서 정수만 반환한다. |
 | crates/kestrel-sys/src/peer.rs | identity | 1 | 빌린 소켓과 서로 겹치지 않는 지역 u32 두 개를 호출 동안 유지하고 이 스레드만 쓴다. |
@@ -117,10 +114,12 @@
 | crates/kestrel-sys/src/apple/class.rs | instance | 2 | new는 인자 없이 객체를 반환하는 C-unwind 메시지다. |
 | crates/kestrel-sys/src/apple/class.rs | instance | 3 | 등록한 대리자·뷰·탐침 클래스에서 받은 비널 +1만 Owned로 옮긴다. |
 | crates/kestrel-sys/src/apple/class.rs | instance | 4 | 새 인스턴스의 빈 포인터 슬롯에 독점 Box를 한 번 이전한다. |
-| crates/kestrel-sys/src/apple/queue.rs | - | 1 | 메인 큐 심볼은 주소만 쓰며 작업 함수는 C ABI로 문맥 하나를 받는다. |
+| crates/kestrel-sys/src/apple/queue.rs | - | 1 | 메인 큐 심볼은 주소만 쓰며 dispatch_time·dispatch_async_f·dispatch_after_f는 SDK 원형과 대조하고 작업 함수는 C ABI로 문맥 하나를 받는다. |
 | crates/kestrel-sys/src/apple/queue.rs | get | 1 | 인자 없는 pthread_main_np의 int 결과가 1일 때만 표지를 만든다. |
 | crates/kestrel-sys/src/apple/queue.rs | dispatch | 1 | 영속 메인 큐에 F의 Box를 넘기고 같은 F의 콜백을 한 번 예약한다. |
-| crates/kestrel-sys/src/apple/queue.rs | run | 1 | 한 번 호출되는 작업에서 예약한 동일 형의 Box를 복원한다. |
+| crates/kestrel-sys/src/apple/queue.rs | later | 1 | 1시간 이하로 확인한 나노초 간격을 DISPATCH_TIME_NOW(0)에 더해 시각 값만 계산한다. |
+| crates/kestrel-sys/src/apple/queue.rs | later | 2 | 메인 스레드 표지(&Main)로 호출하며 영속 메인 큐에 F의 Box를 넘기고 같은 F의 콜백을 지정 시각에 한 번 예약한다. |
+| crates/kestrel-sys/src/apple/queue.rs | run | 1 | 메인 스레드 확인 뒤 한 번 호출되는 작업에서 예약한 동일 형의 Box를 복원한다. |
 | crates/kestrel-sys/tests/main_queue.rs | - | 1 | 시험에서 실행 루프와 예외를 일으킬 수 있는 메시지를 C-unwind로 선언한다. |
 | crates/kestrel-sys/tests/main_queue.rs | exception | 1 | 송신 전용 심볼의 함수 포인터다. |
 | crates/kestrel-sys/tests/main_queue.rs | exception | 2 | array는 객체를 반환하고 추가 인자가 없다. |
@@ -261,21 +260,23 @@
 | crates/kestrel-sys/src/apple/draw.rs | text | 6 | 같은 호출에서 저장한 그래픽 상태를 예외나 조기 반환 없이 정확히 한 번 복원한다. |
 | crates/kestrel-sys/src/apple/text.rs | new | 1 | 검증된 UI 글꼴 종류와 1~256pt 유한 크기 및 NULL 언어로 새 CTFont를 생성한다. |
 | crates/kestrel-sys/src/apple/text.rs | new | 2 | CTFontCreateUIFontForLanguage의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 3 | 방금 만든 살아 있는 CTFont에 정적 기울임 CGAffineTransform 주소와 NULL 속성을 넘겨 기울인 CTFont 복사본을 생성한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 4 | CTFontCreateCopyWithAttributes의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
 | crates/kestrel-sys/src/apple/text.rs | create_attributes | 1 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kCTFontAttributeName의 포인터 값만 읽는다. |
 | crates/kestrel-sys/src/apple/text.rs | create_attributes | 2 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kCTForegroundColorFromContextAttributeName의 포인터 값만 읽는다. |
 | crates/kestrel-sys/src/apple/text.rs | create_attributes | 3 | 프레임워크가 제공하는 불변 전역 CFBooleanRef 심볼 kCFBooleanTrue의 포인터 값만 읽는다. |
 | crates/kestrel-sys/src/apple/text.rs | create_attributes | 4 | 호출 동안 유효한 길이 2의 비널 CF 키·값 배열과 표준 CF 사전 콜백 주소로 불변 CFDictionary를 생성한다. |
 | crates/kestrel-sys/src/apple/text.rs | create_attributes | 5 | CFDictionaryCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
-| crates/kestrel-sys/src/apple/text.rs | new | 3 | 호출 동안 살아 있는 비널 CFString과 비널 CFDictionary로 불변 CFAttributedString을 생성한다. |
-| crates/kestrel-sys/src/apple/text.rs | new | 4 | CFAttributedStringCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 5 | 호출 동안 살아 있는 비널 CFString과 비널 CFDictionary로 불변 CFAttributedString을 생성한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 6 | CFAttributedStringCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
 | crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 1 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kCTTypesetterOptionAllowUnboundedLayout의 포인터 값만 읽는다. |
 | crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 2 | 프레임워크가 제공하는 불변 전역 CFBooleanRef 심볼 kCFBooleanFalse의 포인터 값만 읽는다. |
 | crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 3 | 호출 동안 유효한 길이 1의 비널 CF 키·값 배열과 표준 CF 사전 콜백 주소로 조판 옵션 CFDictionary를 생성한다. |
 | crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 4 | CFDictionaryCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
-| crates/kestrel-sys/src/apple/text.rs | new | 5 | 호출 동안 살아 있는 비널 CFAttributedString과 무제한 배치 비활성 옵션 사전으로 CTTypesetter를 생성한다. |
-| crates/kestrel-sys/src/apple/text.rs | new | 6 | CTTypesetterCreateWithAttributedStringAndOptions의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
-| crates/kestrel-sys/src/apple/text.rs | new | 7 | 호출 동안 살아 있는 비널 CTTypesetter와 문자열 전체 UTF-16 범위(0..len)로 CTLine을 생성한다. |
-| crates/kestrel-sys/src/apple/text.rs | new | 8 | CTTypesetterCreateLine의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 7 | 호출 동안 살아 있는 비널 CFAttributedString과 무제한 배치 비활성 옵션 사전으로 CTTypesetter를 생성한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 8 | CTTypesetterCreateWithAttributedStringAndOptions의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 9 | 호출 동안 살아 있는 비널 CTTypesetter와 문자열 전체 UTF-16 범위(0..len)로 CTLine을 생성한다. |
+| crates/kestrel-sys/src/apple/text.rs | new | 10 | CTTypesetterCreateLine의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
 | crates/kestrel-sys/src/apple/text/tests.rs | - | 1 | 시험 전용 CoreFoundation CFDictionaryGetValue 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
 | crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 1 | 프레임워크 전역 심볼 kCTTypesetterOptionAllowUnboundedLayout의 포인터 값만 읽는다. |
 | crates/kestrel-sys/src/apple/text/tests.rs | typesetter_options_disable_unbounded_layout_and_attributes_match_spec | 2 | 프레임워크 전역 심볼 kCFBooleanFalse의 포인터 값만 읽는다. |
@@ -294,13 +295,13 @@
 | crates/kestrel-sys/src/apple/app.rs | - | 1 | AppKit의 두 NSString 전역은 SDK에서 비널 객체 포인터다. |
 | crates/kestrel-sys/src/apple/app.rs | get | 1 | arm64 무인자 객체 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | get | 2 | objc_msgSend를 SDK와 대조한 무인자 객체 반환 형으로 변환한다. |
-| crates/kestrel-sys/src/apple/app.rs | get | 3 | 풀 안에서 조회한다. alloc의 +1은 init에 이전하고 new의 +1은 return_object가 호출자 풀에 넘긴다. |
+| crates/kestrel-sys/src/apple/app.rs | get | 3 | 풀 안에서 조회한다. alloc의 +1은 init에 이전하고 new의 +1은 return_object가 호출자 풀에 넘긴다. NSOpenPanel의 openPanel·URL과 NSURL의 path도 풀 안에서만 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | set | 1 | arm64 객체 한 개와 void 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | set | 2 | objc_msgSend를 SDK와 대조한 객체 한 개와 void 반환 형으로 변환한다. |
-| crates/kestrel-sys/src/apple/app.rs | set | 3 | nil은 대리자 해제, 시스템 외관 복원이나 선택적 sender에만 쓴다. 메뉴 연결에는 비널 메뉴와 항목을 넘긴다. |
+| crates/kestrel-sys/src/apple/app.rs | set | 3 | nil은 대리자 해제, 시스템 외관 복원이나 선택적 sender에만 쓴다. 메뉴 연결과 NSOpenPanel의 setPrompt:에는 비널 객체를 넘긴다. |
 | crates/kestrel-sys/src/apple/app.rs | flag | 1 | arm64 BOOL 인자와 void 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | flag | 2 | objc_msgSend를 SDK와 대조한 BOOL 인자와 void 반환 형으로 변환한다. |
-| crates/kestrel-sys/src/apple/app.rs | flag | 3 | 창과 뷰의 불 속성에만 bool을 넘긴다. |
+| crates/kestrel-sys/src/apple/app.rs | flag | 3 | 창과 뷰의 불 속성, 풀 안의 비널 NSOpenPanel의 선택 옵션에만 bool을 넘긴다. |
 | crates/kestrel-sys/src/apple/app.rs | action | 1 | arm64 무인자 void 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | action | 2 | objc_msgSend를 SDK와 대조한 무인자 void 반환 형으로 변환한다. |
 | crates/kestrel-sys/src/apple/app.rs | action | 3 | 소유한 앱의 run과 비널 입력 문맥의 조합 폐기·좌표 무효화에만 쓴다. |
@@ -312,7 +313,7 @@
 | crates/kestrel-sys/src/apple/app.rs | query | 3 | 비널 응답자·외관 이름·클래스로 질의한다. |
 | crates/kestrel-sys/src/apple/app.rs | object_arg | 1 | arm64 객체 인자와 객체 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | object_arg | 2 | objc_msgSend를 SDK와 대조한 객체 인자와 객체 반환 형으로 변환한다. |
-| crates/kestrel-sys/src/apple/app.rs | object_arg | 3 | 배열·외관·속성 문자열·메뉴 제목·클립보드 형식에 비널 객체를 넘긴다. 속성 문자열 init의 +1은 return_object가 호출자 풀에, 메뉴 init의 +1은 Owned가 받고 나머지는 풀 안에서만 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | object_arg | 3 | 배열·외관·속성 문자열·메뉴 제목·클립보드 형식·시험 NSURL 생성에 비널 객체를 넘긴다. 속성 문자열 init의 +1은 return_object가 호출자 풀에, 메뉴 init의 +1은 Owned가 받고 나머지는 풀 안에서만 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | bounds | 1 | arm64 무인자 CGRect 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | bounds | 2 | objc_msgSend를 SDK와 대조한 무인자 CGRect 반환 형으로 변환한다. |
 | crates/kestrel-sys/src/apple/app.rs | bounds | 3 | 비널 NSView에서 arm64 구조체 반환을 받는다. |
@@ -422,10 +423,10 @@
 | crates/kestrel-sys/src/apple/input.rs | unsigned | 3 | 콜백이 받은 비널 사건에 SDK와 대조한 NSUInteger 조회 선택자만 보낸다. |
 | crates/kestrel-sys/src/apple/input.rs | integer | 1 | arm64 고정 원형은 `(Id, Id) -> isize`이다. |
 | crates/kestrel-sys/src/apple/input.rs | integer | 2 | objc_msgSend를 integer의 고정 인자와 반환 형에 맞춰 변환한다. |
-| crates/kestrel-sys/src/apple/input.rs | integer | 3 | 마우스 사건으로 가린 뒤에만 buttonNumber·clickCount를, NSMenuItem으로 확인한 항목에만 tag를, 비널 보드에만 clearContents를 보낸다. |
+| crates/kestrel-sys/src/apple/input.rs | integer | 3 | 마우스 사건으로 가린 뒤에만 buttonNumber·clickCount를, NSMenuItem으로 확인한 항목에만 tag를, 비널 보드에만 clearContents를, 비널 NSOpenPanel에만 runModal을 보낸다. |
 | crates/kestrel-sys/src/apple/input.rs | boolean | 1 | arm64 고정 원형은 `(Id, Id) -> bool`이다. |
 | crates/kestrel-sys/src/apple/input.rs | boolean | 2 | objc_msgSend를 boolean의 고정 인자와 반환 형에 맞춰 변환한다. |
-| crates/kestrel-sys/src/apple/input.rs | boolean | 3 | 키 사건의 isARepeat와 스크롤 사건의 hasPreciseScrollingDeltas만 보낸다. |
+| crates/kestrel-sys/src/apple/input.rs | boolean | 3 | 키 사건의 isARepeat, 스크롤 사건의 hasPreciseScrollingDeltas, 풀 안의 비널 NSURL의 isFileURL만 보낸다. |
 | crates/kestrel-sys/src/apple/input.rs | key_code | 1 | arm64 고정 원형은 `(Id, Id) -> u16`이다. |
 | crates/kestrel-sys/src/apple/input.rs | key_code | 2 | objc_msgSend를 key_code의 고정 인자와 반환 형에 맞춰 변환한다. |
 | crates/kestrel-sys/src/apple/input.rs | key_code | 3 | 키·수정 키 사건으로 가린 뒤에만 keyCode를 보낸다. |
@@ -569,3 +570,4 @@
 | crates/kestrel-sys/tests/menu.rs | press | 7 | 직접 만든 사건의 +1을 한 번 해제한다. |
 | crates/kestrel-sys/tests/menu.rs | press | 8 | 메시지 주소를 객체 인자와 BOOL 반환 형으로 바꾼다. |
 | crates/kestrel-sys/tests/menu.rs | press | 9 | 비널 메뉴 막대에 풀 안의 키 사건을 넘긴다. |
+| crates/kestrel-sys/src/apple/panel.rs | url_path | 1 | path가 돌려준 비널 NSString을 풀 안에서 CFString으로 유지한다. |

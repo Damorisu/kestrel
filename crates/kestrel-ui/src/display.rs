@@ -49,6 +49,10 @@ impl Builder {
         })
     }
 
+    pub const fn is_crowded(&self) -> bool {
+        self.commands.len() > MAX_COMMANDS / 2 || self.text_bytes > MAX_TOTAL_TEXT_BYTES / 2
+    }
+
     pub fn push(&mut self, command: Command) -> Result<()> {
         match self.try_push(command) {
             Ok(()) => Ok(()),

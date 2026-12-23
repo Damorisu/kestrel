@@ -44,6 +44,10 @@ impl Label {
         })
     }
 
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
     pub(crate) const fn len(&self) -> usize {
         self.text.len()
     }
@@ -183,7 +187,7 @@ impl Widget for Button {
     }
 }
 
-pub(crate) fn baseline(area: Rect, metrics: &Metrics) -> f64 {
+pub fn baseline(area: Rect, metrics: &Metrics) -> f64 {
     let above = (area.h() - metrics.ascent - metrics.descent) / 2.0;
     (area.y() + above + metrics.ascent).round()
 }

@@ -8,6 +8,7 @@ pub const MAX_FONT_PT: f64 = 256.0;
 pub enum Face {
     System,
     Emphasis,
+    Slanted,
     Mono,
 }
 
@@ -16,6 +17,7 @@ impl Face {
         match self {
             Self::System => "system",
             Self::Emphasis => "emphasis",
+            Self::Slanted => "slanted",
             Self::Mono => "mono",
         }
     }

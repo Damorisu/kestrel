@@ -81,7 +81,7 @@ fn font_size_and_metrics_bounds_reject_before_call() {
         257.0,
         f64::MAX,
     ];
-    for face in [Face::System, Face::Emphasis, Face::Mono] {
+    for face in [Face::System, Face::Emphasis, Face::Slanted, Face::Mono] {
         for bad_pt in rejected {
             let calls = Cell::new(0usize);
             let res = create_font_with(face, bad_pt, |_, _| {
@@ -148,7 +148,7 @@ fn font_size_and_metrics_bounds_reject_before_call() {
 
 #[test]
 fn empty_line_has_zero_width_and_no_error() {
-    for face in [Face::System, Face::Emphasis, Face::Mono] {
+    for face in [Face::System, Face::Emphasis, Face::Slanted, Face::Mono] {
         let font = Font::new(face, 14.0).unwrap();
         let line = Line::new(&font, "").unwrap();
         let metrics = line.metrics().unwrap();
@@ -209,7 +209,7 @@ fn mixed_hangul_and_latin_positive_width_and_monotonic_offsets() {
     let utf16_len: usize = sample.chars().map(char::len_utf16).sum();
     assert_eq!(utf16_len, 17);
 
-    for face in [Face::System, Face::Emphasis, Face::Mono] {
+    for face in [Face::System, Face::Emphasis, Face::Slanted, Face::Mono] {
         let font = Font::new(face, 16.0).unwrap();
         let line = Line::new(&font, sample).unwrap();
         let metrics = line.metrics().unwrap();
@@ -377,6 +377,11 @@ fn typesetting_null_failure_returns_framework_error() {
     assert_eq!(
         Font::new(Face::System, 14.0).err(),
         Some(Error::Framework("CTFontCreateUIFontForLanguage"))
+    );
+    FAIL_NEXT.set("slant");
+    assert_eq!(
+        Font::new(Face::Slanted, 14.0).err(),
+        Some(Error::Framework("CTFontCreateCopyWithAttributes"))
     );
     let font = Font::new(Face::System, 14.0).unwrap();
     for text in ["합성 한글 text", ""] {
@@ -741,4 +746,38 @@ fn canvas_text_rejects_non_finite_origin_without_modifying_bitmap() {
             .unwrap();
     }
     assert_eq!(neg_zero.pixels(), pos_zero.pixels());
+}
+
+#[test]
+fn slanted_matches_system_metrics_and_width_with_distinct_bitmap() {
+    for pt in [13.0, 22.0] {
+        let system = Font::new(Face::System, pt).unwrap();
+        let slanted = Font::new(Face::Slanted, pt).unwrap();
+        assert_eq!(slanted.metrics().unwrap(), system.metrics().unwrap());
+        let sample = "Hello 한글 HHH";
+        let sys_line = Line::new(&system, sample).unwrap();
+        let slant_line = Line::new(&slanted, sample).unwrap();
+        assert_eq!(slant_line.metrics().unwrap(), sys_line.metrics().unwrap());
+    }
+
+    let system = Font::new(Face::System, 22.0).unwrap();
+    let slanted = Font::new(Face::Slanted, 22.0).unwrap();
+    let sample = "Hello 한글 HHH";
+    let sys_line = Line::new(&system, sample).unwrap();
+    let slant_line = Line::new(&slanted, sample).unwrap();
+
+    let render = |line: &Line| {
+        let mut bitmap = Bitmap::new(260, 200, 1).unwrap();
+        {
+            let mut canvas = bitmap.canvas();
+            canvas
+                .fill(rect(0.0, 0.0, 260.0, 200.0), 0.0, WHITE)
+                .unwrap();
+            canvas
+                .text(line, Point { x: 20.0, y: 60.0 }, BLACK)
+                .unwrap();
+        }
+        bitmap.pixels().to_vec()
+    };
+    assert_ne!(render(&sys_line), render(&slant_line));
 }

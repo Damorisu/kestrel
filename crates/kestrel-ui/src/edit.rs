@@ -1,6 +1,16 @@
 use crate::{Error, Result, display::MAX_TEXT_BYTES, text::is_hidden};
-use kestrel_text::segment::grapheme_indices;
+use kestrel_text::segment::{grapheme_indices, word_indices};
 use std::ops::Range;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Motion {
+    WordLeft,
+    WordRight,
+    LineStart,
+    LineEnd,
+    TextStart,
+    TextEnd,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {
@@ -23,8 +33,14 @@ pub enum Edit {
     Right {
         shift: bool,
     },
+    Move {
+        to: Motion,
+        shift: bool,
+    },
+    SelectAll,
     Backspace,
     Delete,
+    DeleteTo(Motion),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +74,29 @@ impl EditState {
             cursor: end,
             marked: None,
             saved: None,
+        })
+    }
+
+    pub fn view(
+        text: String,
+        anchor: usize,
+        cursor: usize,
+        marked: Option<Range<usize>>,
+    ) -> Result<Self> {
+        let ends = [Some(anchor), Some(cursor)];
+        let marks = [
+            marked.as_ref().map(|m| m.start),
+            marked.as_ref().map(|m| m.end),
+        ];
+        let mut ends = ends.into_iter().chain(marks).flatten();
+        if !ends.all(|end| text.is_char_boundary(end)) {
+            return Err(Error::Invalid("edit range"));
+        }
+        Ok(Self {
+            anchor,
+            cursor,
+            marked: marked.filter(|m| m.start < m.end),
+            ..Self::new(&text)?
         })
     }
 
@@ -123,8 +162,34 @@ impl EditState {
                 self.apply_move(true, shift);
                 Ok(())
             }
+            Edit::Move { to, shift } => {
+                self.clear_mark();
+                self.cursor = self.target(to);
+                if !shift {
+                    self.anchor = self.cursor;
+                }
+                Ok(())
+            }
+            Edit::SelectAll => self.apply(Edit::Select(0..self.text.len())),
             Edit::Backspace => self.apply_delete(true),
             Edit::Delete => self.apply_delete(false),
+            Edit::DeleteTo(to) => {
+                if self.anchor == self.cursor {
+                    self.cursor = self.target(to);
+                }
+                self.apply_insert("", Some(self.selection()))
+            }
+        }
+    }
+
+    fn target(&self, to: Motion) -> usize {
+        match to {
+            Motion::WordLeft => word_edge(&self.text, self.cursor, false).unwrap_or(0),
+            Motion::WordRight => {
+                word_edge(&self.text, self.cursor, true).unwrap_or(self.text.len())
+            }
+            Motion::LineStart | Motion::TextStart => 0,
+            Motion::LineEnd | Motion::TextEnd => self.text.len(),
         }
     }
 
@@ -321,6 +386,17 @@ fn is_grapheme_range(text: &str, range: &Range<usize>) -> bool {
         }
     }
     start_ok && end_ok
+}
+
+pub fn word_edge(text: &str, from: usize, forward: bool) -> Option<usize> {
+    let mut words = word_indices(text)
+        .filter(|(_, word)| word.contains(char::is_alphanumeric))
+        .map(|(at, word)| if forward { at + word.len() } else { at });
+    if forward {
+        words.find(|&edge| edge > from)
+    } else {
+        words.take_while(|&edge| edge < from).last()
+    }
 }
 
 fn prev_grapheme(text: &str, offset: usize) -> usize {

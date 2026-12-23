@@ -54,6 +54,7 @@
   4. `rename`으로 바꾸고 부모 폴더를 `sync`한다.
   - 임시 파일을 만든 뒤 실패하면 임시 파일을 지우고(실패는 무시) 처음 오류를 돌려준다. 결과 파일의 권한은 0600이다.
 - `atomic::write_new(…)`: 4단계를 `rename_new`로 한다. 대상이 있으면 `Error::Sys`로 감싼 `Os`(`EEXIST`)이고 원래 파일은 그대로다.
+- `atomic::replace(dir: &Dir, rel: &Path, seen: &[u8], data: &[u8]) -> Result<bool>`: 기존 파일을 읽고 쓰기로 열어 내용이 `seen`과 같으면 메타데이터를 옮긴 임시 파일에 쓰고 대상을 다시 확인한 뒤 원자적으로 바꾼다(내용이나 대상이 다르면 `false`이고 임시 파일을 지운다).
 - `cargo xtask fuzz [--seconds N]`
   - `N`은 1~3,600, 기본 10이다.
   - `$CARGO test --workspace --release --locked -- --ignored fuzz_`를 `KESTREL_FUZZ_SECONDS=N`, `KESTREL_FUZZ_DIR=<루트>/target/fuzz`로 실행한다. 출력은 test 단계처럼 흘려 보낸다.

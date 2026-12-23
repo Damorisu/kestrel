@@ -1,9 +1,9 @@
-use crate::{Error, Result, abi::*, clear_errno, errno, retry};
+use crate::{Error, Result, abi::*, retry};
 use std::{
     ffi::{CStr, CString, OsString, c_char, c_uint, c_void},
     fs::File,
     os::{
-        fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd},
+        fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
         unix::ffi::{OsStrExt, OsStringExt},
     },
     path::Path,
@@ -17,9 +17,14 @@ unsafe extern "C" {
     fn unlinkat(fd: i32, name: *const c_char, flags: i32) -> i32;
     fn renameat(a: i32, x: *const c_char, b: i32, y: *const c_char) -> i32;
     fn renameatx_np(a: i32, x: *const c_char, b: i32, y: *const c_char, flags: u32) -> i32;
-    fn fdopendir(fd: i32) -> *mut c_void;
-    fn readdir(dir: *mut c_void) -> *const u8;
-    fn closedir(dir: *mut c_void) -> i32;
+    fn fcopyfile(from: i32, to: i32, state: *mut c_void, flags: u32) -> i32;
+    fn getattrlistbulk(
+        fd: i32,
+        want: *const AttrList,
+        out: *mut c_void,
+        len: usize,
+        options: u64,
+    ) -> i32;
     pub(crate) safe fn geteuid() -> u32;
     safe fn fsync(fd: i32) -> i32;
 }
@@ -83,7 +88,7 @@ fn validate(rel: &Path) -> Result<&[u8]> {
         return Err(Error::Invalid("path"));
     }
     for (i, p) in bytes.split(|b| *b == b'/').enumerate() {
-        if i >= 64 || p.len() > 255 || matches!(p, b"" | b"." | b"..") {
+        if i >= 64 || matches!(p, b"" | b"." | b"..") {
             return Err(Error::Invalid("component"));
         }
     }
@@ -148,6 +153,9 @@ impl Dir {
     }
     pub fn open_file(&self, rel: &Path) -> Result<File> {
         self.regular(rel, O_RDONLY)
+    }
+    pub fn open_writable(&self, rel: &Path) -> Result<File> {
+        self.regular(rel, O_RDWR)
     }
     pub fn open_or_create(&self, rel: &Path) -> Result<File> {
         self.regular(rel, O_RDWR | O_CREAT)
@@ -225,45 +233,77 @@ impl Dir {
     }
 
     fn entries_up_to(&self, max: usize) -> Result<Vec<Entry>> {
-        let fd = open_fd(self.fd(), c".", DIRECTORY)?;
-        let mut stream = loop {
-            let p = unsafe { fdopendir(fd.as_raw_fd()) };
-            if !p.is_null() {
-                let _ = fd.into_raw_fd();
-                break Stream(p);
+        let mut size = FIRST_LISTING;
+        while size <= LAST_LISTING {
+            if let Some(mut entries) = self.entries_through(&mut vec![0; size], max)? {
+                entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+                return Ok(entries);
             }
-            let e = errno();
-            if e != EINTR {
-                return Err(Error::Os {
-                    call: "fdopendir",
-                    errno: e,
-                });
-            }
-        };
-        let mut entries = Vec::new();
-        while let Some((n, t)) = stream.next()? {
-            if matches!(n.to_bytes(), b"." | b"..") {
-                continue;
-            }
-            if entries.len() >= max {
-                return Err(Error::Limit("entries"));
-            }
-            let kind = match t {
-                DT_UNKNOWN => stat_at(self.fd(), n)?.kind(),
-                DT_DIR => Kind::Dir,
-                DT_REG => Kind::File,
-                DT_LNK => Kind::Symlink,
-                _ => Kind::Other,
-            };
-            entries.push(Entry {
-                name: OsString::from_vec(n.to_bytes().to_vec()),
-                kind,
-            });
+            size *= 8;
         }
-        entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-        Ok(entries)
+        Err(Error::Limit("entries"))
+    }
+
+    fn entries_through(&self, buffer: &mut [u8], max: usize) -> Result<Option<Vec<Entry>>> {
+        let want = AttrList {
+            count: ATTR_BIT_MAP_COUNT,
+            reserved: 0,
+            common: ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR | ATTR_CMN_OBJTYPE,
+            others: [0; 4],
+        };
+        let fd = open_fd(self.fd(), c".", DIRECTORY)?;
+        let mut entries = Vec::new();
+        let mut ran_out_of_room = false;
+        loop {
+            let count = retry("getattrlistbulk", || unsafe {
+                getattrlistbulk(
+                    fd.as_raw_fd(),
+                    &want,
+                    buffer.as_mut_ptr().cast(),
+                    buffer.len(),
+                    0,
+                )
+            })?;
+            if count == 0 {
+                return Ok((!ran_out_of_room).then_some(entries));
+            }
+            let mut rest: &[u8] = buffer;
+            for _ in 0..count {
+                if entries.len() >= max {
+                    return Err(Error::Limit("entries"));
+                }
+                let (entry, after) = split_entry(rest).ok_or(Error::Invalid("directory entry"))?;
+                entries.push(entry);
+                rest = after;
+            }
+            ran_out_of_room = rest.len() < LARGEST_ENTRY;
+        }
     }
 }
+
+const FIRST_LISTING: usize = 1 << 15;
+const LAST_LISTING: usize = 1 << 27;
+const LARGEST_ENTRY: usize = 1 << 11;
+
+fn split_entry(bytes: &[u8]) -> Option<(Entry, &[u8])> {
+    let word = |bytes: &[u8], at: usize| Some(u32::from_ne_bytes(*bytes.get(at..)?.first_chunk()?));
+    let (record, rest) = bytes.split_at_checked(word(bytes, 0)? as usize)?;
+    let returned = word(record, 4)?;
+    let has_error = returned & ATTR_CMN_ERROR != 0;
+    let at = if has_error { 28 } else { 24 };
+    let start = at + word(record, at)? as usize;
+    let len = word(record, at + 4)? as usize;
+    let name = record.get(start..start + len)?.strip_suffix(b"\0")?;
+    let kind = match word(record, at + 8).filter(|_| returned & ATTR_CMN_OBJTYPE != 0) {
+        Some(VREG) => Kind::File,
+        Some(VDIR) => Kind::Dir,
+        Some(VLNK) => Kind::Symlink,
+        _ => Kind::Other,
+    };
+    let name = OsString::from_vec(name.to_vec());
+    Some((Entry { name, kind }, rest))
+}
+
 fn stat_at(fd: i32, n: &CStr) -> Result<Stat> {
     let mut stat = Stat::default();
     retry("fstatat", || unsafe {
@@ -271,34 +311,16 @@ fn stat_at(fd: i32, n: &CStr) -> Result<Stat> {
     })?;
     Ok(stat)
 }
-struct Stream(*mut c_void);
-impl Stream {
-    fn next(&mut self) -> Result<Option<(&CStr, u8)>> {
-        loop {
-            clear_errno();
-            let p = unsafe { readdir(self.0) };
-            if !p.is_null() {
-                let kind = unsafe { *p.wrapping_add(TYPE) };
-                let n = unsafe { CStr::from_ptr(p.wrapping_add(NAME).cast()) };
-                return Ok(Some((n, kind)));
-            }
-            match errno() {
-                0 => return Ok(None),
-                EINTR => continue,
-                e => {
-                    return Err(Error::Os {
-                        call: "readdir",
-                        errno: e,
-                    });
-                }
-            }
-        }
-    }
-}
-impl Drop for Stream {
-    fn drop(&mut self) {
-        unsafe { closedir(self.0) };
-    }
+pub fn copy_metadata(from: &File, to: &File) -> Result<()> {
+    retry("fcopyfile", || unsafe {
+        fcopyfile(
+            from.as_raw_fd(),
+            to.as_raw_fd(),
+            std::ptr::null_mut(),
+            COPYFILE_METADATA,
+        )
+    })
+    .map(drop)
 }
 
 pub fn ensure_private_dir(parent: &Dir, rel: &Path) -> Result<Dir> {

@@ -110,7 +110,7 @@ fn seen(c: &Controller<FakeHost>, act: impl FnOnce()) -> Vec<String> {
 fn board(c: &Controller<FakeHost>, text: Option<&str>) {
     c.host.0.borrow_mut().board = text.map(str::to_owned);
 }
-fn select(m: &FakeToken, c: &Controller<FakeHost>, name: &str) {
+fn select(m: &FakeToken, c: &Rc<Controller<FakeHost>>, name: &str) {
     c.input(m, InputRequest::Command(name.into()));
 }
 
@@ -260,4 +260,477 @@ fn clipboard_failures_name_the_step_and_the_limit() {
     let failed = kestrel_sys::Error::Framework("setString:forType:");
     assert_eq!(board_error(&limit, "read"), Error::Limit("clipboard text"));
     assert_eq!(board_error(&failed, "write"), Error::Clipboard("write"));
+}
+
+struct NoteClient {
+    wake_delay: Option<Duration>,
+    tick_results: Vec<Result<bool>>,
+    multiline: bool,
+    state: EditState,
+    fail_folder: bool,
+    request: Option<u16>,
+    log: Rc<RefCell<Vec<String>>>,
+}
+
+impl NoteClient {
+    fn new(log: Rc<RefCell<Vec<String>>>) -> Self {
+        Self {
+            wake_delay: None,
+            tick_results: Vec::new(),
+            multiline: false,
+            state: EditState::new("시작").unwrap(),
+            fail_folder: false,
+            request: None,
+            log,
+        }
+    }
+
+    fn record(&self, entry: String) {
+        self.log.borrow_mut().push(entry);
+    }
+}
+
+impl Drop for NoteClient {
+    fn drop(&mut self) {
+        self.record("drop".to_owned());
+    }
+}
+
+impl Client for NoteClient {
+    fn frame(&self, s: Size, dark: bool, _: &dyn Measure) -> Result<DisplayList> {
+        self.record(format!("frame {dark}"));
+        Ok(solid_list(s, if dark { DARK_BG } else { LIGHT_BG }))
+    }
+
+    fn editor(&self) -> Option<EditorSnapshot> {
+        let snap = EditorSnapshot::new(
+            &self.state,
+            font(Face::System, 13.0),
+            rect(8.0, 0.0, 120.0, 30.0),
+            20.0,
+            0.0,
+        )
+        .ok()?;
+        Some(if self.multiline { snap.lines() } else { snap })
+    }
+
+    fn bindings(&self) -> Vec<Binding> {
+        vec![
+            binding(Binding::PASTE, "편집", "붙여넣기", "v"),
+            binding(Binding::OPEN_FOLDER, "파일", "볼트 열기", "o"),
+            binding(RUN, "보기", "실행", "k"),
+        ]
+    }
+
+    fn event(&mut self, event: Event, _: &dyn Measure) -> Result<bool> {
+        match event {
+            Event::Edit(Edit::Insert { text, .. }) => {
+                self.record(format!("insert:{text:?}"));
+                if !self.multiline {
+                    self.state.apply(Edit::Insert {
+                        text,
+                        replace: None,
+                    })?;
+                }
+            }
+            Event::Focus(_) => {
+                self.wake_delay = Some(Duration::from_millis(25));
+                self.record("event".to_owned());
+            }
+            _ => {}
+        }
+        Ok(false)
+    }
+
+    fn requested(&mut self) -> Option<u16> {
+        self.request.take()
+    }
+
+    fn command(&mut self, id: u16, _: &dyn Measure) -> Result<()> {
+        self.wake_delay = Some(Duration::from_millis(30));
+        self.record(format!("command:{id}"));
+        Ok(())
+    }
+
+    fn wake(&self) -> Option<Duration> {
+        self.wake_delay
+    }
+
+    fn tick(&mut self, _: &dyn Measure) -> Result<bool> {
+        let result = self.tick_results.pop().unwrap_or(Ok(false));
+        self.record(format!("tick:{result:?}"));
+        result
+    }
+
+    fn folder(&mut self, path: PathBuf, _: &dyn Measure) -> Result<()> {
+        self.record(format!("folder:{}", path.display()));
+        if self.fail_folder {
+            return Err(Error::Invalid("vault"));
+        }
+        self.wake_delay = Some(Duration::from_millis(45));
+        Ok(())
+    }
+
+    fn rejected(&mut self, error: &Error) {
+        self.record(format!("rejected:{error}"));
+    }
+
+    fn closing(&mut self) {
+        self.record("closing".to_owned());
+    }
+}
+
+fn pop_timer(host: &FakeHost) -> Option<TimerEntry> {
+    let mut st = host.0.borrow_mut();
+    if st.timers.is_empty() {
+        None
+    } else {
+        Some(st.timers.remove(0))
+    }
+}
+
+#[test]
+fn timer_arms_at_most_one_redraws_by_tick_result_and_stops_after_terminate() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut client = NoteClient::new(Rc::clone(&log));
+    client.wake_delay = Some(Duration::from_millis(50));
+    client.tick_results = vec![Err(Error::Invalid("save")), Ok(true), Ok(false)];
+
+    let log_check = Rc::clone(&log);
+    let host = FakeHost::new(move |m, c| {
+        c.launched(m);
+        assert_eq!(c.host.0.borrow().timers.len(), 1);
+        assert_eq!(c.host.0.borrow().timers[0].0, Duration::from_millis(50));
+
+        c.event(m, NativeEvent::Focus(true));
+        c.command(m, RUN);
+        assert_eq!(c.host.0.borrow().timers.len(), 1);
+
+        let before = c.host.0.borrow().redraw_calls;
+        let (_, fire) = pop_timer(&c.host).unwrap();
+        fire(m);
+        assert_eq!(c.host.0.borrow().redraw_calls, before);
+        assert_eq!(c.host.0.borrow().timers.len(), 1);
+
+        let (_, fire) = pop_timer(&c.host).unwrap();
+        fire(m);
+        assert_eq!(c.host.0.borrow().redraw_calls, before + 1);
+        assert_eq!(c.host.0.borrow().timers.len(), 1);
+
+        let (_, fire) = pop_timer(&c.host).unwrap();
+        fire(m);
+        assert_eq!(c.host.0.borrow().redraw_calls, before + 2);
+        assert_eq!(c.host.0.borrow().timers.len(), 1);
+
+        let (_, pending) = pop_timer(&c.host).unwrap();
+        c.terminating();
+        let count_before_stale = log_check.borrow().len();
+        pending(m);
+        assert_eq!(log_check.borrow().len(), count_before_stale);
+        assert!(c.host.0.borrow().timers.is_empty());
+        c.event(m, NativeEvent::Focus(false));
+        c.command(m, RUN);
+        assert!(c.host.0.borrow().timers.is_empty());
+        Ok(())
+    });
+
+    run_with(
+        host,
+        WindowOptions {
+            initial: size(320.0, 240.0),
+            min: size(200.0, 200.0),
+            dark: None,
+        },
+        Box::new(client),
+    )
+    .unwrap();
+
+    let recorded = log.borrow();
+    assert!(recorded.iter().any(|s| s == "tick:Ok(false)"));
+    assert!(recorded.iter().any(|s| s == "tick:Ok(true)"));
+    assert!(recorded.iter().any(|s| s.starts_with("tick:Err(")));
+}
+
+#[test]
+fn wake_is_queried_after_event_command_and_folder_and_recovers_from_later_error() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let client = NoteClient::new(Rc::clone(&log));
+    let host = FakeHost::new(move |m, c| {
+        c.launched(m);
+        assert!(c.host.0.borrow().timers.is_empty());
+
+        c.host.0.borrow_mut().fail_later = true;
+        c.event(m, NativeEvent::Focus(true));
+        assert!(c.host.0.borrow().timers.is_empty());
+
+        c.host.0.borrow_mut().fail_later = false;
+        c.event(m, NativeEvent::Focus(true));
+        assert_eq!(c.host.0.borrow().timers.len(), 1);
+        assert_eq!(c.host.0.borrow().timers[0].0, Duration::from_millis(25));
+        let _ = pop_timer(&c.host);
+        c.state.borrow_mut().armed = false;
+
+        c.command(m, RUN);
+        assert_eq!(c.host.0.borrow().timers.len(), 1);
+        assert_eq!(c.host.0.borrow().timers[0].0, Duration::from_millis(30));
+        let _ = pop_timer(&c.host);
+        c.state.borrow_mut().armed = false;
+
+        c.host.0.borrow_mut().folder_hook =
+            Some(Box::new(|_, _, _| Ok(Some(PathBuf::from("/tmp/vault")))));
+        c.command(m, Binding::OPEN_FOLDER);
+        assert_eq!(c.host.0.borrow().timers.len(), 1);
+        assert_eq!(c.host.0.borrow().timers[0].0, Duration::from_millis(45));
+        Ok(())
+    });
+
+    run_with(
+        host,
+        WindowOptions {
+            initial: size(320.0, 240.0),
+            min: size(200.0, 200.0),
+            dark: None,
+        },
+        Box::new(client),
+    )
+    .unwrap();
+}
+
+#[test]
+fn open_folder_allows_reentry_and_handles_cancel_failure_and_termination() {
+    assert_eq!(Binding::OPEN_FOLDER, u16::MAX - 8);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let client = NoteClient::new(Rc::clone(&log));
+    let log_check = Rc::clone(&log);
+
+    let host = FakeHost::new(move |m, c| {
+        c.launched(m);
+        let log_hook = Rc::clone(&log_check);
+        c.host.0.borrow_mut().folder_hook = Some(Box::new(move |m, prompt, ctrl| {
+            assert_eq!(prompt, "볼트 열기");
+            assert!(ctrl.enabled(Binding::OPEN_FOLDER));
+            let _ = draw_to_png(ctrl, m, 320, 240, 1);
+            ctrl.changed(
+                m,
+                SysSize {
+                    width: 340.0,
+                    height: 240.0,
+                },
+                2.0,
+                true,
+            );
+            log_hook.borrow_mut().push("reentered".to_owned());
+            Ok(Some(PathBuf::from("/tmp/vault")))
+        }));
+        let redraws = c.host.0.borrow().redraw_calls;
+        c.command(m, Binding::OPEN_FOLDER);
+        assert!(c.host.0.borrow().redraw_calls > redraws);
+        assert!(log_check.borrow().iter().any(|s| s == "frame false"));
+        assert!(log_check.borrow().iter().any(|s| s == "reentered"));
+        assert!(log_check.borrow().iter().any(|s| s == "folder:/tmp/vault"));
+
+        log_check.borrow_mut().clear();
+        let redraws = c.host.0.borrow().redraw_calls;
+        c.host.0.borrow_mut().folder_hook = Some(Box::new(|_, _, _| Ok(None)));
+        c.command(m, Binding::OPEN_FOLDER);
+        assert!(log_check.borrow().is_empty());
+        assert_eq!(c.host.0.borrow().redraw_calls, redraws);
+
+        c.host.0.borrow_mut().folder_hook = Some(Box::new(|_, _, _| {
+            Err(Error::Sys(kestrel_sys::Error::Invalid("folder")))
+        }));
+        c.command(m, Binding::OPEN_FOLDER);
+        assert_eq!(*log_check.borrow(), ["rejected:invalid folder"]);
+        assert_eq!(c.host.0.borrow().redraw_calls, redraws + 1);
+        Ok(())
+    });
+
+    run_with(
+        host.clone(),
+        WindowOptions {
+            initial: size(320.0, 240.0),
+            min: size(200.0, 200.0),
+            dark: Some(false),
+        },
+        Box::new(client),
+    )
+    .unwrap();
+    assert!(
+        host.0
+            .borrow()
+            .menu
+            .iter()
+            .any(|line| line
+                == &format!("파일 볼트 열기 Command({}) o 100000", Binding::OPEN_FOLDER))
+    );
+
+    let fail_log = Rc::new(RefCell::new(Vec::new()));
+    let mut fail_client = NoteClient::new(Rc::clone(&fail_log));
+    fail_client.fail_folder = true;
+    let fail_host = FakeHost::new(|m, c| {
+        c.launched(m);
+        c.host.0.borrow_mut().folder_hook =
+            Some(Box::new(|_, _, _| Ok(Some(PathBuf::from("/tmp/bad")))));
+        c.command(m, Binding::OPEN_FOLDER);
+        Ok(())
+    });
+    run_with(
+        fail_host,
+        WindowOptions {
+            initial: size(320.0, 240.0),
+            min: size(200.0, 200.0),
+            dark: None,
+        },
+        Box::new(fail_client),
+    )
+    .unwrap();
+    assert_eq!(
+        *fail_log.borrow(),
+        [
+            "folder:/tmp/bad",
+            "rejected:invalid vault",
+            "closing",
+            "drop"
+        ]
+    );
+
+    for outcome in [
+        Ok(Some(PathBuf::from("/tmp/after"))),
+        Err(Error::Sys(kestrel_sys::Error::Invalid("folder"))),
+    ] {
+        let term_log = Rc::new(RefCell::new(Vec::new()));
+        let term_client = NoteClient::new(Rc::clone(&term_log));
+        let outcome = RefCell::new(Some(outcome));
+        let term_host = FakeHost::new(move |m, c| {
+            c.launched(m);
+            let next = outcome.borrow_mut().take().unwrap();
+            let next = RefCell::new(Some(next));
+            c.host.0.borrow_mut().folder_hook = Some(Box::new(move |_, _, ctrl| {
+                ctrl.terminating();
+                next.borrow_mut().take().unwrap()
+            }));
+            c.command(m, Binding::OPEN_FOLDER);
+            assert!(c.host.0.borrow().timers.is_empty());
+            Ok(())
+        });
+        run_with(
+            term_host,
+            WindowOptions {
+                initial: size(320.0, 240.0),
+                min: size(200.0, 200.0),
+                dark: None,
+            },
+            Box::new(term_client),
+        )
+        .unwrap();
+        assert_eq!(*term_log.borrow(), ["closing", "drop"]);
+    }
+}
+
+#[test]
+fn a_command_the_client_requests_runs_once_after_the_event() {
+    for fail in [false, true] {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut client = NoteClient::new(Rc::clone(&log));
+        client.request = Some(Binding::OPEN_FOLDER);
+        let host = FakeHost::new(move |m, c| {
+            c.launched(m);
+            log.borrow_mut().clear();
+            c.host.0.borrow_mut().folder_hook =
+                Some(Box::new(|_, _, _| Ok(Some(PathBuf::from("/tmp/vault")))));
+            c.host.0.borrow_mut().fail_later = fail;
+            c.event(m, NativeEvent::Focus(true));
+            if fail {
+                assert_eq!(
+                    *log.borrow(),
+                    ["event", "rejected:limit exceeded for main queue"]
+                );
+                return Ok(());
+            }
+            assert_eq!(*log.borrow(), ["event"]);
+            let (delay, fire) = pop_timer(&c.host).unwrap();
+            assert_eq!(delay, Duration::ZERO);
+            fire(m);
+            assert_eq!(*log.borrow(), ["event", "folder:/tmp/vault"]);
+            c.event(m, NativeEvent::Focus(true));
+            let timers = &c.host.0.borrow().timers;
+            assert!(timers.iter().all(|(delay, _)| !delay.is_zero()));
+            Ok(())
+        });
+        let options = WindowOptions {
+            initial: size(320.0, 240.0),
+            min: size(200.0, 200.0),
+            dark: None,
+        };
+        run_with(host, options, Box::new(client)).unwrap();
+    }
+}
+
+#[test]
+fn closing_runs_exactly_once_before_client_drop() {
+    for explicit_terminate in [true, false] {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let client = NoteClient::new(Rc::clone(&log));
+        let host = FakeHost::new(move |m, c| {
+            c.launched(m);
+            if explicit_terminate {
+                c.terminating();
+                c.terminating();
+            }
+            Ok(())
+        });
+        run_with(
+            host,
+            WindowOptions {
+                initial: size(320.0, 240.0),
+                min: size(200.0, 200.0),
+                dark: None,
+            },
+            Box::new(client),
+        )
+        .unwrap();
+        assert_eq!(
+            *log.borrow(),
+            ["closing", "drop"],
+            "explicit_terminate={explicit_terminate}"
+        );
+    }
+}
+
+#[test]
+fn multiline_paste_preserves_newlines_unlike_single_line() {
+    for multiline in [false, true] {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut client = NoteClient::new(Rc::clone(&log));
+        client.multiline = multiline;
+        let host = FakeHost::new(|m, c| {
+            c.launched(m);
+            for clip in [None, Some(""), Some("\r\n\n"), Some("가\r\n나\t다\n")] {
+                board(c, clip);
+                c.command(m, Binding::PASTE);
+            }
+            Ok(())
+        });
+        run_with(
+            host,
+            WindowOptions {
+                initial: size(320.0, 240.0),
+                min: size(200.0, 200.0),
+                dark: None,
+            },
+            Box::new(client),
+        )
+        .unwrap();
+        let expected: Vec<&str> = if multiline {
+            vec![
+                "insert:\"\\r\\n\\n\"",
+                "insert:\"가\\r\\n나\\t다\\n\"",
+                "closing",
+                "drop",
+            ]
+        } else {
+            vec!["insert:\"가 나 다\"", "closing", "drop"]
+        };
+        assert_eq!(*log.borrow(), expected, "multiline={multiline}");
+    }
 }

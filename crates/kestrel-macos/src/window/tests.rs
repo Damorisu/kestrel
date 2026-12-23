@@ -101,12 +101,19 @@ struct FakeWin(Rc<FakeView>);
 
 type RunScript = Box<dyn Fn(&FakeToken, &Rc<Controller<FakeHost>>) -> Result<()>>;
 type ShowHook = Box<dyn Fn(&FakeToken, &Rc<Controller<FakeHost>>) -> Result<()>>;
+type FolderHook =
+    Box<dyn FnMut(&FakeToken, &str, &Rc<Controller<FakeHost>>) -> Result<Option<PathBuf>>>;
+type TimerEntry = (Duration, Box<dyn FnOnce(&FakeToken)>);
 
 struct FakeState {
     events: Vec<String>,
     menu: Vec<String>,
     board: Option<String>,
     fail_board: bool,
+    fail_later: bool,
+    timers: Vec<TimerEntry>,
+    controller: Option<Weak<Controller<FakeHost>>>,
+    folder_hook: Option<FolderHook>,
 
     initial_dark: bool,
     is_key: bool,
@@ -127,6 +134,10 @@ impl FakeState {
             menu: Vec::new(),
             board: None,
             fail_board: false,
+            fail_later: false,
+            timers: Vec::new(),
+            controller: None,
+            folder_hook: None,
 
             initial_dark: false,
             is_key: true,
@@ -229,6 +240,36 @@ impl Host for FakeHost {
         Ok(())
     }
 
+    fn later(
+        &self,
+        _: &FakeToken,
+        delay: Duration,
+        f: impl FnOnce(&FakeToken) + 'static,
+    ) -> Result<()> {
+        let mut st = self.0.borrow_mut();
+        if st.fail_later {
+            return Err(Error::Sys(kestrel_sys::Error::Limit("main queue")));
+        }
+        st.timers.push((delay, Box::new(f)));
+        Ok(())
+    }
+
+    fn choose_folder(&self, main: &FakeToken, prompt: &str) -> Result<Option<PathBuf>> {
+        let (hook, ctrl) = {
+            let mut st = self.0.borrow_mut();
+            (st.folder_hook.take(), st.controller.clone())
+        };
+        let Some(mut hook) = hook else {
+            return Ok(None);
+        };
+        let result = match ctrl.and_then(|c| c.upgrade()) {
+            Some(ctrl) => hook(main, prompt, &ctrl),
+            None => Ok(None),
+        };
+        self.0.borrow_mut().folder_hook = Some(hook);
+        result
+    }
+
     fn stop(&self, _app: &Self::App, _main: &Self::Token) -> Result<()> {
         let mut st = self.0.borrow_mut();
         st.stop_calls += 1;
@@ -245,6 +286,7 @@ impl Host for FakeHost {
         let script = {
             let mut st = self.0.borrow_mut();
             st.events.push("run_app".to_owned());
+            st.controller = Some(Rc::downgrade(&controller));
             st.script.take()
         };
         if let Some(run_script) = script {

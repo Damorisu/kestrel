@@ -1,5 +1,5 @@
 use super::{
-    CF_NOT_FOUND, CFIndex, CFRange, CGFloat, Point,
+    AffineTransform, CF_NOT_FOUND, CFIndex, CFRange, CGFloat, Point,
     cf::{Cf, CfNonNull, CfRaw, CfString, CfType},
     draw::normalize_zero,
 };
@@ -14,6 +14,14 @@ pub(super) const MAX_LINE_BYTES: usize = 65_536;
 pub(super) const CT_FONT_UI_FONT_USER_FIXED_PITCH: CtFontUiFontType = 1;
 pub(super) const CT_FONT_UI_FONT_SYSTEM: CtFontUiFontType = 2;
 pub(super) const CT_FONT_UI_FONT_EMPHASIZED_SYSTEM: CtFontUiFontType = 3;
+const SLANT: AffineTransform = AffineTransform {
+    a: 1.0,
+    b: 0.0,
+    c: 0.2,
+    d: 1.0,
+    tx: 0.0,
+    ty: 0.0,
+};
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -41,6 +49,12 @@ unsafe extern "C" {
         ui_type: CtFontUiFontType,
         size: CGFloat,
         language: CfRaw,
+    ) -> CfRaw;
+    fn CTFontCreateCopyWithAttributes(
+        font: CfNonNull,
+        size: CGFloat,
+        matrix: *const AffineTransform,
+        attributes: CfRaw,
     ) -> CfRaw;
     fn CTFontGetAscent(font: CfNonNull) -> CGFloat;
     fn CTFontGetDescent(font: CfNonNull) -> CGFloat;
@@ -84,13 +98,14 @@ impl CfType for CtLineTag {}
 pub enum Face {
     System,
     Emphasis,
+    Slanted,
     Mono,
 }
 
 impl Face {
     const fn ui_font_type(self) -> CtFontUiFontType {
         match self {
-            Self::System => CT_FONT_UI_FONT_SYSTEM,
+            Self::System | Self::Slanted => CT_FONT_UI_FONT_SYSTEM,
             Self::Emphasis => CT_FONT_UI_FONT_EMPHASIZED_SYSTEM,
             Self::Mono => CT_FONT_UI_FONT_USER_FIXED_PITCH,
         }
@@ -115,6 +130,17 @@ impl Font {
             let create = tests::inject_null("font", create);
             let raw = create();
             let font = unsafe { Cf::from_create(raw, "CTFontCreateUIFontForLanguage") }?;
+            let font = if face == Face::Slanted {
+                let copy = || unsafe {
+                    CTFontCreateCopyWithAttributes(font.as_ptr(), 0.0, &SLANT, ptr::null())
+                };
+                #[cfg(test)]
+                let copy = tests::inject_null("slant", copy);
+                let raw = copy();
+                unsafe { Cf::from_create(raw, "CTFontCreateCopyWithAttributes") }?
+            } else {
+                font
+            };
             Ok(Self(font))
         })
     }
