@@ -164,19 +164,16 @@ fn panes_return_to_their_widths_when_the_window_grows_back() {
 #[test]
 fn tab_visits_each_visible_control_in_order() {
     let mut shell = opened(960.0, 600.0);
-    let mut seen = Vec::new();
-    for _ in FOCUS_ORDER {
+    let regions = areas(&mut shell);
+    let mut order = FOCUS_ORDER.to_vec();
+    order.retain(|area| regions.shows(*area));
+    assert_eq!(order.len(), FOCUS_ORDER.len() - 1);
+    let start = order.iter().position(|a| *a == Area::Tree).unwrap() + 1;
+    order.rotate_left(start);
+    for expected in order {
         press(&mut shell, NamedKey::Tab, Modifiers::NONE);
-        seen.push(shell.focus);
+        assert_eq!(shell.focus, expected);
     }
-    let start = FOCUS_ORDER.iter().position(|a| *a == Area::Tree).unwrap() + 1;
-    let expected: Vec<Area> = FOCUS_ORDER
-        .into_iter()
-        .cycle()
-        .skip(start)
-        .take(FOCUS_ORDER.len())
-        .collect();
-    assert_eq!(seen, expected);
     command(&mut shell, TOGGLE_SIDEBAR);
     assert_eq!(shell.focus, Area::Tabs);
     press(&mut shell, NamedKey::Tab, Modifiers::SHIFT);
@@ -307,18 +304,19 @@ fn fixed_points_show_the_bar_and_panel_colors() {
                     shell.present(View::Palette, &Fixed).unwrap();
                 }
                 let list = shell.frame(size(w, h), dark, &Fixed).unwrap();
-                let color = |x, y| -> Option<Rgba> {
-                    let at = Point::new(x, y).unwrap();
+                let theme = Theme::new(mode);
+                let shade = palette.then(|| theme.shade());
+                for (y, role) in [(4.0, Role::Bar), (h - 4.0, Role::Bar), (80.0, Role::Panel)] {
+                    let at = Point::new(4.0, y).unwrap();
                     let fills = list.commands().iter().rev();
-                    fills.into_iter().find_map(|command| match command {
+                    let mut colors = fills.filter_map(|command| match command {
                         Command::Fill { rect, color, .. } if rect.contains(at) => Some(*color),
                         _ => None,
-                    })
-                };
-                let theme = Theme::new(mode);
-                assert_eq!(color(4.0, 4.0), Some(theme.color(Role::Bar)));
-                assert_eq!(color(4.0, h - 4.0), Some(theme.color(Role::Bar)));
-                assert_eq!(color(4.0, 80.0), Some(theme.color(Role::Panel)));
+                    });
+                    for expected in shade.into_iter().chain([theme.color(role)]) {
+                        assert_eq!(colors.next(), Some(expected), "{role:?} {mode:?}");
+                    }
+                }
             }
         }
     }
@@ -400,7 +398,7 @@ fn a_part_in_the_sidebar_opens_the_flow_and_a_folder_shows_everything() {
     for _ in 0..2 {
         shell.tabs.select(START_TAB).unwrap();
         let start = show(&shell, 1440.0, 900.0);
-        assert!(start.contains("열린 항목이 없습니다") && !start.contains("명령 기록"));
+        assert!(start.contains("열린 노트가 없습니다") && !start.contains("명령 기록"));
         press_text(&mut shell, Area::Tree, "조사 담당");
         assert_eq!(shell.tabs.selected(), Some(FLOW_TAB));
         assert_eq!(records(&shell), ("조사 담당".to_owned(), 4));

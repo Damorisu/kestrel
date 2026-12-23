@@ -19,12 +19,9 @@ pub struct Divider {
 
 impl Divider {
     pub fn new(id: Id, width: f64, min: f64, max: f64) -> Result<Self> {
-        if !width.is_finite() || width < 0.0 {
-            return Err(Error::Invalid("divider width"));
-        }
         let mut divider = Self {
             id,
-            open_width: width,
+            open_width: 0.0,
             min: 0.0,
             max: 0.0,
             closed: false,
@@ -32,6 +29,7 @@ impl Divider {
             focused: false,
             grabbed: None,
         };
+        divider.restore(width, false)?;
         divider.limit(min, max)?;
         Ok(divider)
     }
@@ -72,6 +70,19 @@ impl Divider {
     pub const fn toggle(&mut self) -> f64 {
         self.closed = !self.closed;
         self.width()
+    }
+
+    pub const fn kept(&self) -> (f64, bool) {
+        (self.open_width, self.closed)
+    }
+
+    pub fn restore(&mut self, width: f64, closed: bool) -> Result<f64> {
+        if !width.is_finite() || width < 0.0 {
+            return Err(Error::Invalid("divider width"));
+        }
+        self.open_width = width;
+        self.closed = closed;
+        Ok(self.width())
     }
 
     fn shift(&mut self, dx: f64) -> Result<f64> {

@@ -1,7 +1,13 @@
-use crate::{Error, Point, Rect, Result, ScrollUnit, Size, WheelEvent};
+use crate::{
+    Builder, Command, Error, Point, Rect, Result, Rgba, Role, ScrollUnit, Size, Theme, WheelEvent,
+};
 use std::ops::Range;
 
 const MAX_ROWS: usize = 100_000;
+const THUMB: f64 = 4.0;
+const THUMB_GAP: f64 = 2.0;
+const THUMB_LEAST: f64 = 24.0;
+const THUMB_ALPHA: u8 = 0xC0;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Scroll {
@@ -76,6 +82,32 @@ impl Scroll {
         Ok(first.min(count)..last.min(count))
     }
 
+    pub fn paint(&self, area: Rect, theme: &Theme, out: &mut Builder) -> Result<()> {
+        let Rgba { r, g, b, .. } = theme.color(Role::Muted);
+        let mut thumb = |rect: Rect| {
+            out.push(Command::Fill {
+                rect,
+                radius: THUMB / 2.0,
+                color: Rgba::new(r, g, b, THUMB_ALPHA),
+            })
+        };
+        let (content, view, at) = (self.content, self.viewport, self.position);
+        if let Some((start, length)) = thumb_span(content.h(), view.h(), at.y()) {
+            let x = area.right() - THUMB - THUMB_GAP;
+            thumb(Rect::new(x, area.y() + start, THUMB, length)?)?;
+        }
+        if let Some((start, length)) = thumb_span(content.w(), view.w(), at.x()) {
+            let y = area.bottom() - THUMB - THUMB_GAP;
+            thumb(Rect::new(area.x() + start, y, length, THUMB)?)?;
+        }
+        Ok(())
+    }
+
+    pub fn bar_room(&self) -> f64 {
+        let shown = thumb_span(self.content.h(), self.viewport.h(), 0.0);
+        shown.map_or(0.0, |_| THUMB + THUMB_GAP * 2.0)
+    }
+
     fn settle(&mut self, x: f64, y: f64) -> Result<Point> {
         let limit = |content: f64, viewport: f64| (content - viewport).max(0.0);
         self.position = Point::new(
@@ -84,6 +116,15 @@ impl Scroll {
         )?;
         Ok(self.position)
     }
+}
+
+fn thumb_span(content: f64, view: f64, at: f64) -> Option<(f64, f64)> {
+    let track = view - THUMB_GAP * 2.0;
+    if content <= view || track < THUMB_LEAST {
+        return None;
+    }
+    let length = (track * view / content).max(THUMB_LEAST);
+    Some((THUMB_GAP + (track - length) * at / (content - view), length))
 }
 
 fn positive(height: f64) -> Result<f64> {

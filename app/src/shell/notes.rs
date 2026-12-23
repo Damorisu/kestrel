@@ -5,7 +5,7 @@ use super::flow::Summary;
 use super::{Palette, START_TAB, START_TITLE, Shell, regions::Area};
 use crate::note::{Heading, Note, Notes, Pick, Saved, shorten};
 use crate::state;
-use kestrel_ui::{Event, Id, Measure, Rect, Row, Size, Tree, Widget};
+use kestrel_ui::{Event, Id, Measure, Rect, Role, Row, Size, Tree, Widget};
 use kestrel_vault::Error;
 use std::path::Path;
 use std::time::Instant;
@@ -49,6 +49,7 @@ fn header(id: u64, title: String) -> Row {
         id: Id(id),
         depth: 0,
         title,
+        detail: String::new(),
         enabled: false,
     }
 }
@@ -62,6 +63,7 @@ fn outline(headings: &[Heading]) -> Vec<Row> {
             id: Id(id),
             depth: levels.len() - 1,
             title: heading.title.clone(),
+            detail: String::new(),
             enabled: true,
         }
     };
@@ -147,7 +149,7 @@ impl Shell {
         match outcome {
             Ok(()) => Ok(()),
             Err(Failure::Note(error)) => {
-                self.notice = Some(reason(&error).to_owned());
+                self.warn(reason(&error));
                 Ok(())
             }
             Err(Failure::Ui(error)) => Err(error),
@@ -182,7 +184,7 @@ impl Shell {
         if self.tabs.selected() == Some(id) {
             self.tree.show(id)?;
         }
-        self.notice = Some(format!("{why} 내 글을 따로 저장했습니다: {path}"));
+        self.warn(format!("{why} 내 글을 따로 저장했습니다: {path}"));
         Ok(())
     }
 
@@ -271,7 +273,7 @@ impl Shell {
             }
             SWITCH_NOTE => {
                 let rows = self.notes.as_ref().map_or_else(Vec::new, Notes::note_rows);
-                self.set_palette(Some(Palette::new(rows)?), measure)?;
+                self.set_palette(Some(Palette::new(rows, "노트 찾기")?), measure)?;
             }
             SAVE_NOTE => self.save_all(self.tabs.selected().into_iter().collect())?,
             CLOSE_TAB => {
@@ -313,7 +315,8 @@ impl Shell {
         match pick {
             None => Ok(()),
             Some(Pick::Address(address)) => {
-                self.notice = Some(format!("바깥 주소: {}", shorten(&address)));
+                let notice = format!("바깥 주소: {}", shorten(&address));
+                self.notice = Some((Role::Focus, notice));
                 Ok(())
             }
             Some(Pick::Task(at)) => {
@@ -326,7 +329,7 @@ impl Shell {
                     Some(id) => self.open_note(id, measure).map(drop)?,
                     None if note.is_empty() => {}
                     None => {
-                        self.notice = Some(format!("없는 노트입니다: {}", shorten(&note)));
+                        self.warn(format!("없는 노트입니다: {}", shorten(&note)));
                         return Ok(());
                     }
                 }
@@ -401,7 +404,7 @@ impl Shell {
                     Error::Limit(_) => reason(&error),
                     _ => "볼트 폴더를 열 수 없습니다",
                 };
-                self.notice = Some(format!("{why}: {name}"));
+                self.warn(format!("{why}: {name}"));
                 return Ok(());
             }
         };
@@ -412,7 +415,7 @@ impl Shell {
             let kestrel_ui::Error::Limit(_) = error else {
                 return Err(error.into());
             };
-            self.notice = Some(format!("{TOO_BIG}: {name}"));
+            self.warn(format!("{TOO_BIG}: {name}"));
             return Ok(());
         }
         self.notice = None;
@@ -421,9 +424,31 @@ impl Shell {
         if let Some(home) = &self.home
             && state::remember_vault(home, path).is_none()
         {
-            self.notice = Some("다음에 다시 열 수 있게 기억하지 못했습니다".to_owned());
+            self.warn("다음에 다시 열 수 있게 기억하지 못했습니다");
         }
+        self.vault = Some(path.to_owned());
+        self.recall_layout();
         Ok(())
+    }
+
+    pub(super) fn recall_layout(&mut self) {
+        self.frame = None;
+        let Some((home, vault)) = self.home.as_ref().zip(self.vault.as_ref()) else {
+            return;
+        };
+        let layout = state::layout(home, vault);
+        if let Some((frame, widths)) = layout.as_deref().and_then(|text| text.split_once('\n')) {
+            self.frame = Some(frame.to_owned());
+            self.panes.restore(widths);
+        }
+    }
+
+    pub(super) fn remember_layout(&self) {
+        if let Some((home, vault)) = self.home.as_ref().zip(self.vault.as_ref()) {
+            let frame = self.frame.as_deref().unwrap_or_default();
+            let layout = format!("{frame}\n{}\n", self.panes.widths());
+            state::remember_layout(home, vault, &layout);
+        }
     }
 
     pub(super) fn rescan(&mut self) -> kestrel_ui::Result<()> {

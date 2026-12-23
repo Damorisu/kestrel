@@ -8,6 +8,7 @@ fn found(query: &str) -> Vec<u64> {
             id: Id(id),
             depth: 0,
             title: title.to_owned(),
+            detail: String::new(),
             enabled: id != 5,
         })
         .collect();

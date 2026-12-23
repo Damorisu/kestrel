@@ -649,6 +649,13 @@ impl Flow {
         }
     }
 
+    fn heads(&self, id: Id, sending: bool) -> bool {
+        match self.picked {
+            Some(Pick::Pair { from, to }) => id == if sending { from } else { to },
+            _ => self.holds(id),
+        }
+    }
+
     fn holds(&self, id: Id) -> bool {
         match self.picked {
             None => false,

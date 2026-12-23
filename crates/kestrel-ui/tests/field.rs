@@ -309,12 +309,13 @@ fn deleting_from_the_end_brings_the_hidden_start_back() {
 
 #[test]
 fn the_focused_field_is_ringed_and_shows_the_cursor() {
-    let mut f = Field::new(Id(7), EditState::default());
+    let f = Field::new(Id(7), EditState::default());
+    let mut f = f.with_hint("찾기").unwrap();
     let edge = "display 1 400.000 60.000\n\
                 fill 10.000 20.000 116.000 30.000 6.000 #0F4A96FF\n\
                 fill 11.000 21.000 114.000 28.000 5.000 #FFFFFFFF\n\
                 clip 18.000 20.000 100.000 30.000\n\
-                text 18.000 39.000 system 13.000 #0B0B0BFF \"\"\n\
+                text 22.000 39.000 system 13.000 #474747FF \"찾기\"\n\
                 pop\n";
     assert_eq!(paint(&f, 116.).snapshot(), edge);
     assert_eq!(send(&mut f, 116., Event::Focus(true)), None);
@@ -322,8 +323,11 @@ fn the_focused_field_is_ringed_and_shows_the_cursor() {
                 fill 10.000 20.000 116.000 30.000 6.000 #0F4A96FF\n\
                 fill 12.000 22.000 112.000 26.000 4.000 #FFFFFFFF\n\
                 clip 18.000 20.000 100.000 30.000\n\
-                text 18.000 39.000 system 13.000 #0B0B0BFF \"\"\n\
+                text 22.000 39.000 system 13.000 #474747FF \"찾기\"\n\
                 fill 18.000 27.000 2.000 16.000 0.000 #0F4A96FF\n\
                 pop\n";
     assert_eq!(paint(&f, 116.).snapshot(), ring);
+    edit(&mut f, insert("가"));
+    let written = paint(&f, 116.).snapshot();
+    assert!(written.contains("#0B0B0BFF \"가\"") && !written.contains("찾기"));
 }

@@ -7,8 +7,8 @@ use kestrel_ui::{
     Key::{self, Char, Named},
     KeyEvent, KeyState, Mode, Modifiers,
     NamedKey::{Down, Enter, Left, Right, Up},
-    Point, PointerButton, PointerEvent, PointerKind, Rect, Row, ScrollPhase, ScrollUnit, Size,
-    Theme, Tree, WheelEvent, Widget,
+    Point, PointerButton, PointerEvent, PointerKind, Rect, Role, Row, ScrollPhase, ScrollUnit,
+    Size, Theme, Tree, WheelEvent, Widget,
 };
 
 fn area(h: f64) -> Rect {
@@ -21,6 +21,7 @@ fn row(id: u64, depth: usize) -> Row {
         id: Id(id),
         depth,
         title,
+        detail: String::new(),
         enabled,
     }
 }
@@ -330,22 +331,23 @@ fn rows_are_drawn_with_indent_chevron_and_state() {
     let mut tree = sample();
     tree.toggle(Id(3)).unwrap();
     let head = "display 1 220.000 300.000\nclip 10.000 0.000 200.000 84.000\n";
-    let plain = "fill 10.000 0.000 200.000 28.000 6.000 #DBEAFEFF\n";
-    let ring = "fill 10.000 0.000 200.000 28.000 6.000 #0F4A96FF\n\
-                fill 12.000 2.000 196.000 24.000 4.000 #DBEAFEFF\n";
+    let plain = "fill 10.000 0.000 192.000 28.000 6.000 #DBEAFEFF\n";
+    let ring = "fill 10.000 0.000 192.000 28.000 6.000 #0F4A96FF\n\
+                fill 12.000 2.000 188.000 24.000 4.000 #DBEAFEFF\n";
     let rows = "line 16.000 12.000 20.000 16.000 1.500 #0B0B0BFF\n\
                 line 20.000 16.000 24.000 12.000 1.500 #0B0B0BFF\n\
-                clip 30.000 0.000 180.000 28.000\n\
+                clip 30.000 0.000 172.000 28.000\n\
                 text 30.000 18.000 system 13.000 #0B0B0BFF \"행 1\"\n\
                 pop\n\
-                clip 46.000 28.000 164.000 28.000\n\
+                clip 46.000 28.000 156.000 28.000\n\
                 text 46.000 46.000 system 13.000 #474747FF \"행 2\"\n\
                 pop\n\
                 line 34.000 66.000 38.000 70.000 1.500 #0B0B0BFF\n\
                 line 38.000 70.000 34.000 74.000 1.500 #0B0B0BFF\n\
-                clip 46.000 56.000 164.000 28.000\n\
+                clip 46.000 56.000 156.000 28.000\n\
                 text 46.000 74.000 system 13.000 #0B0B0BFF \"행 3\"\n\
                 pop\n\
+                fill 204.000 2.000 4.000 48.000 2.000 #474747C0\n\
                 pop\n";
     let shown = |tree: &Tree| paint(tree, 84.).snapshot();
     assert_eq!(shown(&tree), [head, plain, rows].concat());
@@ -353,6 +355,60 @@ fn rows_are_drawn_with_indent_chevron_and_state() {
     assert_eq!(shown(&tree), [head, ring, rows].concat());
     send(&mut tree, &Event::Focus(false));
     assert_eq!(shown(&tree), [head, plain, rows].concat());
+}
+
+#[test]
+fn a_detail_keeps_its_place_on_the_right_whatever_the_title() {
+    let rows = [(1, "⌘K"), (2, "회의"), (3, &*"가".repeat(200)), (4, "")];
+    let rows = rows.map(|(id, detail)| Row {
+        title: "나".repeat(200),
+        detail: detail.to_owned(),
+        ..row(id, 0)
+    });
+    let list = paint(&Tree::new(&rows).unwrap(), 280.);
+    let theme = Theme::new(Mode::Light);
+    let (text, muted) = (theme.color(Role::Text), theme.color(Role::Muted));
+    let mut clip = area(0.);
+    let mut seen = vec![];
+    for command in list.commands() {
+        match command {
+            Command::PushClip(area) => clip = *area,
+            Command::Text { color, .. } => seen.push((clip.x(), clip.right(), *color)),
+            _ => {}
+        }
+    }
+    let expected = [
+        (186., 202., text),
+        (30., 178., text),
+        (186., 202., muted),
+        (30., 178., text),
+        (102., 202., muted),
+        (30., 94., text),
+        (30., 210., text),
+    ];
+    assert_eq!(seen, expected);
+}
+
+#[test]
+fn rows_end_before_the_bar_when_the_list_overflows() {
+    let rows = [1, 2, 3].map(|id| Row {
+        title: "나".repeat(200),
+        detail: "⌘K".to_owned(),
+        ..row(id, 0)
+    });
+    let tree = Tree::new(&rows).unwrap();
+    let rights = |h| -> Vec<f64> {
+        let right = |command: &Command| match command {
+            Command::Fill { rect, .. } | Command::PushClip(rect) => Some(rect.right()),
+            _ => None,
+        };
+        let list = paint(&tree, h);
+        list.commands().iter().filter_map(right).collect()
+    };
+    let whole = [210., 210., 202., 178., 202., 178., 202., 178.];
+    assert_eq!(rights(84.), whole);
+    let beside = [210., 202., 194., 170., 194., 170., 208.];
+    assert_eq!(rights(56.), beside);
 }
 
 #[test]

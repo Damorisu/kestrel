@@ -267,8 +267,8 @@ impl Flow {
                 .get(index)
                 .map_or(&self.total, |card| &card.title)
         };
-        let ink = |index: usize| match self.cards.get(index) {
-            Some(card) if self.holds(card.id) => Role::Focus,
+        let ink = |index: usize, sending: bool| match self.cards.get(index) {
+            Some(card) if self.heads(card.id, sending) => Role::Focus,
             Some(_) => Role::Text,
             None => Role::Muted,
         };
@@ -283,14 +283,19 @@ impl Flow {
         pen.clipped(head, |pen| {
             for column in columns.clone() {
                 let place = Rect::new(left(column), head.y(), cell, CELL_ROW)?;
-                pen.text(name(column), padded(place)?, Align::Center, ink(column))?;
+                pen.text(
+                    name(column),
+                    padded(place)?,
+                    Align::Center,
+                    ink(column, false),
+                )?;
             }
             Ok(())
         })?;
         pen.clipped(names, |pen| {
             for row in rows.clone() {
                 let place = Rect::new(names.x(), top(row), names.w(), CELL_ROW)?;
-                pen.text(name(row), padded(place)?, Align::Start, ink(row))?;
+                pen.text(name(row), padded(place)?, Align::Start, ink(row, true))?;
             }
             Ok(())
         })?;
@@ -301,7 +306,7 @@ impl Flow {
                     self.draw_cell(pen, place, row, column)?;
                 }
             }
-            Ok(())
+            scroll.paint(view, pen.theme, pen.out)
         })?;
         pen.fill(
             Rect::new(area.x(), area.y(), area.w(), EDGE)?,
@@ -333,19 +338,12 @@ impl Flow {
         let Some(cell) = self.cells.get(&(row, column)) else {
             return Ok(());
         };
-        let edge = if self.picked.is_some() && self.relates(row, column) {
-            (Role::Focus, EDGE)
+        let (edge, face) = if self.picked.is_some() && self.relates(row, column) {
+            ((Role::Focus, EDGE), Role::Selection)
         } else {
-            (Role::Selection, 0.0)
+            ((Role::Track, 0.0), Role::Track)
         };
-        surface(
-            inner,
-            CELL_RADIUS,
-            edge,
-            Role::Selection,
-            pen.theme,
-            pen.out,
-        )?;
+        surface(inner, CELL_RADIUS, edge, face, pen.theme, pen.out)?;
         if cell.tone != Role::Muted {
             let at = (inner.x() + PADDING, inner.y() + inner.h() / 2.0);
             pen.dot(at, DOT - 2.0, cell.tone)?;

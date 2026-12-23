@@ -106,6 +106,26 @@ fn closing_hides_the_panel_and_reopening_restores_it() {
 }
 
 #[test]
+fn a_kept_width_comes_back_with_its_fold() {
+    let mut d = side();
+    d.resize(33.).unwrap();
+    d.limit(180., 200.).unwrap();
+    d.toggle();
+    let kept = d.kept();
+    assert_eq!(kept, (273., true));
+    let mut again = side();
+    assert_eq!(again.restore(kept.0, kept.1), Ok(0.));
+    assert_eq!(again.toggle(), 273.);
+    assert_eq!(again.restore(1e300, false), Ok(360.));
+    let before = again;
+    for width in [f64::NAN, -1., f64::INFINITY] {
+        let refused = Err(Error::Invalid("divider width"));
+        assert_eq!(again.restore(width, true), refused);
+        assert_eq!(again, before);
+    }
+}
+
+#[test]
 fn a_smaller_window_narrows_the_panel_until_it_grows_again() {
     let mut d = side();
     assert_eq!(d.limit(180., 200.), Ok(200.));

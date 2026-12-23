@@ -1,6 +1,7 @@
 use super::Shell;
+use super::commands::{NEW_NOTE, OPEN_PALETTE, SWITCH_NOTE, hint};
 use super::flow::Summary;
-use super::regions::{Area, GAP};
+use super::regions::{Area, GAP, OPEN_HEIGHT};
 use kestrel_ui::{
     Builder, Command, DisplayList, Face, Font, Label, Measure, Mode, Rect, Result, Role, Size,
     Theme, Widget,
@@ -149,7 +150,8 @@ impl Shell {
             p.widget(&view.flow, area(Area::Page))?;
             p.widget(&view.records, area(Area::Records))?;
         } else {
-            page(&mut p, area(Area::Page))?;
+            self.start_page(&mut p, area(Area::Page))?;
+            p.widget(&self.open_button, area(Area::OpenButton))?;
             context(&mut p, area(Area::Context))?;
         }
         if let Some(about) = self.about() {
@@ -157,6 +159,11 @@ impl Shell {
         }
         self.status(&mut p, inset(area(Area::Status), GAP * 1.5)?)?;
         if let Some(palette) = &self.palette {
+            p.out.push(Command::Fill {
+                rect: area(Area::Scrim),
+                radius: 0.0,
+                color: p.theme.shade(),
+            })?;
             p.framed(
                 area(Area::Palette),
                 PALETTE_RADIUS,
@@ -199,34 +206,56 @@ impl Shell {
             )?;
             x += width + GAP * 2.0;
         }
-        if let Some(notice) = &self.notice {
-            let width = p.width(notice, font)?.min((area.right() - x).max(0.0));
+        let Some((mark, notice)) = &self.notice else {
+            return Ok(());
+        };
+        let font = Font::new(Face::Emphasis, FONT_PT - 1.0)?;
+        let room = area.right() - x - DOT - GAP;
+        if room > 0.0 {
+            let width = p.width(notice, font)?.min(room);
             let place = Rect::new(area.right() - width, area.y(), width, area.h())?;
+            let y = area.y() + (area.h() - DOT) / 2.0;
+            let dot = Rect::new(place.x() - DOT - GAP, y, DOT, DOT)?;
+            p.fill(dot, DOT / 2.0, *mark)?;
             p.text(place, notice, font, Role::Text, false)?;
         }
         Ok(())
     }
-}
 
-fn page(p: &mut Painter<'_>, area: Rect) -> Result<()> {
-    let middle = area.y() + area.h() / 2.0;
-    let title = Font::new(Face::System, TITLE_PT)?;
-    let empty = line(area, middle - LINE - GAP, LINE)?;
-    p.text(empty, "열린 항목이 없습니다", title, Role::Text, true)?;
-    let font = Font::new(Face::System, FONT_PT)?;
-    let (key, hint) = ("⌘K", "명령 팔레트");
-    let cap = p.width(key, font)? + GAP * 1.5;
-    let width = cap + GAP + p.width(hint, font)?;
-    if width > area.w() {
-        return Ok(());
+    fn start_page(&self, p: &mut Painter<'_>, area: Rect) -> Result<()> {
+        let (title, below, hints): (_, _, &[u16]) = if self.notes.is_some() {
+            let hints = &[SWITCH_NOTE, NEW_NOTE, OPEN_PALETTE];
+            ("열린 노트가 없습니다", 0.0, hints)
+        } else {
+            let below = OPEN_HEIGHT + GAP * 2.0;
+            ("노트가 있는 폴더를 볼트로 엽니다", below, &[OPEN_PALETTE])
+        };
+        let middle = (area.y() + area.h() / 2.0).floor();
+        let font = Font::new(Face::System, TITLE_PT)?;
+        let heading = line(area, middle - LINE - GAP, LINE)?;
+        p.text(heading, title, font, Role::Text, true)?;
+        let font = Font::new(Face::System, FONT_PT)?;
+        let hints: Vec<_> = hints.iter().filter_map(|id| hint(*id)).collect();
+        let (mut cap, mut words) = (0.0_f64, 0.0_f64);
+        for (key, hint) in &hints {
+            cap = cap.max(p.width(key, font)? + GAP * 1.5);
+            words = words.max(p.width(hint, font)?);
+        }
+        let x = (area.x() + (area.w() - cap - GAP - words) / 2.0).round();
+        let mut y = middle + below;
+        for (key, hint) in &hints {
+            if x < area.x() || y + LINE > area.bottom() {
+                return Ok(());
+            }
+            let place = Rect::new(x, y, cap, LINE)?;
+            p.fill(place, RADIUS, Role::KeyBackground)?;
+            p.text(place, key, font, Role::KeyText, true)?;
+            let place = Rect::new(x + cap + GAP, y, words, LINE)?;
+            p.text(place, hint, font, Role::Muted, false)?;
+            y += LINE + GAP;
+        }
+        Ok(())
     }
-    let row = line(area, middle, LINE)?;
-    let x = (row.x() + (row.w() - width) / 2.0).round();
-    let place = Rect::new(x, row.y(), cap, row.h())?;
-    p.fill(place, RADIUS, Role::KeyBackground)?;
-    p.text(place, key, font, Role::KeyText, true)?;
-    let place = Rect::new(x + cap + GAP, row.y(), width - cap - GAP, row.h())?;
-    p.text(place, hint, font, Role::Muted, false)
 }
 
 fn context(p: &mut Painter<'_>, area: Rect) -> Result<()> {

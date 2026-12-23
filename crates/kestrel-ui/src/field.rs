@@ -1,6 +1,6 @@
 use crate::{
     Action, Builder, Command, Edit, EditState, Event, Face, Font, Id, Measure, Metrics, Point,
-    PointerButton, PointerKind, Rect, Result, Role, Scroll, Size, Theme, Widget,
+    PointerButton, PointerKind, Rect, Result, Role, Scroll, Size, Theme, Widget, visible,
     widget::{EDGE, FOCUS_EDGE, PADDING, RADIUS, baseline, fill, surface},
 };
 use std::ops::Range;
@@ -14,6 +14,7 @@ const UNDERLINE_WIDTH: f64 = 1.0;
 pub struct Field {
     id: Id,
     state: EditState,
+    hint: String,
     focused: bool,
     dragging: bool,
     scroll: Scroll,
@@ -59,10 +60,16 @@ impl Field {
         Self {
             id,
             state,
+            hint: String::new(),
             focused: false,
             dragging: false,
             scroll: Scroll::default(),
         }
+    }
+
+    pub fn with_hint(mut self, hint: &str) -> Result<Self> {
+        self.hint = visible(hint)?;
+        Ok(self)
     }
 
     pub const fn state(&self) -> &EditState {
@@ -175,11 +182,17 @@ impl Widget for Field {
             let color = theme.color(Role::Selection);
             fill(line.strip(left, right - left)?, 0.0, color, out)?;
         }
+        let x = line.view.text.x() - line.view.offset;
+        let (text, role, x) = if line.value.is_empty() {
+            (&*self.hint, Role::Muted, x + CARET_WIDTH * 2.0)
+        } else {
+            (line.value, Role::Text, x)
+        };
         out.push(Command::Text {
-            origin: Point::new(line.view.text.x() - line.view.offset, line.view.baseline)?,
+            origin: Point::new(x, line.view.baseline)?,
             font: line.view.font,
-            color: theme.color(Role::Text),
-            text: line.value.to_owned(),
+            color: theme.color(role),
+            text: text.to_owned(),
         })?;
         if let Some(marked) = self.state.marked() {
             let (left, right) = line.span(&marked)?;
