@@ -48,6 +48,7 @@ pub enum ButtonAction {
 }
 #[derive(Clone, PartialEq)]
 pub enum NativeEvent {
+    Focus(bool),
     Key {
         down: bool,
         code: u16,
@@ -221,6 +222,21 @@ pub(super) extern "C" fn closing(this: Id, _: Id, _: Raw) {
             set(window, c"setDelegate:", ptr::null_mut());
         }
     })
+}
+fn focus(this: Id, active: bool) {
+    callback(|| {
+        let main = main_thread();
+        let _owner = Borrowed::<Content>(this, PhantomData).retain();
+        if let Some(view) = content(this, &main) {
+            view.event(&main, NativeEvent::Focus(active));
+        }
+    })
+}
+pub(super) extern "C" fn became_key(this: Id, _: Id, _: Raw) {
+    focus(this, true)
+}
+pub(super) extern "C" fn resigned_key(this: Id, _: Id, _: Raw) {
+    focus(this, false)
 }
 pub(super) extern "C" fn moved(this: Id, _: Id, _: Raw) {
     callback(|| {

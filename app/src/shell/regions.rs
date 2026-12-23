@@ -1,0 +1,215 @@
+use kestrel_ui::{Axis, Divider, Id, Node, Rect, Result, Size, Tree, layout};
+
+const TOOLBAR_HEIGHT: f64 = 44.0;
+const STATUS_HEIGHT: f64 = 24.0;
+const TAB_HEIGHT: f64 = 32.0;
+const BAR_WIDTH: f64 = 4.0;
+const BODY_MIN: f64 = 360.0;
+const SIDEBAR: (f64, f64, f64) = (180.0, 240.0, 360.0);
+const CONTEXT: (f64, f64, f64) = (200.0, 280.0, 400.0);
+pub(super) const GAP: f64 = 8.0;
+const PALETTE_WIDTH: f64 = 560.0;
+const PALETTE_MARGIN: f64 = 16.0;
+const PALETTE_TOP: f64 = 96.0;
+const PALETTE_ROWS: usize = 8;
+const FIELD_HEIGHT: f64 = 32.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Area {
+    Window = 1001,
+    Toolbar,
+    ToolbarRow,
+    ToolbarLeft,
+    ToolbarRight,
+    ToolbarSpace,
+    SidebarButton,
+    Title,
+    PaletteButton,
+    ContextButton,
+    Middle,
+    Sidebar,
+    Tree,
+    SidebarBar,
+    Body,
+    Tabs,
+    Page,
+    ContextBar,
+    Context,
+    Summary,
+    RecordsPane,
+    Records,
+    Status,
+    Scrim,
+    Palette,
+    Field,
+    Results,
+}
+
+impl Area {
+    pub(super) const fn id(self) -> Id {
+        Id(self as u64)
+    }
+}
+
+pub(super) struct Regions(Vec<(Id, Rect)>);
+
+impl Regions {
+    pub(super) fn get(&self, area: Area) -> Rect {
+        let found = self.0.iter().find(|(id, _)| *id == area.id());
+        found.map_or(Rect::ZERO, |(_, rect)| *rect)
+    }
+
+    pub(super) fn shows(&self, area: Area) -> bool {
+        let rect = self.get(area);
+        rect.w() > 0.0 && rect.h() > 0.0
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Panes {
+    pub(super) sidebar: Divider,
+    pub(super) context: Divider,
+    shown: (bool, bool),
+}
+
+impl Panes {
+    pub(super) fn new() -> Result<Self> {
+        let bar = |area: Area, (min, width, max)| Divider::new(area.id(), width, min, max);
+        Ok(Self {
+            sidebar: bar(Area::SidebarBar, SIDEBAR)?,
+            context: bar(Area::ContextBar, CONTEXT)?.before_right_panel(),
+            shown: (true, true),
+        })
+    }
+
+    pub(super) fn fit(&mut self, width: f64) -> Result<()> {
+        let (left_min, _, left_max) = SIDEBAR;
+        let (right_min, _, right_max) = CONTEXT;
+        let room = width - BAR_WIDTH * 2.0 - BODY_MIN;
+        let left = self.sidebar.limit(left_min, left_max)?;
+        let right = (room - left).clamp(right_min, right_max);
+        let right = self.context.limit(right_min, right)?;
+        let left = (room - right).clamp(left_min, left_max);
+        let left = self.sidebar.limit(left_min, left)?;
+        self.shown = (true, left + right <= room);
+        if self.shown.1 {
+            return Ok(());
+        }
+        let room = room + BAR_WIDTH;
+        let left = self
+            .sidebar
+            .limit(left_min, room.clamp(left_min, left_max))?;
+        self.shown.0 = left <= room;
+        Ok(())
+    }
+}
+
+fn fixed(length: f64, child: Node) -> Node {
+    let child = Box::new(child);
+    Node::Fixed { length, child }
+}
+
+fn stack(area: Area, axis: Axis, gap: f64, children: Vec<Node>) -> Node {
+    Node::Stack {
+        id: area.id(),
+        axis,
+        gap,
+        children,
+    }
+}
+
+fn padded(area: Area, x: f64, y: f64, child: Node) -> Node {
+    let child = Node::Padding {
+        top: y,
+        right: x,
+        bottom: y,
+        left: x,
+        child: Box::new(child),
+    };
+    stack(area, Axis::Column, 0.0, vec![child])
+}
+
+fn leaf(area: Area) -> Node {
+    Node::Leaf(area.id())
+}
+
+fn toolbar() -> Node {
+    let left = vec![fixed(80.0, leaf(Area::SidebarButton)), leaf(Area::Title)];
+    let right = vec![
+        leaf(Area::ToolbarSpace),
+        fixed(64.0, leaf(Area::ContextButton)),
+    ];
+    let groups = vec![
+        stack(Area::ToolbarLeft, Axis::Row, GAP * 2.0, left),
+        fixed(240.0, leaf(Area::PaletteButton)),
+        stack(Area::ToolbarRight, Axis::Row, 0.0, right),
+    ];
+    padded(
+        Area::Toolbar,
+        GAP,
+        GAP,
+        stack(Area::ToolbarRow, Axis::Row, GAP, groups),
+    )
+}
+
+fn window(panes: &Panes, summary: Option<f64>) -> Node {
+    let mut middle = Vec::new();
+    if panes.shown.0 {
+        let tree = padded(Area::Sidebar, GAP, GAP, leaf(Area::Tree));
+        middle.push(fixed(panes.sidebar.width(), tree));
+        middle.push(fixed(BAR_WIDTH, leaf(Area::SidebarBar)));
+    }
+    let body = vec![fixed(TAB_HEIGHT, leaf(Area::Tabs)), leaf(Area::Page)];
+    middle.push(stack(Area::Body, Axis::Column, 0.0, body));
+    if panes.shown.1 {
+        middle.push(fixed(BAR_WIDTH, leaf(Area::ContextBar)));
+        let parts = summary.map_or_else(Vec::new, |height| {
+            vec![
+                fixed(height, leaf(Area::Summary)),
+                padded(Area::RecordsPane, GAP, GAP, leaf(Area::Records)),
+            ]
+        });
+        let context = stack(Area::Context, Axis::Column, 0.0, parts);
+        middle.push(fixed(panes.context.width(), context));
+    }
+    let rows = vec![
+        fixed(TOOLBAR_HEIGHT, toolbar()),
+        stack(Area::Middle, Axis::Row, 0.0, middle),
+        fixed(STATUS_HEIGHT, leaf(Area::Status)),
+    ];
+    stack(Area::Window, Axis::Column, 0.0, rows)
+}
+
+pub(super) fn regions(
+    panes: &Panes,
+    palette: Option<usize>,
+    summary: Option<f64>,
+    size: Size,
+) -> Result<Regions> {
+    let whole = Rect::new(0.0, 0.0, size.w(), size.h())?;
+    let mut regions = layout(&window(panes, summary), whole)?;
+    if let Some(rows) = palette {
+        let w = PALETTE_WIDTH.min((size.w() - PALETTE_MARGIN * 2.0).max(0.0));
+        let x = ((size.w() - w) / 2.0).floor();
+        let top = PALETTE_TOP + GAP;
+        let list = top + FIELD_HEIGHT + GAP;
+        let fitting = ((size.h() - list - GAP) / Tree::ROW_HEIGHT)
+            .floor()
+            .max(0.0);
+        let rows = (rows.clamp(1, PALETTE_ROWS) as f64).min(fitting) * Tree::ROW_HEIGHT;
+        let inner = (w - GAP * 2.0).max(0.0);
+        regions.extend([
+            (Area::Scrim.id(), whole),
+            (
+                Area::Palette.id(),
+                Rect::new(x, PALETTE_TOP, w, list + rows + GAP - PALETTE_TOP)?,
+            ),
+            (
+                Area::Field.id(),
+                Rect::new(x + GAP, top, inner, FIELD_HEIGHT)?,
+            ),
+            (Area::Results.id(), Rect::new(x + GAP, list, inner, rows)?),
+        ]);
+    }
+    Ok(Regions(regions))
+}

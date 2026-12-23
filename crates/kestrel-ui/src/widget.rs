@@ -48,7 +48,11 @@ impl Label {
         self.text.len()
     }
 
-    pub(crate) fn draw(
+    pub(crate) fn width(&self, measure: &dyn Measure) -> Result<f64> {
+        Ok(measure.metrics(self.font, &self.text)?.width)
+    }
+
+    pub fn draw(
         &self,
         area: Rect,
         centered: bool,

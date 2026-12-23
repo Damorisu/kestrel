@@ -1,17 +1,17 @@
 mod args;
 mod output;
-mod probe;
+mod shell;
 
 use args::{Options, RenderSpec, Theme, View, WindowSpec};
 use kestrel_macos::{Client, CoreMeasure, Renderer, WindowOptions};
 use kestrel_ui::Size;
-use probe::Probe;
+use shell::Shell;
 use std::ffi::OsString;
 use std::fmt;
 use std::io::Write;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view probe] [--theme light|dark]";
+const USAGE: &str = "usage: kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view shell|palette] [--theme light|dark]";
 const WINDOW_INITIAL_WIDTH: f64 = 1440.0;
 const WINDOW_INITIAL_HEIGHT: f64 = 900.0;
 const WINDOW_MIN_WIDTH: f64 = 960.0;
@@ -52,10 +52,9 @@ fn map_macos_error(err: kestrel_macos::Error) -> Error {
     }
 }
 
-fn build_client(view: View, demo: bool) -> Box<dyn Client> {
-    match (view, demo) {
-        (View::Probe, _) => Box::new(Probe::new()),
-    }
+fn build_client(view: View, demo: bool) -> Result<Box<dyn Client>, Error> {
+    let shell = Shell::new(demo, view == View::Palette).map_err(Error::Ui)?;
+    Ok(Box::new(shell))
 }
 
 fn render_png(client: &dyn Client, size: Size, dark: bool, scale: u8) -> Result<Vec<u8>, Error> {
@@ -70,7 +69,7 @@ fn render_png(client: &dyn Client, size: Size, dark: bool, scale: u8) -> Result<
 fn run_window(spec: WindowSpec) -> Result<(), Error> {
     let initial = Size::new(WINDOW_INITIAL_WIDTH, WINDOW_INITIAL_HEIGHT).map_err(Error::Ui)?;
     let min = Size::new(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT).map_err(Error::Ui)?;
-    let client = build_client(spec.view, spec.demo);
+    let client = build_client(spec.view, spec.demo)?;
     let options = WindowOptions {
         initial,
         min,
@@ -82,7 +81,7 @@ fn run_window(spec: WindowSpec) -> Result<(), Error> {
 fn render_to_file(spec: RenderSpec) -> Result<(), Error> {
     let size = Size::new(f64::from(spec.width), f64::from(spec.height)).map_err(Error::Ui)?;
     let dark = spec.theme.is_dark();
-    let client = build_client(spec.view, spec.demo);
+    let client = build_client(spec.view, spec.demo)?;
     output::write_png(&spec.path, || {
         render_png(client.as_ref(), size, dark, spec.scale)
     })
@@ -112,23 +111,14 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kestrel_ui::Fixed;
 
     #[test]
-    fn window_and_png_paths_share_same_probe_client_frame() {
+    fn windows_and_images_draw_the_same_frame() {
         let size = Size::new(960.0, 600.0).unwrap();
-        let plain = build_client(View::Probe, false);
-        let demo = build_client(View::Probe, true);
-
-        for dark in [false, true] {
-            let from_plain = plain.frame(size, dark, &Fixed).unwrap();
-            let from_demo = demo.frame(size, dark, &Fixed).unwrap();
-            assert_eq!(from_plain, from_demo);
-        }
-
+        let client = build_client(View::Shell, true).unwrap();
         let measure = CoreMeasure::new().unwrap();
-        let window_list = plain.frame(size, false, &measure).unwrap();
-        let png = render_png(plain.as_ref(), size, false, 1).unwrap();
+        let window_list = client.frame(size, false, &measure).unwrap();
+        let png = render_png(client.as_ref(), size, false, 1).unwrap();
         assert_eq!(png.get(..8), Some(b"\x89PNG\r\n\x1a\n".as_slice()));
         let mut renderer = Renderer::new().unwrap();
         assert_eq!(renderer.png(&window_list, 1).unwrap(), png);

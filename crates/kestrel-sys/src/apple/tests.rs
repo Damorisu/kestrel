@@ -535,7 +535,7 @@ int requiredInput=0;
             let types = types.to_str().unwrap();
             let declared = match name {
                 "validateMenuItem:" => Some(("NSMenuItemValidation", "YES")),
-                "windowDidMove:" | "windowWillClose:" => Some(("NSWindowDelegate", "NO")),
+                name if name.starts_with("window") => Some(("NSWindowDelegate", "NO")),
                 name if name.starts_with("application") => Some(("NSApplicationDelegate", "NO")),
                 _ => None,
             };

@@ -9,7 +9,6 @@ use std::collections::HashSet;
 const MAX_ROWS: usize = 100_000;
 const MAX_DEPTH: usize = 64;
 const MAX_TITLE_BYTES: usize = 4_194_304;
-const ROW_HEIGHT: f64 = 28.0;
 const INDENT: f64 = 16.0;
 const CHEVRON: f64 = 20.0;
 const CHEVRON_REACH: f64 = 4.0;
@@ -44,6 +43,8 @@ pub struct Tree {
 }
 
 impl Tree {
+    pub const ROW_HEIGHT: f64 = 28.0;
+
     pub fn new(rows: &[Row]) -> Result<Self> {
         if rows.len() > MAX_ROWS {
             return Err(Error::Limit("tree rows"));
@@ -136,7 +137,7 @@ impl Tree {
 
     fn fitted(&self, area: Rect) -> Result<Scroll> {
         let mut scroll = self.scroll;
-        let height = self.shown.len() as f64 * ROW_HEIGHT;
+        let height = self.shown.len() as f64 * Self::ROW_HEIGHT;
         scroll.resize(Size::new(area.w(), height)?, area.size())?;
         Ok(scroll)
     }
@@ -147,8 +148,9 @@ impl Tree {
         };
         self.selected = target;
         if let Some(index) = self.shown_index(at) {
-            let top = index as f64 * ROW_HEIGHT;
-            self.scroll.reveal(Rect::new(0.0, top, 0.0, ROW_HEIGHT)?)?;
+            let top = index as f64 * Self::ROW_HEIGHT;
+            self.scroll
+                .reveal(Rect::new(0.0, top, 0.0, Self::ROW_HEIGHT)?)?;
         }
         Ok(self.selected().map(Action::Select))
     }
@@ -195,7 +197,7 @@ impl Tree {
 
     fn pointer(&mut self, pointer: PointerEvent, area: Rect) -> Result<Option<Action>> {
         let position = pointer.position();
-        let row = (position.y() - area.y() + self.scroll.position().y()) / ROW_HEIGHT;
+        let row = (position.y() - area.y() + self.scroll.position().y()) / Self::ROW_HEIGHT;
         let under = area
             .contains(position)
             .then(|| self.shown.get(row as usize).copied())
@@ -240,7 +242,7 @@ impl Widget for Tree {
                 self.key(*key)
             }
             Event::Pointer(pointer) => self.pointer(*pointer, area),
-            Event::Wheel(wheel) => self.scroll.wheel(wheel, ROW_HEIGHT).map(|_| None),
+            Event::Wheel(wheel) => self.scroll.wheel(wheel, Self::ROW_HEIGHT).map(|_| None),
             Event::Focus(focused) => {
                 self.focused = *focused;
                 self.pressed = self.pressed.filter(|_| *focused);
@@ -258,7 +260,7 @@ impl Widget for Tree {
         out: &mut Builder,
     ) -> Result<()> {
         let scroll = self.fitted(area)?;
-        let rows = scroll.rows(ROW_HEIGHT, self.shown.len())?;
+        let rows = scroll.rows(Self::ROW_HEIGHT, self.shown.len())?;
         out.push(Command::PushClip(area))?;
         for index in rows {
             let Some((&at, item)) = self
@@ -268,8 +270,8 @@ impl Widget for Tree {
             else {
                 break;
             };
-            let top = area.y() + index as f64 * ROW_HEIGHT - scroll.position().y();
-            let row = Rect::new(area.x(), top, area.w(), ROW_HEIGHT)?;
+            let top = area.y() + index as f64 * Self::ROW_HEIGHT - scroll.position().y();
+            let row = Rect::new(area.x(), top, area.w(), Self::ROW_HEIGHT)?;
             if self.selected == Some(at) {
                 let ring = if self.focused { FOCUS_EDGE } else { 0.0 };
                 surface(
@@ -288,9 +290,15 @@ impl Widget for Tree {
             });
             let x = title_x(area, item.depth);
             if let Some(open) = item.open {
-                chevron(x - CHEVRON / 2.0, top + ROW_HEIGHT / 2.0, open, ink, out)?;
+                chevron(
+                    x - CHEVRON / 2.0,
+                    top + Self::ROW_HEIGHT / 2.0,
+                    open,
+                    ink,
+                    out,
+                )?;
             }
-            let title = Rect::new(x, top, (row.right() - x).max(0.0), ROW_HEIGHT)?;
+            let title = Rect::new(x, top, (row.right() - x).max(0.0), Self::ROW_HEIGHT)?;
             item.title.draw(title, false, ink, measure, out)?;
         }
         out.push(Command::PopClip)

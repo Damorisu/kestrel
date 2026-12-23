@@ -1,0 +1,92 @@
+use kestrel_macos::Binding;
+use kestrel_ui::{Id, Modifiers, Row};
+
+pub(super) const OPEN_PALETTE: u16 = 1;
+pub(super) const TOGGLE_SIDEBAR: u16 = 2;
+pub(super) const TOGGLE_CONTEXT: u16 = 3;
+pub(super) const GO_BODY: u16 = 4;
+pub(super) const GO_TOOLBAR: u16 = 5;
+pub(super) const SHOW_FLOW: u16 = 6;
+const NEW_NOTE: u16 = 7;
+const SWITCH_NOTE: u16 = 8;
+const SEARCH_NOTES: u16 = 9;
+const NEW_AGENT: u16 = 10;
+
+const APP: &str = "Kestrel";
+const FILE: &str = "파일";
+const EDIT: &str = "편집";
+const VIEW: &str = "보기";
+const WINDOW: &str = "윈도우";
+
+const fn key(id: u16, menu: &'static str, title: &'static str, key: &'static str) -> Binding {
+    Binding {
+        id,
+        menu,
+        title,
+        key,
+        modifiers: Modifiers::COMMAND,
+        enabled: true,
+    }
+}
+
+const fn later(id: u16, menu: &'static str, title: &'static str, letter: &'static str) -> Binding {
+    Binding {
+        enabled: false,
+        ..key(id, menu, title, letter)
+    }
+}
+
+const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
+    Binding {
+        modifiers: Modifiers::NONE,
+        ..key(id, menu, title, "")
+    }
+}
+
+const BINDINGS: [Binding; 18] = [
+    key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
+    key(Binding::QUIT, APP, "Kestrel 종료", "q"),
+    later(NEW_NOTE, FILE, "새 노트", "n"),
+    later(SWITCH_NOTE, FILE, "빠른 전환", "p"),
+    later(NEW_AGENT, FILE, "새 에이전트", "t"),
+    key(Binding::CLOSE, FILE, "창 닫기", "w"),
+    key(Binding::SELECT_ALL, EDIT, "전체 선택", "a"),
+    key(Binding::COPY, EDIT, "복사", "c"),
+    key(Binding::CUT, EDIT, "잘라내기", "x"),
+    key(Binding::PASTE, EDIT, "붙여넣기", "v"),
+    Binding {
+        modifiers: Modifiers::COMMAND.union(Modifiers::SHIFT),
+        ..later(SEARCH_NOTES, EDIT, "검색", "f")
+    },
+    key(OPEN_PALETTE, VIEW, "명령 팔레트", "k"),
+    key(TOGGLE_SIDEBAR, VIEW, "사이드바 전환", "1"),
+    key(TOGGLE_CONTEXT, VIEW, "맥락 전환", "2"),
+    key(SHOW_FLOW, VIEW, "흐름 보기", "3"),
+    keyless(GO_BODY, VIEW, "본문으로 이동"),
+    keyless(GO_TOOLBAR, VIEW, "도구 막대로 이동"),
+    key(Binding::MINIMIZE, WINDOW, "최소화", "m"),
+];
+
+pub(super) fn bindings(editing: bool, flow: bool) -> Vec<Binding> {
+    let mut bindings = BINDINGS.to_vec();
+    for binding in &mut bindings {
+        binding.enabled &= editing || binding.menu != EDIT;
+        binding.enabled &= flow || binding.id != SHOW_FLOW;
+    }
+    bindings
+}
+
+pub(super) fn palette_rows(flow: bool) -> Vec<Row> {
+    let listed = |b: &&Binding| b.menu == VIEW && b.id != OPEN_PALETTE;
+    let row = |b: &Binding| Row {
+        id: Id(u64::from(b.id)),
+        depth: 0,
+        title: b.title.to_owned(),
+        enabled: b.enabled,
+    };
+    bindings(true, flow)
+        .iter()
+        .filter(listed)
+        .map(row)
+        .collect()
+}

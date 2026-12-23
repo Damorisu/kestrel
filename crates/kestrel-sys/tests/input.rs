@@ -592,6 +592,13 @@ fn reentrant_interpret(view: Raw, p: &Probe) {
     assert!(*p.state.borrow() > before + 1);
     assert!(!p.requests.borrow().is_empty());
 }
+fn key_window_changes(window: Raw, p: &Probe) {
+    p.events.borrow_mut().clear();
+    action(window, c"becomeKeyWindow");
+    action(window, c"resignKeyWindow");
+    let expected = [true, false].map(NativeEvent::Focus);
+    assert!(p.events.borrow()[..] == expected);
+}
 fn move_and_close(window: Raw, view: Raw) {
     assert_eq!(get(window, c"delegate"), view);
     observe(
@@ -641,6 +648,7 @@ fn main() -> Result<()> {
         round_trip(&w, &m)?;
         synthetic_events(view, &p);
         reentrant_interpret(view, &p);
+        key_window_changes(window, &p);
         move_and_close(window, view);
         Ok(())
     })

@@ -54,6 +54,7 @@ fn character(text: &str) -> Option<char> {
 
 pub fn translate(native: NativeEvent) -> Result<Option<Event>> {
     Ok(Some(match native {
+        NativeEvent::Focus(active) => Event::Focus(active),
         NativeEvent::FlagsChanged {
             modifiers: flags, ..
         } => Event::Modifiers(modifiers(flags)),

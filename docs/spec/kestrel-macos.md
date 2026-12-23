@@ -49,7 +49,7 @@
 | firstRectForCharacterRange:actualRange: | 시작점 x에서 가로 이동량을 빼고 입력 원점을 더한다. 폭 1pt·행 높이의 커서 사각형을 뷰→창→화면으로 바꾸고 실제 범위는 시작점 길이 0이다 |
 | characterIndexForPoint: | 화면→창→뷰 역변환 뒤 hit 결과를 UTF-16으로 돌려준다. 입력 영역 밖은 NSNotFound다 |
 
-- 초점 입력이 없거나 조회가 불가능하면 범위는 (NSNotFound, 0), 사각형은 영, 글은 nil이다. actualRange가 있으면 실제 결과 또는 미발견을 쓴다. 클릭·초점 이동 시 조합을 확정하고 discardMarkedText로 맞춘다. 스크롤·창 이동 뒤 invalidateCharacterCoordinates를 부른다.
+- 초점 입력이 없거나 조회가 불가능하면 범위는 (NSNotFound, 0), 사각형은 영, 글은 nil이다. actualRange가 있으면 실제 결과 또는 미발견을 쓴다. 클릭·초점 이동 시 조합을 확정하고 discardMarkedText로 맞춘다. 창이 키 창에서 물러날 때도 같다. NativeEvent::Focus는 Event::Focus로 바꾸어 Client에 전달한다. 스크롤·창 이동 뒤 invalidateCharacterCoordinates를 부른다.
 - 완료 조건
   1. 합성 사건으로 버튼·수정 키·클릭 수·휠 한 칸·정밀 0.5pt·관성 종료가 보존된다. 알 수 없는 사건은 None이다.
   2. 비BMP 뒤 한글을 두 번 갱신하고 확정해 중복 삽입이 없다. 명시 교체가 조합보다 우선한다. NSNotFound와 kCFNotFound를 구분하고 잘못된 범위에서 상태는 불변이다.

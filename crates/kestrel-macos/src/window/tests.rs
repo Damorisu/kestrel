@@ -1032,6 +1032,10 @@ impl Client for Editing {
                 "pointer"
             }
             Event::Wheel(_) => "wheel",
+            Event::Focus(active) => {
+                self.state.apply(Edit::Unmark)?;
+                if active { "focus" } else { "blur" }
+            }
             _ => "other",
         };
         self.host.0.borrow_mut().events.push(name.into());
@@ -1238,6 +1242,14 @@ fn input_commit_enter_and_focus() -> Result<()> {
             ["edit", "sync true", "other"]
         );
         assert!(c.input(m, InputRequest::MarkedRange) == InputReply::MarkedRange(ABSENT));
+        c.input(m, mark());
+        let n = c.host.0.borrow().events.len();
+        c.event(m, NativeEvent::Focus(false));
+        c.event(m, NativeEvent::Focus(true));
+        assert_eq!(
+            &c.host.0.borrow().events[n..],
+            ["blur", "sync true", "focus"]
+        );
         Ok(())
     })
 }
