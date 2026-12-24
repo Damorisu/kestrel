@@ -1,26 +1,41 @@
 use crate::entity;
 use crate::unicode::normalize_label;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 
 const MIN_REFERENCE_BYTES: usize = 100_000;
 
 pub struct LinkDef {
     pub target: String,
     pub title: String,
+    pub at: Range<usize>,
 }
 
 pub struct LinkDefs {
     map: HashMap<String, LinkDef>,
     bytes_left: Cell<usize>,
+    addresses: RefCell<Vec<Range<usize>>>,
 }
 
 impl LinkDefs {
     pub fn new(map: HashMap<String, LinkDef>, source_bytes: usize) -> Self {
+        let addresses = map.values().map(|def| def.at.clone()).collect();
         Self {
             map,
             bytes_left: Cell::new(source_bytes.max(MIN_REFERENCE_BYTES)),
+            addresses: RefCell::new(addresses),
         }
+    }
+
+    pub fn written(&self, address: Range<usize>) {
+        self.addresses.borrow_mut().push(address);
+    }
+
+    pub fn into_addresses(self) -> Vec<Range<usize>> {
+        let mut addresses = self.addresses.into_inner();
+        addresses.sort_unstable_by_key(|address| address.start);
+        addresses
     }
 
     pub fn resolve(&self, label: &str) -> Option<(String, String)> {
@@ -283,7 +298,12 @@ pub fn parse_ref_def(s: &str, start: usize) -> Option<(usize, String, LinkDef)> 
         && let Some((after_title, title)) = parse_title(s, title_start)
         && let Some(end) = rest_of_line_blank(bytes, after_title)
     {
-        return Some((end, normalize_label(&raw_label), LinkDef { target, title }));
+        let at = dest_start..after_dest;
+        return Some((
+            end,
+            normalize_label(&raw_label),
+            LinkDef { target, title, at },
+        ));
     }
     let end = rest_of_line_blank(bytes, after_dest)?;
     Some((
@@ -292,6 +312,7 @@ pub fn parse_ref_def(s: &str, start: usize) -> Option<(usize, String, LinkDef)> 
         LinkDef {
             target,
             title: String::new(),
+            at: dest_start..after_dest,
         },
     ))
 }

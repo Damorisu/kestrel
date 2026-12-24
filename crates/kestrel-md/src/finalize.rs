@@ -69,26 +69,22 @@ pub fn extract_leading_ref_defs(
     lines: &[ParaLine],
     defs: &mut HashMap<String, LinkDef>,
 ) -> usize {
-    if lines.is_empty() {
-        return 0;
-    }
-    let mut joined = String::new();
-    let mut line_starts = Vec::with_capacity(lines.len());
-    for (idx, line) in lines.iter().enumerate() {
-        if idx > 0 {
-            joined.push('\n');
-        }
-        line_starts.push(joined.len());
-        if let Some(s) = source.get(line.content.clone()) {
-            joined.push_str(s);
-        }
-    }
+    let mapped = build_para_mapped(source, lines);
+    let joined = mapped.as_str();
+    let mut next_start = 0;
+    let line_start = |line: &ParaLine| {
+        let start = next_start;
+        next_start += line.content.len() + 1;
+        start
+    };
+    let line_starts: Vec<usize> = lines.iter().map(line_start).collect();
     let mut pos = 0usize;
     let mut consumed_lines = 0usize;
     while pos < joined.len() {
-        let Some((next_pos, key, def)) = parse_ref_def(&joined, pos) else {
+        let Some((next_pos, key, mut def)) = parse_ref_def(joined, pos) else {
             break;
         };
+        def.at = mapped.map_range(def.at);
         defs.entry(key).or_insert(def);
         if next_pos >= joined.len() {
             return lines.len();

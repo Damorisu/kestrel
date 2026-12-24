@@ -34,7 +34,11 @@ pub fn parse_document(source: &str) -> Document {
     parser.stack.close_down_to(0);
     let defs = LinkDefs::new(parser.stack.defs, source.len());
     let blocks = finalize_blocks(parser.stack.root, &defs);
-    Document { front, blocks }
+    Document {
+        front,
+        blocks,
+        addresses: defs.into_addresses(),
+    }
 }
 
 struct BlockParser<'a> {

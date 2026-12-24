@@ -1,4 +1,5 @@
 use crate::meta::{Link, Meta, Target, fold, note_key};
+use crate::path::{split, stem};
 use crate::scan::natural_cmp;
 use crate::{Entry, Kind};
 use kestrel_md::Value;
@@ -8,10 +9,35 @@ pub const MAX_LISTED_TAGS: usize = 10_000;
 const TAG_LEVELS: usize = 8;
 
 #[derive(Debug, Default)]
-pub struct Index {
-    entries: Vec<Entry>,
+pub(crate) struct Names {
     paths: HashMap<String, usize>,
     titles: HashMap<String, usize>,
+}
+
+impl Names {
+    pub(crate) fn new<'a>(notes: impl Iterator<Item = (usize, &'a str)>) -> Self {
+        let mut names = Self::default();
+        for (note, path) in notes {
+            let title = fold(stem(split(path).1));
+            names.titles.entry(title).or_insert(note);
+            names.paths.entry(note_key(path)).or_insert(note);
+        }
+        names
+    }
+
+    pub(crate) fn at(&self, target: &Target) -> Option<usize> {
+        let note = match target {
+            Target::Path(path) => self.paths.get(path),
+            Target::Name(name) => self.paths.get(name).or_else(|| self.titles.get(name)),
+        };
+        note.copied()
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Index {
+    entries: Vec<Entry>,
+    names: Names,
     notes: HashMap<String, Meta>,
 }
 
@@ -20,16 +46,11 @@ impl Index {
         if entries == self.entries {
             return false;
         }
-        self.paths.clear();
-        self.titles.clear();
-        let mut listed = HashSet::new();
-        for (index, entry) in entries.iter().enumerate() {
-            if entry.kind == Kind::Note {
-                listed.insert(entry.path.as_str());
-                self.titles.entry(fold(&entry.title)).or_insert(index);
-                self.paths.entry(note_key(&entry.path)).or_insert(index);
-            }
-        }
+        let notes = entries.iter().enumerate();
+        let notes = notes.filter(|(_, entry)| entry.kind == Kind::Note);
+        let notes = notes.map(|(index, entry)| (index, entry.path.as_str()));
+        self.names = Names::new(notes.clone());
+        let listed: HashSet<&str> = notes.map(|(_, path)| path).collect();
         self.notes.retain(|path, _| listed.contains(path.as_str()));
         self.entries = entries;
         true
@@ -55,11 +76,7 @@ impl Index {
     }
 
     fn at(&self, target: &Target) -> Option<&Entry> {
-        let index = match target {
-            Target::Path(path) => self.paths.get(path),
-            Target::Name(name) => self.paths.get(name).or_else(|| self.titles.get(name)),
-        };
-        self.entries.get(*index?)
+        self.entries.get(self.names.at(target)?)
     }
 
     pub fn named(&self, name: &str) -> Option<&Entry> {
@@ -71,8 +88,7 @@ impl Index {
     }
 
     pub fn links_to(&self, path: &str) -> Vec<(&Entry, Vec<&Link>)> {
-        let title = path.rsplit('/').next().unwrap_or_default();
-        let (key, title) = (note_key(path), note_key(title));
+        let (key, title) = (note_key(path), note_key(split(path).1));
         let ways = [
             Target::Path(key.clone()),
             Target::Name(key),

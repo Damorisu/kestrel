@@ -14,6 +14,18 @@ pub fn stem(path: &str) -> &str {
     path.get(..end).unwrap_or(path)
 }
 
+pub fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+pub fn join(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
 pub(crate) fn check_path(path: &str, note: bool) -> Result<()> {
     if path.is_empty() {
         return if note {
@@ -39,6 +51,13 @@ pub(crate) fn check_path(path: &str, note: bool) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn check_entry(path: &str) -> Result<()> {
+    if path.is_empty() {
+        return Err(Error::Invalid("path"));
+    }
+    check_path(path, false)
+}
+
 const MAX_TITLE_BYTES: usize = 200;
 
 fn unusable(c: char) -> bool {
@@ -61,7 +80,7 @@ pub fn title_from(text: &str, suffix: &str) -> String {
     format!("{title}{suffix}")
 }
 
-pub(crate) fn clean_title(title: &str) -> Result<String> {
+pub fn clean_title(title: &str) -> Result<String> {
     if title.chars().any(unusable) {
         return Err(Error::Invalid("title"));
     }

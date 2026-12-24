@@ -42,6 +42,7 @@ impl std::error::Error for Error {}
 pub struct Document {
     pub front: Option<Range<usize>>,
     pub blocks: Vec<Block>,
+    pub addresses: Vec<Range<usize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,6 +144,11 @@ pub fn parse(source: &str) -> Result<Document> {
         return Err(Error::Limit("source bytes"));
     }
     Ok(block::parse_document(source))
+}
+
+pub fn address(written: &str) -> String {
+    let bare = written.strip_prefix('<').and_then(|w| w.strip_suffix('>'));
+    entity::unescape(bare.unwrap_or(written))
 }
 
 pub fn plain(inlines: &[Inline]) -> String {

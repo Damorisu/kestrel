@@ -118,6 +118,11 @@ fn check_doc(source: &str, doc: &Document) -> Result<(), String> {
     if let Some(front) = &doc.front {
         check_range(source, front, &root, 0)?;
     }
+    let mut prev = 0;
+    for address in &doc.addresses {
+        check_range(source, address, &root, prev)?;
+        prev = address.end;
+    }
     check_blocks(source, &doc.blocks, &root, 0)
 }
 
@@ -132,6 +137,7 @@ fn fuzz_parse() {
             b"> [!note]+ title\n> - [x] task\n> | a | b |\n> | - | - |\n> | `x\\|y` | [[n\\|a]] |\n",
             b"%%\nhidden\n%%\nfoo %%bar%% baz https://example.com/(a).\n",
             b"[a]: /url \"t\"\n[a] ![b][a] <https://example.com>\n",
+            b"[![a](<b c.md> 't')](d.md) | [e]( f\\|g )\n> [h]: <i j>\n",
             b"- text\n  more\n  a | b\n  :-: | -\n  [**https://a.b**](c) | [^1]\n\n[^1]: d\n",
         ],
         |bytes| {

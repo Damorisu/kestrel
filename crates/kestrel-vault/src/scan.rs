@@ -1,6 +1,7 @@
 use crate::{
     Entry, Error, Kind, Result,
-    path::{is_md, stem},
+    meta::fold,
+    path::{is_md, join, split, stem},
 };
 use kestrel_sys::fs::{Dir, Kind as FsKind};
 use kestrel_text::hangul::to_nfc;
@@ -48,6 +49,47 @@ pub(crate) fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
+pub fn listing<'a>(notes: impl IntoIterator<Item = &'a str>) -> Vec<Entry> {
+    let mut notes: Vec<&str> = notes.into_iter().collect();
+    notes.sort_by(|a, b| order(a, b));
+    let entry = |path: &str, kind| {
+        let name = split(path).1;
+        let title = if kind == Kind::Note { stem(name) } else { name };
+        Entry {
+            path: path.to_owned(),
+            title: to_nfc(title).into_owned(),
+            depth: path.matches('/').count(),
+            kind,
+        }
+    };
+    let (mut entries, mut inside) = (Vec::new(), String::new());
+    for note in notes {
+        for (end, _) in note.match_indices('/') {
+            let folder = note.get(..=end).unwrap_or_default();
+            if !inside.starts_with(folder) {
+                entries.push(entry(folder.trim_end_matches('/'), Kind::Folder));
+            }
+        }
+        inside = format!("{}/", split(note).0);
+        entries.push(entry(note, Kind::Note));
+    }
+    entries
+}
+
+pub(crate) fn order(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.split('/').peekable(), b.split('/').peekable());
+    while let (Some(x), Some(y)) = (a.next(), b.next()) {
+        let (x_ends, y_ends) = (a.peek().is_none(), b.peek().is_none());
+        if x == y && x_ends == y_ends {
+            continue;
+        }
+        let key = |name, ends| fold(if ends { stem(name) } else { name });
+        let named = || natural_cmp(&key(x, x_ends), &key(y, y_ends));
+        return x_ends.cmp(&y_ends).then_with(named).then_with(|| x.cmp(y));
+    }
+    Ordering::Equal
+}
+
 pub(crate) fn scan(
     dir: &Dir,
     max_entries: usize,
@@ -59,14 +101,6 @@ pub(crate) fn scan(
     let limits = (max_entries, max_visited, max_depth);
     walk(dir, "", 0, limits, &mut visited, &mut out)?;
     Ok(out)
-}
-
-fn join(prefix: &str, raw: String) -> String {
-    if prefix.is_empty() {
-        raw
-    } else {
-        format!("{prefix}/{raw}")
-    }
 }
 
 fn walk(
@@ -101,7 +135,7 @@ fn walk(
             _ => continue,
         };
         let title = to_nfc(stem).into_owned();
-        let key = title.to_lowercase();
+        let key = fold(stem);
         items.push((kind, raw, title, key));
     }
     items.sort_unstable_by(|a, b| {
@@ -115,7 +149,7 @@ fn walk(
             let Ok(sub) = dir.open_dir(Path::new(&raw)) else {
                 continue;
             };
-            let path = join(prefix, raw);
+            let path = join(prefix, &raw);
             let start = out.len();
             out.push(Entry {
                 path: path.clone(),
@@ -132,7 +166,7 @@ fn walk(
                 return Err(Error::Limit("entries"));
             }
             out.push(Entry {
-                path: join(prefix, raw),
+                path: join(prefix, &raw),
                 title,
                 depth,
                 kind,
