@@ -24,6 +24,8 @@ struct PngSpec {
     scale: u8,
 }
 
+const SLOPED_HAIRLINE: f64 = 1.01;
+
 trait ShapeBackend {
     type Font;
     type Line;
@@ -41,7 +43,7 @@ trait DrawTarget<L> {
     fn line(&mut self, from: SysPoint, to: SysPoint, width: f64, color: SysRgba) -> Result<()>;
     fn push_clip(&mut self, rect: SysRect) -> Result<()>;
     fn pop_clip(&mut self) -> Result<()>;
-    fn text(&mut self, line: &L, origin: SysPoint, color: SysRgba) -> Result<()>;
+    fn text(&mut self, line: &L, origin: SysPoint, area: SysRect, color: SysRgba) -> Result<()>;
 }
 
 struct SystemShapeBackend;
@@ -80,8 +82,14 @@ impl DrawTarget<SysLine> for Canvas<'_> {
         Canvas::pop_clip(self).map_err(Error::Sys)
     }
 
-    fn text(&mut self, line: &SysLine, origin: SysPoint, color: SysRgba) -> Result<()> {
-        Canvas::text(self, line, origin, color).map_err(Error::Sys)
+    fn text(
+        &mut self,
+        line: &SysLine,
+        origin: SysPoint,
+        area: SysRect,
+        color: SysRgba,
+    ) -> Result<()> {
+        Canvas::text(self, line, origin, area, color).map_err(Error::Sys)
     }
 }
 
@@ -114,13 +122,14 @@ impl<B: ShapeBackend> RendererInner<B> {
         target: &mut T,
         list: &DisplayList,
         scale: f64,
+        dirty: UiRect,
     ) -> Result<()> {
         self.fallback_used = false;
         validate_scale(scale)?;
         validate_background(list)?;
         precheck_lines(list, scale)?;
         let mut open_clips = 0usize;
-        let result = self.execute_commands(target, list, scale, &mut open_clips);
+        let result = self.execute_commands(target, list, scale, dirty, &mut open_clips);
         if result.is_err() {
             for _ in 0..open_clips {
                 let _ = target.pop_clip();
@@ -134,9 +143,31 @@ impl<B: ShapeBackend> RendererInner<B> {
         target: &mut T,
         list: &DisplayList,
         scale: f64,
+        dirty: UiRect,
         open_clips: &mut usize,
     ) -> Result<()> {
+        let mut clips = vec![list.size().rect()];
+        let mut hidden = 0usize;
         for command in list.commands() {
+            if hidden > 0 {
+                match command {
+                    Command::PushClip(_) => hidden += 1,
+                    Command::PopClip => hidden -= 1,
+                    _ => {}
+                }
+                continue;
+            }
+            if matches!(command, Command::PopClip) {
+                clips.pop();
+                target.pop_clip()?;
+                *open_clips = open_clips.saturating_sub(1);
+                continue;
+            }
+            let area = clips.last().and_then(|&clip| command.area(clip));
+            let Some(area) = area.filter(|area| area.intersect(dirty).is_some()) else {
+                hidden += usize::from(matches!(command, Command::PushClip(_)));
+                continue;
+            };
             match command {
                 Command::Fill {
                     rect,
@@ -161,16 +192,15 @@ impl<B: ShapeBackend> RendererInner<B> {
                     text,
                 } => {
                     let line = self.resolve_text(*font, text)?;
-                    target.text(&line, to_sys_point(*origin), to_sys_rgba(*color))?;
+                    let (origin, area) = (to_sys_point(*origin), to_sys_rect(area));
+                    target.text(&line, origin, area, to_sys_rgba(*color))?;
                 }
                 Command::PushClip(rect) => {
-                    target.push_clip(to_sys_rect(*rect))?;
+                    clips.push(*rect);
+                    target.push_clip(whole_pixels(*rect, scale))?;
                     *open_clips += 1;
                 }
-                Command::PopClip => {
-                    target.pop_clip()?;
-                    *open_clips = open_clips.saturating_sub(1);
-                }
+                Command::PopClip => {}
             }
         }
         Ok(())
@@ -242,14 +272,24 @@ impl Renderer {
         })
     }
 
-    pub fn draw(&mut self, canvas: &mut Canvas<'_>, list: &DisplayList, scale: f64) -> Result<()> {
-        self.inner.draw_into(canvas, list, scale)
+    pub fn draw(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        list: &DisplayList,
+        scale: f64,
+        dirty: UiRect,
+    ) -> Result<()> {
+        canvas.push_clip(to_sys_rect(dirty))?;
+        let drawn = self.inner.draw_into(canvas, list, scale, dirty);
+        canvas.pop_clip()?;
+        drawn
     }
 
     pub fn png(&mut self, list: &DisplayList, scale: u8) -> Result<Vec<u8>> {
         self.inner.png_with(list, scale, |spec, renderer| {
             let mut bitmap = Bitmap::new(spec.width, spec.height, spec.scale)?;
-            renderer.draw_into(&mut bitmap.canvas(), list, f64::from(spec.scale))?;
+            let (scale, whole) = (f64::from(spec.scale), list.size().rect());
+            renderer.draw_into(&mut bitmap.canvas(), list, scale, whole)?;
             bitmap.png().map_err(Error::Sys)
         })
     }
@@ -284,7 +324,7 @@ fn to_sys_point(point: UiPoint) -> SysPoint {
     }
 }
 
-fn to_sys_rect(rect: UiRect) -> SysRect {
+pub(crate) fn to_sys_rect(rect: UiRect) -> SysRect {
     SysRect {
         origin: SysPoint {
             x: rect.x(),
@@ -394,7 +434,9 @@ fn resolve_line(
     if width != 1.0 {
         return Ok((to_sys_point(from), to_sys_point(to), width));
     }
-    let stroke_width = 1.0 / scale;
+    let is_straight = from.x() == to.x() || from.y() == to.y();
+    let pixels = if is_straight { 1.0 } else { SLOPED_HAIRLINE };
+    let stroke_width = pixels / scale;
     let mut fx = from.x();
     let mut fy = from.y();
     let mut tx = to.x();
@@ -414,6 +456,18 @@ fn resolve_line(
         SysPoint { x: tx, y: ty },
         stroke_width,
     ))
+}
+
+fn whole_pixels(rect: UiRect, scale: f64) -> SysRect {
+    let snap = |edge: f64| (edge * scale).round() / scale;
+    let (x, y) = (snap(rect.x()), snap(rect.y()));
+    SysRect {
+        origin: SysPoint { x, y },
+        size: SysSize {
+            width: snap(rect.right()) - x,
+            height: snap(rect.bottom()) - y,
+        },
+    }
 }
 
 fn snap_pixel_center(coord: f64, scale: f64) -> Result<f64> {

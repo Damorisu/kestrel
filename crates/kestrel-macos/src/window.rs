@@ -1,14 +1,17 @@
+mod screen;
+
 use crate::{
     Binding, CoreMeasure, EditorSnapshot, Error, Ime, Renderer, Result, command::menu_items,
-    event::modifiers, ime::MISSING, translate,
+    event::modifiers, ime::MISSING, render::to_sys_rect, translate,
 };
 use kestrel_sys::apple::{
     self, Application, Canvas, Delegate, Disposition, InputReply, InputRequest, Main, MenuItem,
     NativeEvent, Point as SysPoint, Rect as SysRect, Size as SysSize, View, Window, pool,
 };
 use kestrel_ui::{
-    DisplayList, Edit, Event, Key, Measure, NamedKey, PointerKind, Size, single_line,
+    DisplayList, Edit, Event, Key, Measure, NamedKey, PointerKind, Rect, Size, single_line,
 };
+use screen::Screen;
 use std::{
     cell::RefCell,
     path::PathBuf,
@@ -115,7 +118,8 @@ trait Host: Clone + Sized + 'static {
     fn center(&self, win: &Self::Win, main: &Self::Token);
     fn saved_frame(&self, win: &Self::Win, main: &Self::Token) -> Result<Option<String>>;
     fn restore_frame(&self, win: &Self::Win, main: &Self::Token, frame: &str) -> Result<()>;
-    fn redraw(&self, win: &Self::Win, main: &Self::Token);
+    fn now(&self) -> Instant;
+    fn redraw(&self, win: &Self::Win, main: &Self::Token, area: SysRect);
     fn to_screen(&self, win: &Self::Win, main: &Self::Token, rect: SysRect) -> Result<SysRect>;
     fn to_view(&self, win: &Self::Win, main: &Self::Token, point: SysPoint) -> Result<SysPoint>;
     fn sync_input(&self, win: &Self::Win, main: &Self::Token, discard: bool) -> Result<()>;
@@ -228,8 +232,12 @@ impl Host for SystemHost {
         win.restore_frame(main, frame).map_err(Error::Sys)
     }
 
-    fn redraw(&self, win: &Self::Win, main: &Self::Token) {
-        win.redraw(main)
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn redraw(&self, win: &Self::Win, main: &Self::Token, area: SysRect) {
+        win.redraw(main, area)
     }
 
     fn to_screen(&self, win: &Self::Win, main: &Self::Token, rect: SysRect) -> Result<SysRect> {
@@ -315,9 +323,9 @@ impl View for ContentView {
             .upgrade()
             .map_or(InputReply::None, |c| c.input(main, request)))
     }
-    fn draw(&self, main: &Main, canvas: &mut Canvas<'_>, _dirty: SysRect) {
+    fn draw(&self, main: &Main, canvas: &mut Canvas<'_>, dirty: SysRect) {
         if let Some(controller) = self.0.upgrade() {
-            controller.draw(main, canvas);
+            controller.draw(main, canvas, dirty);
         }
     }
 
@@ -335,7 +343,7 @@ struct State<W> {
     due: Option<Instant>,
     window: Option<W>,
     metrics: Option<ViewMetrics>,
-    last_good: Option<Rc<DisplayList>>,
+    screen: Screen,
     client: Option<SharedClient>,
     startup_error: Option<Error>,
 }
@@ -365,10 +373,13 @@ impl<H: Host> Controller<H> {
         let Some((_, client)) = self.active() else {
             return;
         };
-        let Some(delay) = client.try_borrow().ok().and_then(|c| c.wake()) else {
+        let now = self.host.now();
+        let wake = client.try_borrow().ok().and_then(|c| c.wake());
+        let owed = self.state.borrow().screen.wait(now);
+        let Some(delay) = wake.into_iter().chain(owed).min() else {
             return;
         };
-        let due = Instant::now() + delay;
+        let due = now + delay;
         let set = self.state.borrow().due;
         if set.is_some_and(|set| set <= due + SAME_TIME) {
             return;
@@ -398,8 +409,10 @@ impl<H: Host> Controller<H> {
             };
             client.tick(&self.measure)
         };
-        if !matches!(result, Ok(false)) && !self.state.borrow().terminated {
-            self.host.redraw(&win, main);
+        let (changed, now) = (!matches!(result, Ok(false)), self.host.now());
+        let is_due = self.state.borrow_mut().screen.is_due(changed, now);
+        if is_due {
+            self.refresh(&win, main);
         }
         self.arm(main);
     }
@@ -413,8 +426,8 @@ impl<H: Host> Controller<H> {
             };
             (client.event(event, &self.measure), client.requested())
         };
-        if !matches!(result, Ok(false)) && !self.state.borrow().terminated {
-            self.host.redraw(&win, main);
+        if !matches!(result, Ok(false)) {
+            self.respond(&win, main);
         }
         if let Some(id) = requested {
             self.command_soon(main, id);
@@ -488,7 +501,7 @@ impl<H: Host> Controller<H> {
         if let Ok(mut client) = client.try_borrow_mut() {
             client.rejected(error);
         }
-        self.host.redraw(&win, main);
+        self.respond(&win, main);
     }
     fn sync(&self, main: &H::Token, discard: bool) {
         if let Some((w, _)) = self.active() {
@@ -576,9 +589,7 @@ impl<H: Host> Controller<H> {
             };
             result?;
             self.return_to_place(main);
-            if !self.state.borrow().terminated {
-                self.host.redraw(&win, main);
-            }
+            self.respond(&win, main);
             return Ok(());
         }
         let Some((win, client)) = self.active() else {
@@ -614,7 +625,7 @@ impl<H: Host> Controller<H> {
                 if let Ok(mut client) = client.try_borrow_mut() {
                     client.command(id, &self.measure)?;
                 }
-                self.host.redraw(&win, main);
+                self.respond(&win, main);
                 self.sync(main, false);
             }
         }
@@ -716,67 +727,92 @@ impl<H: Host> Controller<H> {
                 return;
             }
             state.metrics = Some(metrics);
+            state.screen.forget();
             state.window.clone()
         };
         self.renderer.borrow_mut().clear_cache();
         self.measure.clear_cache();
         if let Some(window) = window {
-            self.host.redraw(&window, main);
+            self.ask(&window, main, metrics.size.rect());
         }
     }
 
-    fn draw(&self, main: &H::Token, canvas: &mut Canvas<'_>) {
+    fn ask(&self, win: &H::Win, main: &H::Token, area: Rect) {
+        self.state.borrow_mut().screen.ask(area);
+        self.host.redraw(win, main, to_sys_rect(area));
+    }
+
+    fn respond(&self, win: &H::Win, main: &H::Token) {
+        self.state.borrow_mut().screen.hurry();
+        self.refresh(win, main);
+    }
+
+    fn refresh(&self, win: &H::Win, main: &H::Token) {
+        if let Ok(Some(list)) = self.compose() {
+            let areas = self.state.borrow_mut().screen.show(list);
+            for area in areas.list() {
+                self.ask(win, main, *area);
+            }
+        }
+    }
+
+    fn compose(&self) -> Result<Option<DisplayList>> {
         let (metrics, client) = {
             let state = self.state.borrow();
-            if state.terminated {
-                return;
-            }
             let (Some(metrics), Some(client)) = (state.metrics, state.client.clone()) else {
-                return;
+                return Ok(None);
             };
             (metrics, client)
         };
-        let frame = {
-            let Ok(client) = client.try_borrow() else {
+        let Ok(client) = client.try_borrow() else {
+            return Ok(None);
+        };
+        let list = client.frame(metrics.size, metrics.dark, &self.measure)?;
+        if list.size() != metrics.size {
+            return Err(Error::Invalid("display list size"));
+        }
+        let terminated = self.state.borrow().terminated;
+        Ok((!terminated).then_some(list))
+    }
+
+    fn draw(self: &Rc<Self>, main: &H::Token, canvas: &mut Canvas<'_>, dirty: SysRect) {
+        let (metrics, shown, areas) = {
+            let mut state = self.state.borrow_mut();
+            let Some(metrics) = state.metrics.filter(|_| !state.terminated) else {
                 return;
             };
-            client.frame(metrics.size, metrics.dark, &self.measure)
+            let whole = metrics.size.rect();
+            let dirty = to_ui_rect(dirty).unwrap_or(whole);
+            let areas = state.screen.answer(dirty, whole);
+            (metrics, state.screen.shown(), areas)
         };
-        let rendered = frame.and_then(|list| {
-            if list.size() != metrics.size {
-                return Err(Error::Invalid("display list size"));
-            }
-            if self.state.borrow().terminated {
-                return Ok(None);
-            }
-            self.renderer
-                .borrow_mut()
-                .draw(canvas, &list, metrics.scale)?;
-            Ok(Some(list))
+        let list = match shown {
+            Some(list) => Ok(Some(list)),
+            None => self.compose().map(|list| list.map(Rc::new)),
+        };
+        let mut paint = |list: &DisplayList| {
+            let mut renderer = self.renderer.borrow_mut();
+            let mut areas = areas.list().iter();
+            areas.try_for_each(|area| renderer.draw(canvas, list, metrics.scale, *area))
+        };
+        let drawn = list.and_then(|list| match list {
+            Some(list) => paint(&list).map(|()| Some(list)),
+            None => Ok(None),
         });
-        match rendered {
-            Ok(Some(list)) => {
-                self.state.borrow_mut().last_good = Some(Rc::new(list));
-            }
+        match drawn {
+            Ok(Some(list)) => self.state.borrow_mut().screen.settle(list),
             Ok(None) => {}
             Err(err) => {
-                let prev = {
-                    let state = self.state.borrow();
-                    if state.terminated {
-                        return;
+                let earlier = self.state.borrow_mut().screen.fall_back();
+                match earlier {
+                    Some(earlier) => {
+                        let _ = paint(&earlier);
                     }
-                    state.last_good.clone()
-                };
-                if let Some(prev) = prev {
-                    let _ = self
-                        .renderer
-                        .borrow_mut()
-                        .draw(canvas, &prev, metrics.scale);
-                } else {
-                    self.fail_startup(main, err);
+                    None => self.fail_startup(main, err),
                 }
             }
         }
+        self.arm(main);
     }
 
     fn fail_startup(&self, main: &H::Token, err: Error) {
@@ -796,13 +832,13 @@ impl<H: Host> Controller<H> {
     }
 
     fn finish(&self) -> Option<Error> {
-        let (window, last_good, client, error) = {
+        let (window, client, error) = {
             let mut state = self.state.borrow_mut();
             state.terminated = true;
             state.due = None;
+            state.screen = Screen::default();
             (
                 state.window.take(),
-                state.last_good.take(),
                 state.client.take(),
                 state.startup_error.take(),
             )
@@ -815,7 +851,6 @@ impl<H: Host> Controller<H> {
         self.renderer.borrow_mut().clear_cache();
         self.measure.clear_cache();
         drop(window);
-        drop(last_good);
         drop(client);
         error
     }
@@ -843,7 +878,7 @@ fn run_with<H: Host>(host: H, options: WindowOptions, client: Box<dyn Client>) -
                 due: None,
                 window: None,
                 metrics: None,
-                last_good: None,
+                screen: Screen::default(),
                 client: Some(Rc::new(RefCell::new(client))),
                 startup_error: None,
             }),
@@ -889,6 +924,11 @@ fn validated_metrics(size: SysSize, scale: f64, dark: bool) -> Option<ViewMetric
         return None;
     }
     Some(ViewMetrics { size, scale, dark })
+}
+
+fn to_ui_rect(rect: SysRect) -> Option<Rect> {
+    let (origin, size) = (rect.origin, rect.size);
+    Rect::new(origin.x, origin.y, size.width, size.height).ok()
 }
 
 #[cfg(test)]

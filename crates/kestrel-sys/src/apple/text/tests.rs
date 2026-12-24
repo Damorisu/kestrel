@@ -7,6 +7,13 @@ unsafe extern "C" {
     fn CFDictionaryGetValue(dict: CfNonNull, key: CfRaw) -> CfRaw;
 }
 
+const ANYWHERE: Rect = Rect {
+    origin: Point { x: 0.0, y: 0.0 },
+    size: Size {
+        width: 4096.0,
+        height: 4096.0,
+    },
+};
 const WHITE: Rgba = Rgba {
     r: 255,
     g: 255,
@@ -63,6 +70,28 @@ fn count_non_white(bitmap: &Bitmap, x0: usize, x1: usize, y0: usize, y1: usize) 
         }
     }
     count
+}
+
+#[test]
+fn stacked_marks_stay_inside_the_area_of_their_text() {
+    let font = Font::new(Face::System, 16.0).unwrap();
+    let line = Line::new(&font, &format!("e{}", "\u{0301}".repeat(40))).unwrap();
+    let ink_above = |area: Rect| {
+        let mut bitmap = Bitmap::new(200, 200, 1).unwrap();
+        {
+            let mut canvas = bitmap.canvas();
+            canvas
+                .fill(rect(0.0, 0.0, 200.0, 200.0), 0.0, WHITE)
+                .unwrap();
+            canvas
+                .text(&line, Point { x: 40.0, y: 180.0 }, area, BLACK)
+                .unwrap();
+        }
+        assert!(count_non_white(&bitmap, 0, 200, 148, 196) > 0);
+        count_non_white(&bitmap, 0, 200, 0, 148)
+    };
+    assert!(ink_above(ANYWHERE) > 0);
+    assert_eq!(ink_above(rect(24.0, 148.0, 176.0, 48.0)), 0);
 }
 
 #[test]
@@ -185,7 +214,7 @@ fn empty_line_has_zero_width_and_no_error() {
         {
             let mut canvas = bitmap.canvas();
             canvas
-                .text(&line, Point { x: 20.0, y: 40.0 }, BLACK)
+                .text(&line, Point { x: 20.0, y: 40.0 }, ANYWHERE, BLACK)
                 .unwrap();
             assert_eq!(
                 canvas.text(
@@ -194,6 +223,7 @@ fn empty_line_has_zero_width_and_no_error() {
                         x: f64::NAN,
                         y: 40.0
                     },
+                    ANYWHERE,
                     BLACK
                 ),
                 Err(Error::Invalid("point"))
@@ -537,10 +567,10 @@ fn consecutive_lines_have_independent_baselines_and_upright_orientation() {
             .fill(rect(0.0, 0.0, 260.0, 200.0), 0.0, WHITE)
             .unwrap();
         canvas
-            .text(&first_line, Point { x: 16.0, y: 44.0 }, RED)
+            .text(&first_line, Point { x: 16.0, y: 44.0 }, ANYWHERE, RED)
             .unwrap();
         canvas
-            .text(&second_line, Point { x: 48.0, y: 108.0 }, BLUE)
+            .text(&second_line, Point { x: 48.0, y: 108.0 }, ANYWHERE, BLUE)
             .unwrap();
     }
 
@@ -551,7 +581,7 @@ fn consecutive_lines_have_independent_baselines_and_upright_orientation() {
             .fill(rect(0.0, 0.0, 260.0, 200.0), 0.0, WHITE)
             .unwrap();
         canvas
-            .text(&second_line, Point { x: 48.0, y: 108.0 }, BLUE)
+            .text(&second_line, Point { x: 48.0, y: 108.0 }, ANYWHERE, BLUE)
             .unwrap();
     }
 
@@ -596,10 +626,10 @@ fn consecutive_lines_have_independent_baselines_and_upright_orientation() {
             .fill(rect(0.0, 0.0, 260.0, 200.0), 0.0, WHITE)
             .unwrap();
         canvas
-            .text(&second_line, Point { x: 16.0, y: 44.0 }, RED)
+            .text(&second_line, Point { x: 16.0, y: 44.0 }, ANYWHERE, RED)
             .unwrap();
         canvas
-            .text(&second_line, Point { x: 48.0, y: 108.0 }, BLUE)
+            .text(&second_line, Point { x: 48.0, y: 108.0 }, ANYWHERE, BLUE)
             .unwrap();
     }
     for y in 74..136 {
@@ -626,7 +656,7 @@ fn consecutive_lines_have_independent_baselines_and_upright_orientation() {
             .fill(rect(0.0, 0.0, 200.0, 200.0), 0.0, WHITE)
             .unwrap();
         canvas
-            .text(&t_line, Point { x: 20.0, y: 60.0 }, BLACK)
+            .text(&t_line, Point { x: 20.0, y: 60.0 }, ANYWHERE, BLACK)
             .unwrap();
     }
     let top_bar = count_non_white(&upright, 16, 120, 42, 48);
@@ -643,14 +673,14 @@ fn consecutive_lines_have_independent_baselines_and_upright_orientation() {
             .unwrap();
         canvas.push_clip(rect(10.0, 10.0, 180.0, 50.0)).unwrap();
         canvas
-            .text(&first_line, Point { x: 16.0, y: 44.0 }, RED)
+            .text(&first_line, Point { x: 16.0, y: 44.0 }, ANYWHERE, RED)
             .unwrap();
         canvas.pop_clip().unwrap();
         canvas
-            .text(&second_line, Point { x: 48.0, y: 108.0 }, BLUE)
+            .text(&second_line, Point { x: 48.0, y: 108.0 }, ANYWHERE, BLUE)
             .unwrap();
         canvas
-            .text(&emoji_line, Point { x: 16.0, y: 160.0 }, BLACK)
+            .text(&emoji_line, Point { x: 16.0, y: 160.0 }, ANYWHERE, BLACK)
             .unwrap();
         canvas
             .fill(rect(200.0, 160.0, 12.0, 12.0), 0.0, GREEN)
@@ -671,7 +701,7 @@ fn consecutive_lines_have_independent_baselines_and_upright_orientation() {
             .fill(rect(0.0, 0.0, 200.0, 200.0), 0.0, WHITE)
             .unwrap();
         canvas
-            .text(&t_line, Point { x: 20.0, y: 60.0 }, BLACK)
+            .text(&t_line, Point { x: 20.0, y: 60.0 }, ANYWHERE, BLACK)
             .unwrap();
     }
     assert!(count_non_white(&retina, 36, 200, 80, 120) > 200);
@@ -720,7 +750,10 @@ fn canvas_text_rejects_non_finite_origin_without_modifying_bitmap() {
                 y: f64::NEG_INFINITY,
             },
         ] {
-            assert_eq!(canvas.text(&line, bad, BLACK), Err(Error::Invalid("point")));
+            assert_eq!(
+                canvas.text(&line, bad, ANYWHERE, BLACK),
+                Err(Error::Invalid("point"))
+            );
         }
     }
     assert_eq!(bitmap.pixels(), baseline.as_slice());
@@ -732,7 +765,7 @@ fn canvas_text_rejects_non_finite_origin_without_modifying_bitmap() {
             .fill(rect(0.0, 0.0, 200.0, 200.0), 0.0, WHITE)
             .unwrap();
         canvas
-            .text(&line, Point { x: -0.0, y: 40.0 }, BLACK)
+            .text(&line, Point { x: -0.0, y: 40.0 }, ANYWHERE, BLACK)
             .unwrap();
     }
     let mut pos_zero = Bitmap::new(200, 200, 1).unwrap();
@@ -742,7 +775,7 @@ fn canvas_text_rejects_non_finite_origin_without_modifying_bitmap() {
             .fill(rect(0.0, 0.0, 200.0, 200.0), 0.0, WHITE)
             .unwrap();
         canvas
-            .text(&line, Point { x: 0.0, y: 40.0 }, BLACK)
+            .text(&line, Point { x: 0.0, y: 40.0 }, ANYWHERE, BLACK)
             .unwrap();
     }
     assert_eq!(neg_zero.pixels(), pos_zero.pixels());
@@ -774,7 +807,7 @@ fn slanted_matches_system_metrics_and_width_with_distinct_bitmap() {
                 .fill(rect(0.0, 0.0, 260.0, 200.0), 0.0, WHITE)
                 .unwrap();
             canvas
-                .text(line, Point { x: 20.0, y: 60.0 }, BLACK)
+                .text(line, Point { x: 20.0, y: 60.0 }, ANYWHERE, BLACK)
                 .unwrap();
         }
         bitmap.pixels().to_vec()
@@ -793,7 +826,7 @@ fn slanted_letters_lean_to_the_right_as_they_are_drawn() {
                 .fill(rect(0.0, 0.0, 260.0, 200.0), 0.0, WHITE)
                 .unwrap();
             canvas
-                .text(&line, Point { x: 40.0, y: 80.0 }, BLACK)
+                .text(&line, Point { x: 40.0, y: 80.0 }, ANYWHERE, BLACK)
                 .unwrap();
         }
         let (mut sum, mut mass) = (0.0, 0.0);

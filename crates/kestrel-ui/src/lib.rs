@@ -1,3 +1,4 @@
+mod change;
 mod display;
 mod divider;
 mod edit;
@@ -16,6 +17,7 @@ mod tree;
 mod widget;
 mod wrap;
 
+pub use change::Areas;
 pub use display::{
     Builder, Command, DisplayList, MAX_CLIP_DEPTH, MAX_COMMANDS, MAX_TEXT_BYTES,
     MAX_TOTAL_TEXT_BYTES,

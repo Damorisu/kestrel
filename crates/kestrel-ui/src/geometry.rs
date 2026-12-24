@@ -44,6 +44,15 @@ impl Size {
     pub const fn h(self) -> f64 {
         self.h
     }
+
+    pub const fn rect(self) -> Rect {
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: self.w,
+            h: self.h,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -134,5 +143,12 @@ impl Rect {
         let w = (right - left).min(self.w).min(other.w);
         let h = (bottom - top).min(self.h).min(other.h);
         Self::new(left, top, w, h).ok()
+    }
+
+    pub fn union(self, other: Self) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        let w = (self.right().max(other.right()) - x).min(f64::MAX);
+        let h = (self.bottom().max(other.bottom()) - y).min(f64::MAX);
+        Self { x, y, w, h }
     }
 }

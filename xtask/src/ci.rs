@@ -62,6 +62,23 @@ const STEPS: &[Step] = &[
         },
     },
     Step {
+        name: "speed",
+        action: Action::Cargo {
+            args: &[
+                "test",
+                "--workspace",
+                "--release",
+                "--locked",
+                "--",
+                "--ignored",
+                "speed_",
+                "--test-threads=1",
+                "--nocapture",
+            ],
+            deny_warning_lines: false,
+        },
+    },
+    Step {
         name: "gen-unicode --check",
         action: Action::Check(crate::unicode::check),
     },
@@ -263,8 +280,8 @@ mod tests {
     fn unicode_check_follows_test() {
         let names: Vec<_> = STEPS.iter().map(|step| step.name).collect();
         assert_eq!(
-            &names[3..6],
-            ["test", "gen-unicode --check", "check-comments"]
+            &names[3..7],
+            ["test", "speed", "gen-unicode --check", "check-comments"]
         );
     }
 

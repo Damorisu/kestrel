@@ -57,7 +57,7 @@ fn two_draws_restore_context_and_protect_outside_pixels() {
                     },
                 )
                 .unwrap();
-            for _ in 0..64 {
+            for _ in 0..65 {
                 canvas.push_clip(rect(90., 90., 10., 10.)).unwrap()
             }
             assert!(canvas.push_clip(frame).is_err());

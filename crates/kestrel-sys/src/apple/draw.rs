@@ -11,7 +11,7 @@ pub(super) type CgBitmapInfo = u32;
 pub(super) const MIN_SIDE: u32 = 200;
 pub(super) const MAX_SIDE: u32 = 4096;
 pub(super) const MAX_PIXELS: usize = 40_000_000;
-pub(super) const MAX_CLIP_DEPTH: usize = 64;
+pub(super) const MAX_CLIP_DEPTH: usize = 65;
 pub(super) const CG_IMAGE_ALPHA_PREMULTIPLIED_FIRST: u32 = 2;
 pub(super) const CG_IMAGE_BYTE_ORDER_32_LITTLE: u32 = 0x2000;
 pub(super) const BITMAP_INFO_BGRA8_PREMULTIPLIED: CgBitmapInfo =
@@ -309,8 +309,9 @@ impl Canvas<'_> {
         Ok(())
     }
 
-    pub fn text(&mut self, line: &Line, origin: Point, color: Rgba) -> Result<()> {
+    pub fn text(&mut self, line: &Line, origin: Point, area: Rect, color: Rgba) -> Result<()> {
         let origin = validate_point(origin)?;
+        let area = validate_rect(area)?;
         let color = srgb_color(color)?;
         let ctx = self.ctx;
         let matrix = AffineTransform {
@@ -323,6 +324,7 @@ impl Canvas<'_> {
         };
         unsafe { CGContextSaveGState(ctx) };
         unsafe { CGContextBeginPath(ctx) };
+        unsafe { CGContextClipToRect(ctx, area) };
         unsafe { CGContextSetFillColorWithColor(ctx, color.as_ptr()) };
         unsafe { CGContextSetTextMatrix(ctx, matrix) };
         unsafe { CTLineDraw(line.as_ptr(), ctx) };

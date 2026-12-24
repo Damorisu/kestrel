@@ -4,6 +4,8 @@ use kestrel_sys::apple::Bitmap;
 use kestrel_ui::{Builder, Command, Face, Font, Point, Rect, Rgba, Size};
 use std::{cell::Cell, collections::HashSet};
 
+mod partial;
+
 const WHITE: Rgba = Rgba::rgb(255, 255, 255);
 const DARK_BG: Rgba = Rgba::rgb(11, 11, 11);
 const PANEL: Rgba = Rgba::rgb(36, 36, 36);
@@ -120,7 +122,13 @@ impl DrawTarget<RecordedLine> for RecordingTarget {
         Ok(())
     }
 
-    fn text(&mut self, line: &RecordedLine, origin: SysPoint, color: SysRgba) -> Result<()> {
+    fn text(
+        &mut self,
+        line: &RecordedLine,
+        origin: SysPoint,
+        _: SysRect,
+        color: SysRgba,
+    ) -> Result<()> {
         self.calls.push(RecordedCall::Text {
             text: line.text.clone(),
             face: line.face,
@@ -248,7 +256,7 @@ fn fixed_list_produces_identical_calls_and_preserves_top_bottom_colors_outside_c
         let mut win_renderer = RendererInner::new(FakeBackend::default());
         let mut win_target = RecordingTarget::default();
         win_renderer
-            .draw_into(&mut win_target, &list, f64::from(scale))
+            .draw_into(&mut win_target, &list, f64::from(scale), list.size().rect())
             .unwrap();
 
         let mut png_renderer = RendererInner::new(FakeBackend::default());
@@ -256,7 +264,12 @@ fn fixed_list_produces_identical_calls_and_preserves_top_bottom_colors_outside_c
         png_renderer
             .png_with(&list, scale, |spec, renderer| {
                 assert_eq!((spec.width, spec.height, spec.scale), (240, 200, scale));
-                renderer.draw_into(&mut png_target, &list, f64::from(spec.scale))
+                renderer.draw_into(
+                    &mut png_target,
+                    &list,
+                    f64::from(spec.scale),
+                    list.size().rect(),
+                )
             })
             .unwrap();
 
@@ -271,7 +284,9 @@ fn fixed_list_produces_identical_calls_and_preserves_top_bottom_colors_outside_c
         let mut bitmap = Bitmap::new(240, 200, scale).unwrap();
         {
             let mut canvas = bitmap.canvas();
-            renderer.draw(&mut canvas, &list, f64::from(scale)).unwrap();
+            renderer
+                .draw(&mut canvas, &list, f64::from(scale), list.size().rect())
+                .unwrap();
         }
         let from_draw = bitmap.png().unwrap();
         let from_png = renderer.png(&list, scale).unwrap();
@@ -446,7 +461,9 @@ fn typesetting_failure_falls_back_once_in_draw_and_errors_in_png() {
     backend.fail_framework_texts.insert("bad-line".to_owned());
     let mut renderer = RendererInner::new(backend);
     let mut target = RecordingTarget::default();
-    renderer.draw_into(&mut target, &list, 1.0).unwrap();
+    renderer
+        .draw_into(&mut target, &list, 1.0, list.size().rect())
+        .unwrap();
     assert!(renderer.fallback_used);
     assert_eq!(renderer.backend.line_calls, ["bad-line", FALLBACK_TEXT]);
     assert!(matches!(
@@ -456,7 +473,12 @@ fn typesetting_failure_falls_back_once_in_draw_and_errors_in_png() {
 
     let png_err = renderer.png_with(&list, 1, |spec, renderer| {
         let mut png_target = RecordingTarget::default();
-        renderer.draw_into(&mut png_target, &list, f64::from(spec.scale))
+        renderer.draw_into(
+            &mut png_target,
+            &list,
+            f64::from(spec.scale),
+            list.size().rect(),
+        )
     });
     assert_eq!(
         png_err,
@@ -477,7 +499,7 @@ fn typesetting_failure_falls_back_once_in_draw_and_errors_in_png() {
         .insert(FALLBACK_TEXT.to_owned());
     let mut renderer2 = RendererInner::new(both_fail);
     let mut target2 = RecordingTarget::default();
-    let err = renderer2.draw_into(&mut target2, &list, 1.0);
+    let err = renderer2.draw_into(&mut target2, &list, 1.0, list.size().rect());
     assert_eq!(
         err,
         Err(Error::Sys(kestrel_sys::Error::Framework(
@@ -491,7 +513,7 @@ fn typesetting_failure_falls_back_once_in_draw_and_errors_in_png() {
     limit_fail.fail_limit_texts.insert("bad-line".to_owned());
     let mut renderer3 = RendererInner::new(limit_fail);
     let mut target3 = RecordingTarget::default();
-    let err = renderer3.draw_into(&mut target3, &list, 1.0);
+    let err = renderer3.draw_into(&mut target3, &list, 1.0, list.size().rect());
     assert_eq!(
         err,
         Err(Error::Sys(kestrel_sys::Error::Limit("line bytes")))
@@ -506,7 +528,7 @@ fn typesetting_failure_falls_back_once_in_draw_and_errors_in_png() {
     font_fail.fail_framework_texts.insert("bad-line".to_owned());
     let mut renderer4 = RendererInner::new(font_fail);
     let mut target4 = RecordingTarget::default();
-    let err = renderer4.draw_into(&mut target4, &list, 1.0);
+    let err = renderer4.draw_into(&mut target4, &list, 1.0, list.size().rect());
     assert_eq!(
         err,
         Err(Error::Sys(kestrel_sys::Error::Framework(
@@ -539,7 +561,11 @@ fn typesetting_failure_falls_back_once_in_draw_and_errors_in_png() {
         .insert(FALLBACK_TEXT.to_owned());
     let mut renderer5 = RendererInner::new(fb_fail);
     let mut target5 = RecordingTarget::default();
-    assert!(renderer5.draw_into(&mut target5, &fb_list, 1.0).is_err());
+    assert!(
+        renderer5
+            .draw_into(&mut target5, &fb_list, 1.0, fb_list.size().rect())
+            .is_err()
+    );
     assert_eq!(renderer5.backend.line_calls, [FALLBACK_TEXT]);
 }
 
@@ -576,7 +602,11 @@ fn mid_draw_error_unwinds_open_clips_on_target() {
         .insert(FALLBACK_TEXT.to_owned());
     let mut renderer = RendererInner::new(backend);
     let mut target = RecordingTarget::default();
-    assert!(renderer.draw_into(&mut target, &list, 1.0).is_err());
+    assert!(
+        renderer
+            .draw_into(&mut target, &list, 1.0, list.size().rect())
+            .is_err()
+    );
     assert_eq!(target.open_clips, 0);
 }
 
@@ -608,7 +638,9 @@ fn real_overlong_line_uses_fallback_in_draw_and_errors_in_png_when_rejected() {
     let mut bitmap = Bitmap::new(240, 200, 1).unwrap();
     {
         let mut canvas = bitmap.canvas();
-        renderer.draw(&mut canvas, &list, 1.0).unwrap();
+        renderer
+            .draw(&mut canvas, &list, 1.0, list.size().rect())
+            .unwrap();
     }
     assert!(renderer.fallback_used());
 
@@ -660,17 +692,23 @@ fn line_cache_reuses_same_font_size_text_across_colors_and_positions() {
 
     let mut renderer = RendererInner::new(FakeBackend::default());
     let mut target = RecordingTarget::default();
-    renderer.draw_into(&mut target, &list, 1.0).unwrap();
+    renderer
+        .draw_into(&mut target, &list, 1.0, list.size().rect())
+        .unwrap();
     assert_eq!(renderer.backend.line_calls.len(), 3);
     assert_eq!(renderer.backend.font_calls, 3);
     assert_eq!(renderer.lines.len(), 3);
 
-    renderer.draw_into(&mut target, &list, 1.0).unwrap();
+    renderer
+        .draw_into(&mut target, &list, 1.0, list.size().rect())
+        .unwrap();
     assert_eq!(renderer.backend.line_calls.len(), 3);
 
     renderer.clear_cache();
     assert_eq!(renderer.lines.len(), 0);
-    renderer.draw_into(&mut target, &list, 1.0).unwrap();
+    renderer
+        .draw_into(&mut target, &list, 1.0, list.size().rect())
+        .unwrap();
     assert_eq!(renderer.backend.line_calls.len(), 6);
 }
 
@@ -715,7 +753,8 @@ fn one_pixel_line_scales_width_and_aligns_center_while_thick_line_stays_unchange
 
     let mut r1 = RendererInner::new(FakeBackend::default());
     let mut t1 = RecordingTarget::default();
-    r1.draw_into(&mut t1, &list, 1.0).unwrap();
+    r1.draw_into(&mut t1, &list, 1.0, list.size().rect())
+        .unwrap();
     assert_eq!(
         t1.calls[1],
         RecordedCall::Line {
@@ -739,7 +778,7 @@ fn one_pixel_line_scales_width_and_aligns_center_while_thick_line_stays_unchange
         RecordedCall::Line {
             from: SysPoint { x: 10.0, y: 10.0 },
             to: SysPoint { x: 50.0, y: 50.0 },
-            width: 1.0,
+            width: 1.01,
             color: to_sys_rgba(GREEN),
         }
     );
@@ -754,7 +793,8 @@ fn one_pixel_line_scales_width_and_aligns_center_while_thick_line_stays_unchange
     );
 
     let mut t2 = RecordingTarget::default();
-    r1.draw_into(&mut t2, &list, 2.0).unwrap();
+    r1.draw_into(&mut t2, &list, 2.0, list.size().rect())
+        .unwrap();
     assert_eq!(
         t2.calls[1],
         RecordedCall::Line {
@@ -778,7 +818,7 @@ fn one_pixel_line_scales_width_and_aligns_center_while_thick_line_stays_unchange
         RecordedCall::Line {
             from: SysPoint { x: 10.0, y: 10.0 },
             to: SysPoint { x: 50.0, y: 50.0 },
-            width: 0.5,
+            width: 0.505,
             color: to_sys_rgba(GREEN),
         }
     );
@@ -868,7 +908,7 @@ fn invalid_background_scale_and_png_limits_reject_before_allocation_or_drawing()
     ] {
         let mut target = RecordingTarget::default();
         assert_eq!(
-            renderer.draw_into(&mut target, bad, 1.0),
+            renderer.draw_into(&mut target, bad, 1.0, bad.size().rect()),
             Err(Error::Invalid("background"))
         );
         assert!(target.calls.is_empty());
@@ -894,7 +934,7 @@ fn invalid_background_scale_and_png_limits_reject_before_allocation_or_drawing()
     ] {
         let mut target = RecordingTarget::default();
         assert_eq!(
-            renderer.draw_into(&mut target, &valid, bad_scale),
+            renderer.draw_into(&mut target, &valid, bad_scale, valid.size().rect()),
             Err(Error::Invalid("scale"))
         );
         assert!(target.calls.is_empty());
@@ -968,7 +1008,12 @@ fn invalid_background_scale_and_png_limits_reject_before_allocation_or_drawing()
     let overflow_line = overflow_line.finish().unwrap();
     let mut target = RecordingTarget::default();
     assert_eq!(
-        renderer.draw_into(&mut target, &overflow_line, 2.0),
+        renderer.draw_into(
+            &mut target,
+            &overflow_line,
+            2.0,
+            overflow_line.size().rect()
+        ),
         Err(Error::Invalid("line"))
     );
     assert!(target.calls.is_empty());
@@ -1019,7 +1064,9 @@ fn renderer_line_cache_evicts_over_512_distinct_lines_in_single_frame() {
 
     let mut renderer = RendererInner::new(FakeBackend::default());
     let mut target = RecordingTarget::default();
-    renderer.draw_into(&mut target, &list, 1.0).unwrap();
+    renderer
+        .draw_into(&mut target, &list, 1.0, list.size().rect())
+        .unwrap();
     assert_eq!(renderer.lines.len(), MAX_CACHE_LINES);
     assert_eq!(renderer.backend.line_calls.len(), 520);
     assert!(renderer.lines.get(f, "row-0").is_none());

@@ -1,4 +1,7 @@
-use kestrel_base::rng::Rng;
+use kestrel_base::{
+    rng::Rng,
+    speed::{best, is_within},
+};
 use kestrel_search::{Filter, Found, Index, Query, rank};
 use std::time::{Duration, Instant};
 
@@ -323,10 +326,8 @@ fn any_text_can_be_indexed_and_what_is_found_is_marked() {
 }
 
 #[test]
-fn ten_thousand_notes_answer_within_a_frame_or_two() {
-    if cfg!(debug_assertions) {
-        return;
-    }
+#[ignore = "speed"]
+fn speed_ten_thousand_notes_answer_within_two_frames() {
     let mut rng = Rng::from_seed(0xC0FF_EE00);
     let common = "검색 흐름 에이전트 노트 회의 정리 권한 화면 기록 일정";
     let common: Vec<&str> = common.split(' ').collect();
@@ -340,18 +341,28 @@ fn ten_thousand_notes_answer_within_a_frame_or_two() {
         .collect();
     let rare: Vec<&str> = rare.iter().map(String::as_str).collect();
     let kinds = [&common, &latin, &rare, &rare];
-    let mut index = Index::default();
-    let clock = Instant::now();
-    for note in 0..10_000 {
+    let mut note = || {
         let mut text = String::new();
         for _ in 0..250 {
             let words = rng.pick(&kinds).unwrap();
             text.extend([rng.pick(words).unwrap(), rng.pick(&endings).unwrap(), " "]);
         }
-        assert!(index.put(&note.to_string(), "제목", &text));
+        text
+    };
+    let mut index = Index::default();
+    let clock = Instant::now();
+    for name in 0..10_000 {
+        assert!(index.put(&name.to_string(), "제목", &note()));
     }
-    let built = clock.elapsed();
-    let mut took: Vec<Duration> = Vec::new();
+    assert!(is_within(
+        "indexing",
+        clock.elapsed(),
+        Duration::from_secs(3)
+    ));
+
+    let replacing = best(20, || assert!(index.put("5000", "제목", &note())));
+    assert!(is_within("replacing", replacing, Duration::from_millis(50)));
+
     for query in [
         "검색",
         "검",
@@ -372,13 +383,12 @@ fn ten_thousand_notes_answer_within_a_frame_or_two() {
         "렌더",
         "의",
     ] {
-        let clock = Instant::now();
-        let found = index.find(&Query::parse(query), &|_| true);
-        took.push(clock.elapsed());
+        let parsed = Query::parse(query);
         let absent = ["에이전트를", "없는말", "렌더"].contains(&query);
-        assert_eq!(found.names.is_empty(), absent, "{query}");
+        let finding = best(5, || {
+            let found = index.find(&parsed, &|_| true);
+            assert_eq!(found.names.is_empty(), absent, "{query}");
+        });
+        assert!(is_within(query, finding, Duration::from_millis(30)));
     }
-    took.sort_unstable();
-    assert!(took[took.len() - 1] < Duration::from_millis(30), "{took:?}");
-    assert!(built < Duration::from_secs(3), "{built:?}");
 }

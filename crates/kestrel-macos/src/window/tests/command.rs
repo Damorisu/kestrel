@@ -41,6 +41,7 @@ struct Desk {
     state: Option<EditState>,
     bindings: Vec<Binding>,
     host: FakeHost,
+    frames: Turning,
 }
 impl Desk {
     fn log(&self, line: String) {
@@ -49,7 +50,7 @@ impl Desk {
 }
 impl Client for Desk {
     fn frame(&self, s: Size, _: bool, _: &dyn Measure) -> Result<DisplayList> {
-        Ok(solid_list(s, LIGHT_BG))
+        Ok(self.frames.next(s))
     }
     fn editor(&self) -> Option<EditorSnapshot> {
         let (font, area) = (font(Face::System, 13.), rect(8., 0., 80., 30.));
@@ -93,6 +94,7 @@ fn desk(
         state: text.map(EditState::new).transpose()?,
         bindings,
         host: host.clone(),
+        frames: Turning::default(),
     };
     let options = WindowOptions {
         initial: size(320., 240.),
@@ -270,6 +272,7 @@ struct NoteClient {
     fail_folder: bool,
     request: Option<u16>,
     log: Rc<RefCell<Vec<String>>>,
+    frames: Turning,
 }
 
 impl NoteClient {
@@ -282,6 +285,7 @@ impl NoteClient {
             fail_folder: false,
             request: None,
             log,
+            frames: Turning::default(),
         }
     }
 
@@ -299,7 +303,7 @@ impl Drop for NoteClient {
 impl Client for NoteClient {
     fn frame(&self, s: Size, dark: bool, _: &dyn Measure) -> Result<DisplayList> {
         self.record(format!("frame {dark}"));
-        Ok(solid_list(s, if dark { DARK_BG } else { LIGHT_BG }))
+        Ok(self.frames.next(s))
     }
 
     fn editor(&self) -> Option<EditorSnapshot> {
@@ -380,15 +384,6 @@ impl Client for NoteClient {
     }
 }
 
-fn pop_timer(host: &FakeHost) -> Option<TimerEntry> {
-    let mut st = host.0.borrow_mut();
-    if st.timers.is_empty() {
-        None
-    } else {
-        Some(st.timers.remove(0))
-    }
-}
-
 #[test]
 fn the_earliest_wake_wins_redraws_by_tick_result_and_stops_after_terminate() {
     let log = Rc::new(RefCell::new(Vec::new()));
@@ -420,6 +415,7 @@ fn the_earliest_wake_wins_redraws_by_tick_result_and_stops_after_terminate() {
         fire(m);
         assert_eq!(c.host.0.borrow().redraw_calls, before + 1);
         assert_eq!(c.host.0.borrow().timers.len(), 1);
+        c.host.0.borrow_mut().clock += Duration::from_secs(1);
 
         let (_, fire) = pop_timer(&c.host).unwrap();
         fire(m);
@@ -544,7 +540,10 @@ fn open_folder_allows_reentry_and_handles_cancel_failure_and_termination() {
             Err(Error::Sys(kestrel_sys::Error::Invalid("folder")))
         }));
         c.command(m, Binding::OPEN_FOLDER);
-        assert_eq!(*log_check.borrow(), ["rejected:invalid folder"]);
+        assert_eq!(
+            *log_check.borrow(),
+            ["rejected:invalid folder", "frame true"]
+        );
         assert_eq!(c.host.0.borrow().redraw_calls, redraws + 1);
         Ok(())
     });
@@ -593,6 +592,7 @@ fn open_folder_allows_reentry_and_handles_cancel_failure_and_termination() {
         [
             "folder:/tmp/bad",
             "rejected:invalid vault",
+            "frame false",
             "closing",
             "drop"
         ]
@@ -647,7 +647,11 @@ fn a_command_the_client_requests_runs_once_after_the_event() {
             if fail {
                 assert_eq!(
                     *log.borrow(),
-                    ["event", "rejected:limit exceeded for main queue"]
+                    [
+                        "event",
+                        "rejected:limit exceeded for main queue",
+                        "frame false"
+                    ]
                 );
                 return Ok(());
             }
@@ -655,7 +659,7 @@ fn a_command_the_client_requests_runs_once_after_the_event() {
             let (delay, fire) = pop_timer(&c.host).unwrap();
             assert_eq!(delay, Duration::ZERO);
             fire(m);
-            assert_eq!(*log.borrow(), ["event", "folder:/tmp/vault"]);
+            assert_eq!(*log.borrow(), ["event", "folder:/tmp/vault", "frame false"]);
             c.event(m, NativeEvent::Focus(true));
             let timers = &c.host.0.borrow().timers;
             assert!(timers.iter().all(|(delay, _)| !delay.is_zero()));

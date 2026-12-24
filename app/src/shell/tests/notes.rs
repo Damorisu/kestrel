@@ -773,7 +773,7 @@ fn every_text_is_readable_on_what_lies_beneath() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
-fn rewrite(shell: &mut Shell, text: &str, measure: &dyn Measure) {
+pub(super) fn rewrite(shell: &mut Shell, text: &str, measure: &dyn Measure) {
     for edit in [
         Edit::SelectAll,
         Edit::Insert {
@@ -785,7 +785,7 @@ fn rewrite(shell: &mut Shell, text: &str, measure: &dyn Measure) {
     }
 }
 
-fn example(measure: &dyn Measure) -> Shell {
+pub(super) fn example(measure: &dyn Measure) -> Shell {
     let mut shell = Shell::new(true).unwrap();
     shell.frame(size(1440.0, 900.0), false, measure).unwrap();
     shell.event(Event::Focus(true), measure).unwrap();

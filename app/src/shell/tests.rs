@@ -8,6 +8,7 @@ mod daily;
 mod find;
 mod notes;
 mod places;
+mod speed;
 
 fn size(w: f64, h: f64) -> Size {
     Size::new(w, h).unwrap()

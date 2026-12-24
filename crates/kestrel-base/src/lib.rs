@@ -7,6 +7,7 @@ pub mod hex;
 pub mod id;
 pub mod rng;
 pub mod sha256;
+pub mod speed;
 pub mod time;
 
 #[derive(Debug)]

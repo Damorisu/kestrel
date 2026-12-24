@@ -74,6 +74,12 @@
      - 다른 스레드가 1 MiB 파일을 번갈아 다시 쓰는 동안 읽으면 늘 온전한 한 판만 보인다.
   5. `cargo xtask fuzz --seconds 1`이 모든 퍼즈 대상을 돌려 통과하고, `ci`의 마지막 단계로 돈다.
 
+## 속도 시험 도구
+
+- `speed::best(runs: usize, run: impl FnMut()) -> Duration`은 여러 번 돌려 가장 짧은 시간을 준다. 다른 작업과 겹쳐 흔들리는 몫을 덜어 내고 코드가 느려진 것만 잡으려는 값이다.
+- `speed::is_within(name: &str, took: Duration, limit: Duration) -> bool`은 이름·시간·한도를 한 줄로 쓰고 한도 안인지 준다. 환경 변수 `CI`가 있으면 한도를 네 배로 한다. 함께 쓰는 장비는 느리고 고르지 않다.
+- 속도 시험은 이름이 `speed_`로 시작하고 `#[ignore = "speed"]`를 붙인다. `cargo xtask ci`의 speed 단계가 하나씩 차례로 돌린다. 한도는 `m4.md` 3장에 있다.
+
 ## ⑨ 날짜·RFC 3339·ID
 
 - `time::Date { year: i32, month: u8, day: u8 }`: 그레고리력(1582년 이전에도 같은 규칙), 연도 1~9999.

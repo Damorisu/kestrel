@@ -27,6 +27,16 @@ fn solid_list(s: Size, bg: Rgba) -> DisplayList {
     b.finish().unwrap()
 }
 
+#[derive(Default)]
+struct Turning(Cell<u8>);
+
+impl Turning {
+    fn next(&self, s: Size) -> DisplayList {
+        self.0.set(self.0.get().wrapping_add(1));
+        solid_list(s, Rgba::rgb(self.0.get(), 0, 0))
+    }
+}
+
 fn scene_list(s: Size, dark: bool, measure: &dyn Measure) -> Result<DisplayList> {
     let bg = if dark { DARK_BG } else { LIGHT_BG };
     let fg = if dark { LIGHT_BG } else { INK };
@@ -66,7 +76,7 @@ fn scene_list(s: Size, dark: bool, measure: &dyn Measure) -> Result<DisplayList>
 }
 
 fn draw_to_png(
-    controller: &Controller<FakeHost>,
+    controller: &Rc<Controller<FakeHost>>,
     token: &FakeToken,
     w: u32,
     h: u32,
@@ -74,15 +84,21 @@ fn draw_to_png(
 ) -> DecodedPng {
     let mut bitmap = Bitmap::new(w, h, scale).unwrap();
     {
-        let mut canvas = bitmap.canvas();
-        controller.draw(token, &mut canvas);
+        let whole = to_sys_rect(rect(0.0, 0.0, f64::from(w), f64::from(h)));
+        controller.draw(token, &mut bitmap.canvas(), whole);
     }
     let bytes = bitmap.png().unwrap();
     decode_png(&bytes).unwrap()
 }
 
 mod command;
+mod pace;
 mod place;
+
+fn pop_timer(host: &FakeHost) -> Option<TimerEntry> {
+    let timers = &mut host.0.borrow_mut().timers;
+    (!timers.is_empty()).then(|| timers.remove(0))
+}
 
 const SCREEN: &str = "0 0 1728 1084";
 
@@ -126,6 +142,8 @@ struct FakeState {
     fail_regular: bool,
     stop_calls: usize,
     redraw_calls: usize,
+    areas: Vec<SysRect>,
+    clock: Instant,
     view_drops: Rc<Cell<usize>>,
     script: Option<RunScript>,
     show_hook: Option<ShowHook>,
@@ -151,6 +169,8 @@ impl FakeState {
             fail_regular: false,
             stop_calls: 0,
             redraw_calls: 0,
+            areas: Vec::new(),
+            clock: Instant::now(),
             view_drops: Rc::new(Cell::new(0)),
             script: Some(Box::new(script)),
             show_hook: None,
@@ -393,8 +413,12 @@ impl Host for FakeHost {
         self.0.borrow_mut().events.push(format!("sync {discard}"));
         Ok(())
     }
-    fn redraw(&self, _win: &Self::Win, _main: &Self::Token) {
+    fn now(&self) -> Instant {
+        self.0.borrow().clock
+    }
+    fn redraw(&self, _win: &Self::Win, _main: &Self::Token, area: SysRect) {
         let mut st = self.0.borrow_mut();
+        st.areas.push(area);
         st.redraw_calls += 1;
         st.events.push("redraw".to_owned());
     }
@@ -560,7 +584,7 @@ fn foreground_startup_order_calls_regular_and_activate_and_reshows_when_not_key(
 }
 
 #[test]
-fn repeated_draw_in_same_state_produces_identical_pixels_and_frame_args() {
+fn repeated_draw_composes_once_and_produces_identical_pixels() {
     let calls = Rc::new(RefCell::new(Vec::new()));
     let snapshots = Rc::new(RefCell::new(Vec::new()));
     let client_drops = Rc::new(Cell::new(0));
@@ -592,10 +616,8 @@ fn repeated_draw_in_same_state_produces_identical_pixels_and_frame_args() {
 
     assert_eq!(client_drops.get(), 1);
     let recorded = calls.borrow();
-    assert_eq!(recorded.len(), 2);
-    assert_eq!(recorded[0], (size(320.0, 240.0), true));
-    assert_eq!(recorded[0], recorded[1]);
-    assert_eq!(snapshots.borrow()[0], snapshots.borrow()[1]);
+    assert_eq!(*recorded, [(size(320.0, 240.0), true)]);
+    assert_eq!(snapshots.borrow().len(), 1);
 
     let a = first_png.borrow();
     let b = second_png.borrow();
@@ -934,6 +956,8 @@ fn subsequent_frame_and_draw_failures_redraw_last_successful_list() {
             frames_script
                 .borrow_mut()
                 .push(draw_to_png(ctrl, token, 320, 240, 1));
+            let (win, _) = ctrl.active().unwrap();
+            ctrl.respond(&win, token);
         }
         ctrl.terminating(token);
         Ok(())
@@ -1068,10 +1092,11 @@ fn equal_minimum_reaches_show_and_propagates_failure() {
 struct Editing {
     state: EditState,
     host: FakeHost,
+    frames: Turning,
 }
 impl Client for Editing {
     fn frame(&self, s: Size, _: bool, _: &dyn Measure) -> Result<DisplayList> {
-        Ok(solid_list(s, LIGHT_BG))
+        Ok(self.frames.next(s))
     }
     fn editor(&self) -> Option<EditorSnapshot> {
         EditorSnapshot::new(
@@ -1122,6 +1147,7 @@ fn editing(
     let client = Editing {
         state: EditState::new("𐐀한")?,
         host: host.clone(),
+        frames: Turning::default(),
     };
     run_with(
         host,

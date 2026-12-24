@@ -59,7 +59,9 @@ fn public_renderer_draw_and_png_agree_and_reject_invalid_inputs() {
     let mut bitmap = Bitmap::new(320, 240, 2).unwrap();
     {
         let mut canvas = bitmap.canvas();
-        renderer.draw(&mut canvas, &list, 2.0).unwrap();
+        renderer
+            .draw(&mut canvas, &list, 2.0, list.size().rect())
+            .unwrap();
     }
     let via_draw = bitmap.png().unwrap();
     let via_png = renderer.png(&list, 2).unwrap();
@@ -73,11 +75,11 @@ fn public_renderer_draw_and_png_agree_and_reject_invalid_inputs() {
     let mut canvas_bm = Bitmap::new(320, 240, 1).unwrap();
     let mut canvas = canvas_bm.canvas();
     assert_eq!(
-        renderer.draw(&mut canvas, &list, 0.0),
+        renderer.draw(&mut canvas, &list, 0.0, list.size().rect()),
         Err(Error::Invalid("scale"))
     );
     assert_eq!(
-        renderer.draw(&mut canvas, &list, f64::NAN),
+        renderer.draw(&mut canvas, &list, f64::NAN, list.size().rect()),
         Err(Error::Invalid("scale"))
     );
 }
