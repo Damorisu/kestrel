@@ -16,12 +16,14 @@ pub(super) enum Purpose {
     Name(Id),
     Folder(Id),
     Restore(Vec<Entry>),
+    Template,
 }
 
 pub(super) enum Place {
     Named(Id, String),
     Within(Id, Id, String),
     Back(Entry),
+    Filled(Id),
 }
 
 fn row(id: Id, title: impl Into<String>, enabled: bool) -> Row {
@@ -50,6 +52,7 @@ impl Palette {
                 let mut entry = entry.filter(|(_, id)| Id(*id) == chosen);
                 entry.next().map(|(entry, _)| Place::Back(entry))
             }
+            Purpose::Template => Some(Place::Filled(chosen)),
         }
     }
 }
@@ -69,7 +72,12 @@ impl Shell {
         self.notes.as_ref()?.entry(id)
     }
 
-    fn ask(&mut self, purpose: Purpose, mut palette: Palette, m: &dyn Measure) -> Result<()> {
+    pub(super) fn ask(
+        &mut self,
+        purpose: Purpose,
+        mut palette: Palette,
+        m: &dyn Measure,
+    ) -> Result<()> {
         palette.purpose = purpose;
         self.set_palette(Some(palette), m)?;
         self.search_palette()
@@ -83,7 +91,7 @@ impl Shell {
         match palette.purpose {
             Purpose::Name(id) => rows = vec![self.naming(id, &palette.written())],
             Purpose::Folder(_) => rows.extend(self.new_folder(&palette.written())),
-            Purpose::Open | Purpose::Restore(_) => {}
+            Purpose::Open | Purpose::Restore(_) | Purpose::Template => {}
         }
         self.palette.as_mut().map_or(Ok(()), |p| p.list(rows))
     }
@@ -181,6 +189,7 @@ impl Shell {
                 })
             }
             Place::Back(entry) => self.restore(&entry, measure),
+            Place::Filled(template) => self.insert(template, measure),
         };
         self.tell(outcome)
     }

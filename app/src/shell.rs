@@ -1,5 +1,6 @@
 mod commands;
 mod context;
+mod daily;
 mod flow;
 mod notes;
 mod paint;
@@ -16,6 +17,7 @@ use commands::{
 };
 use context::{Context, Goal};
 use flow::FlowView;
+use kestrel_base::time::{Date, DateTime};
 use kestrel_macos::{Binding, Client, EditorSnapshot, Error, Result};
 use kestrel_ui::{
     Action, Button, Capture, DisplayList, EditState, Event, Face, Field, FieldView, Font, Id, Key,
@@ -107,6 +109,7 @@ pub(crate) struct Shell {
     capture: Capture,
     notice: Option<(Role, String)>,
     requested: Option<u16>,
+    clock: fn() -> kestrel_base::Result<Date>,
     size: Cell<Option<Size>>,
     editor: Cell<Option<FieldView>>,
 }
@@ -163,6 +166,7 @@ impl Shell {
             capture: Capture::default(),
             notice: None,
             requested: None,
+            clock: || Ok(DateTime::now_local()?.date),
             size: Cell::new(None),
             editor: Cell::new(None),
         };

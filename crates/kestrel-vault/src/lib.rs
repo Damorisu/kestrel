@@ -1,4 +1,5 @@
 mod address;
+mod daily;
 mod index;
 mod links;
 mod meta;
@@ -18,6 +19,7 @@ pub const MAX_DEPTH: usize = 32;
 const MAX_SAME_NAMES: u16 = 999;
 
 pub use address::local;
+pub use daily::{day_folder, day_template, fill, templates};
 pub use index::{Index, MAX_LISTED_TAGS};
 pub use kestrel_md::{Property, Value};
 pub use links::{Change, Links, Move};

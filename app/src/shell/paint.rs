@@ -1,5 +1,5 @@
 use super::Shell;
-use super::commands::{NEW_NOTE, OPEN_PALETTE, SWITCH_NOTE, hint};
+use super::commands::{NEW_NOTE, OPEN_PALETTE, SWITCH_NOTE, TODAY, hint};
 use super::flow::Summary;
 use super::regions::{Area, GAP, OPEN_HEIGHT};
 use kestrel_ui::{
@@ -231,7 +231,7 @@ impl Shell {
 
     fn start_page(&self, p: &mut Painter<'_>, area: Rect) -> Result<()> {
         let (title, below, hints): (_, _, &[u16]) = if self.notes.is_some() {
-            let hints = &[SWITCH_NOTE, NEW_NOTE, OPEN_PALETTE];
+            let hints = &[SWITCH_NOTE, NEW_NOTE, TODAY, OPEN_PALETTE];
             ("열린 노트가 없습니다", 0.0, hints)
         } else {
             let below = OPEN_HEIGHT + GAP * 2.0;

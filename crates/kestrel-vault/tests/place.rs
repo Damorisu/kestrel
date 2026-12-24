@@ -477,3 +477,29 @@ fn many_links_are_changed_in_time() {
     assert_eq!(moved.links, 100);
     assert!(took < Duration::from_secs(5), "{took:?}");
 }
+
+#[test]
+fn a_note_is_made_together_with_its_folder_or_not_at_all() {
+    let folder = Temp::new();
+    folder.write("자료.md", "글");
+    folder.write("표/하나.md", "글");
+    let vault = folder.vault();
+    let made = vault.create_in("데일리/2026", "2026-12-23").unwrap();
+    assert_eq!(made, "데일리/2026/2026-12-23.md");
+    assert_eq!(vault.create_in("", "맨 위").unwrap(), "맨 위.md");
+    symlink(std::env::temp_dir(), folder.0.join("바깥")).unwrap();
+    let before = folder.everything();
+    let refused = [
+        ("데일리/2026", "2026-12-23"),
+        ("새것/더 새것", "a/b"),
+        ("새것/.숨김", "글"),
+        ("새것/..", "글"),
+        ("자료.md", "글"),
+        ("바깥", "글"),
+        (".trash", "글"),
+    ];
+    for (folder, title) in refused {
+        assert!(vault.create_in(folder, title).is_err(), "{folder}/{title}");
+    }
+    assert_eq!(folder.everything(), before);
+}

@@ -21,6 +21,8 @@ pub(super) const RENAME: u16 = 17;
 pub(super) const RELOCATE: u16 = 18;
 pub(super) const DISCARD: u16 = 19;
 pub(super) const RESTORE: u16 = 20;
+pub(super) const TODAY: u16 = 21;
+pub(super) const TEMPLATE: u16 = 22;
 
 const OWN_IDS: u16 = 1000;
 
@@ -67,10 +69,11 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 29] = [
+const BINDINGS: [Binding; 31] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
+    key(TODAY, FILE, "오늘 노트", "d"),
     key(Binding::OPEN_FOLDER, FILE, "볼트 열기…", "o"),
     key(SWITCH_NOTE, FILE, "빠른 전환", "p"),
     keyless(FIND_TAG, FILE, "태그로 찾기"),
@@ -88,6 +91,7 @@ const BINDINGS: [Binding; 29] = [
     key(Binding::COPY, EDIT, "복사", "c"),
     key(Binding::CUT, EDIT, "잘라내기", "x"),
     key(Binding::PASTE, EDIT, "붙여넣기", "v"),
+    keyless(TEMPLATE, EDIT, "템플릿 넣기…"),
     Binding {
         enabled: false,
         ..shifted(SEARCH_NOTES, EDIT, "검색", "f")
@@ -111,6 +115,7 @@ pub(super) struct Usable {
     pub(super) folder: bool,
     pub(super) vault: bool,
     pub(super) note: bool,
+    pub(super) edit: bool,
     pub(super) entry: bool,
 }
 
@@ -122,9 +127,10 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             REDO => usable.redo,
             SHOW_FLOW => usable.flow,
             Binding::OPEN_FOLDER => usable.folder,
-            NEW_NOTE | SWITCH_NOTE | FIND_TAG | RESTORE => usable.vault,
+            NEW_NOTE | TODAY | SWITCH_NOTE | FIND_TAG | RESTORE => usable.vault,
             RENAME | RELOCATE | DISCARD => usable.entry,
             SAVE_NOTE | CLOSE_TAB | READ_OR_EDIT => usable.note,
+            TEMPLATE => usable.edit,
             _ => usable.text || binding.menu != EDIT,
         };
     }
@@ -151,8 +157,9 @@ pub(super) fn hint(id: u16) -> Option<(String, &'static str)> {
 }
 
 pub(super) fn palette_rows(usable: Usable) -> Vec<Row> {
-    let listed = |b: &&Binding| {
-        b.id == Binding::OPEN_FOLDER || b.id < OWN_IDS && b.menu != EDIT && b.id != OPEN_PALETTE
+    let listed = |b: &&Binding| match b.id {
+        UNDO | REDO | OPEN_PALETTE => false,
+        id => id < OWN_IDS || id == Binding::OPEN_FOLDER,
     };
     let row = |b: &Binding| Row {
         id: Id(u64::from(b.id)),

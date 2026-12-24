@@ -1,4 +1,5 @@
 use crate::{Error, Result};
+use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -67,6 +68,26 @@ impl Date {
     }
     pub fn weekday(&self) -> u8 {
         (self.to_days() + 4).rem_euclid(7) as u8
+    }
+    pub fn parse(text: &str) -> Result<Self> {
+        let mut rest = text;
+        let date = Self::take(&mut rest)?;
+        if !rest.is_empty() {
+            return Err(Error::Invalid("date"));
+        }
+        Ok(date)
+    }
+    fn take(input: &mut &str) -> Result<Self> {
+        let year = digits(input, 4)? as i32;
+        let month = pair(input, '-')?;
+        let day = pair(input, '-')?;
+        Self::new(year, month, day)
+    }
+}
+
+impl fmt::Display for Date {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
 }
 
@@ -149,10 +170,9 @@ impl DateTime {
     }
     pub fn to_rfc3339(&self) -> Result<String> {
         self.validate_rfc3339()?;
-        let Date { year, month, day } = self.date;
         let mut s = format!(
-            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}",
-            self.hour, self.minute, self.second
+            "{}T{:02}:{:02}:{:02}",
+            self.date, self.hour, self.minute, self.second
         );
         let n = self.nanos;
         if n != 0 {
@@ -180,10 +200,7 @@ impl DateTime {
             return Err(Error::Limit("RFC 3339"));
         }
         let mut input = s;
-        let year = digits(&mut input, 4)? as i32;
-        let month = pair(&mut input, '-')?;
-        let day = pair(&mut input, '-')?;
-        let date = Date::new(year, month, day)?;
+        let date = Date::take(&mut input)?;
         input = input
             .strip_prefix(['T', 't'])
             .ok_or(Error::Invalid("date separator"))?;

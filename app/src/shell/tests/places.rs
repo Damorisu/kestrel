@@ -2,7 +2,7 @@ use super::notes::{Folder, look_around, meeting, section, shown, writing};
 use super::*;
 use crate::shell::commands::{DISCARD, NEW_NOTE, RELOCATE, RENAME, RESTORE};
 
-fn notice(shell: &Shell) -> &str {
+pub(super) fn notice(shell: &Shell) -> &str {
     shell.notice.as_ref().map_or("", |(_, notice)| notice)
 }
 
@@ -25,7 +25,7 @@ fn answer(shell: &mut Shell, id: u16, text: &str) -> String {
     rows
 }
 
-fn paths(folder: &Folder) -> Vec<String> {
+pub(super) fn paths(folder: &Folder) -> Vec<String> {
     let entries = kestrel_vault::Vault::open(&folder.0).unwrap().scan();
     entries.unwrap().into_iter().map(|e| e.path).collect()
 }

@@ -4,6 +4,7 @@ use kestrel_ui::{
 };
 use std::collections::HashSet;
 
+mod daily;
 mod notes;
 mod places;
 
@@ -289,14 +290,18 @@ fn shortcuts_are_unique_and_unfinished_commands_stay_off() {
         off.map(|b| b.key).collect()
     };
     let nothing_open = [
-        "o", "t", "s", "", "", "", "w", "z", "z", "a", "c", "x", "v", "f", "e",
+        "o", "t", "s", "", "", "", "w", "z", "z", "a", "c", "x", "v", "", "f", "e",
     ];
     assert_eq!(off(&shell), nothing_open);
     let mut shell = shell;
     shell.present(View::Edit, &Fixed).unwrap();
     assert_eq!(off(&shell), ["o", "t", "z", "z", "f"]);
     let empty = Shell::new(false).unwrap();
-    assert!(["n", "p", "3"].iter().all(|key| off(&empty).contains(key)));
+    assert!(
+        ["n", "d", "p", "3"]
+            .iter()
+            .all(|key| off(&empty).contains(key))
+    );
 }
 
 #[test]
