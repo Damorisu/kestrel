@@ -1,3 +1,4 @@
+mod daily;
 mod lookout;
 mod page;
 mod reader;

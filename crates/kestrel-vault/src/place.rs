@@ -119,6 +119,15 @@ fn home(path: &str) -> String {
 }
 
 impl Vault {
+    pub fn create_in(&self, folder: &str, title: &str) -> Result<String> {
+        let folder = enter(&self.dir, folder, clean_title)?;
+        let created = self.create_only(&folder.path, title);
+        if created.is_err() {
+            unmake(&self.dir, &folder.made);
+        }
+        created
+    }
+
     pub fn relocate(&self, from: &str, to: &str) -> Result<Moved> {
         let entries = self.scan()?;
         let mut moved = Move::new(&entries, from, to)?;

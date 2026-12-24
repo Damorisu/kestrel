@@ -41,6 +41,41 @@ fn all_dates() -> Result<()> {
 }
 
 #[test]
+fn dates_are_written_and_read_the_same_way() -> Result<()> {
+    for (date, text) in [
+        (Date::new(2026, 12, 23)?, "2026-12-23"),
+        (Date::new(1, 1, 1)?, "0001-01-01"),
+        (Date::new(9999, 12, 31)?, "9999-12-31"),
+    ] {
+        assert_eq!(date.to_string(), text);
+        assert_eq!(Date::parse(text)?, date);
+    }
+    let wrong = [
+        "",
+        "2026",
+        "2026-12",
+        "2026-12-",
+        "2026-1-2",
+        "2026-02-30",
+        "2026-13-01",
+        "0000-01-01",
+        "2026-12-23 ",
+        " 2026-12-23",
+        "2026/12/23",
+        "+026-12-23",
+        "2026-12-23T",
+        "이천이십육",
+    ];
+    for text in wrong {
+        assert!(
+            matches!(Date::parse(text), Err(Error::Invalid(_))),
+            "{text}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn date_anchors() -> Result<()> {
     let epoch = Date::new(1970, 1, 1)?;
     assert_eq!(epoch.to_days(), 0);

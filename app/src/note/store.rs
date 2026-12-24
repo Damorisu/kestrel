@@ -9,12 +9,14 @@ pub(super) enum Store {
     Demo { notes: Texts, trash: Texts },
 }
 
-const DEMO: [(&str, &str); 6] = [
+const DEMO: [(&str, &str); 8] = [
     ("노트/입력 사건 순서.md", include_str!("demo/order.md")),
     ("노트/조합 글자 표시.md", include_str!("demo/marked.md")),
     ("노트/검토 목록.md", include_str!("demo/review.md")),
     ("자료/용어.md", include_str!("demo/terms.md")),
     ("자료/표기 모음.md", include_str!("demo/marks.md")),
+    ("템플릿/데일리.md", include_str!("demo/daily.md")),
+    ("템플릿/회의.md", include_str!("demo/meeting.md")),
     ("시작.md", include_str!("demo/start.md")),
 ];
 
@@ -133,6 +135,13 @@ impl Store {
     pub(super) fn create_only(&mut self, folder: &str, title: &str) -> Result<String> {
         match self {
             Self::Folder(vault) => vault.create_only(folder, title),
+            Self::Demo { notes, .. } => add(notes, folder, title, 1),
+        }
+    }
+
+    pub(super) fn create_in(&mut self, folder: &str, title: &str) -> Result<String> {
+        match self {
+            Self::Folder(vault) => vault.create_in(folder, title),
             Self::Demo { notes, .. } => add(notes, folder, title, 1),
         }
     }

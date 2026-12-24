@@ -1,6 +1,6 @@
 use super::commands::{
     CLOSE_TAB, DISCARD, NEW_NOTE, READ_OR_EDIT, REDO, RELOCATE, RENAME, RESTORE, SAVE_NOTE,
-    SWITCH_NOTE, UNDO, Usable,
+    SWITCH_NOTE, TEMPLATE, TODAY, UNDO, Usable,
 };
 use super::{Palette, START_TAB, START_TITLE, Shell, regions::Area};
 use super::{context::Goal, flow::Summary};
@@ -44,6 +44,7 @@ pub(super) fn reason(error: &Error) -> &'static str {
         Error::NotText => "UTF-8 글이 아니어서 열 수 없습니다",
         Error::Missing => "노트를 찾을 수 없습니다",
         Error::ReadOnly => "쓸 권한이 없어 바꾸지 못했습니다",
+        Error::Invalid("template") => "템플릿을 읽을 수 없습니다",
         Error::Invalid(_) => "쓸 수 없는 이름입니다",
         Error::Taken => "같은 이름의 파일이 이미 있습니다",
         Error::Stuck(_) => "링크를 고칠 수 없는 노트가 있어 그대로 두었습니다",
@@ -105,6 +106,7 @@ impl Shell {
             folder: !self.demo,
             vault: self.notes.is_some(),
             note: self.note().is_some(),
+            edit: self.note().is_some_and(|note| !note.reading),
             entry: self.chosen().is_some(),
         }
     }
@@ -294,6 +296,8 @@ impl Shell {
             RELOCATE => self.ask_folder(measure)?,
             DISCARD => self.discard(measure)?,
             RESTORE => self.ask_discarded(measure)?,
+            TODAY => self.open_today(measure)?,
+            TEMPLATE => self.ask_template(measure)?,
             CLOSE_TAB => {
                 if let Some(id) = self.note().map(|note| note.id) {
                     self.close_note(id, measure)?;
