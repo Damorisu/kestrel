@@ -64,8 +64,10 @@
 | crates/kestrel-sys/src/peer.rs | identity | 1 | 빌린 소켓과 서로 겹치지 않는 지역 u32 두 개를 호출 동안 유지하고 이 스레드만 쓴다. |
 | crates/kestrel-sys/src/peer.rs | identity | 2 | 빌린 소켓에 대해 지역 i32의 크기 4를 지역 u32에 넣고 두 변수의 독점 쓰기 주소를 호출 동안 제공한다. |
 | crates/kestrel-sys/src/peer.rs | identity | 3 | 지역 토큰은 정렬 4인 32바이트다. 호출마다 그 크기로 초기화한 별도 u32와 토큰을 호출 중 단독 보유한다. |
-| crates/kestrel-sys/src/lineage.rs | - | 1 | Darwin sysctl의 이름 개수는 u32, 바이트 길이는 usize이고 출력은 ABI 대조한 Kinfo 주소다. |
+| crates/kestrel-sys/src/lineage.rs | - | 1 | Darwin sysctl의 이름 개수는 u32, 바이트 길이는 usize이고 출력은 호출자가 가진 버퍼의 주소다. proc_pidpath의 버퍼 길이는 u32다. 둘 다 C 원형과 대조한다. |
 | crates/kestrel-sys/src/lineage.rs | proc_info | 1 | 지역 i32 배열 길이 4와 정렬 8인 648바이트 출력 및 그 크기를 담은 usize를 호출 동안 독점한다. 새 값은 null과 길이 0이다. |
+| crates/kestrel-sys/src/lineage.rs | program | 1 | 지역 4,096바이트 버퍼의 독점 주소와 그 길이를 호출 동안만 넘긴다. 돌려준 길이는 양수이고 버퍼 안일 때만 쓴다. |
+| crates/kestrel-sys/src/lineage.rs | arguments | 1 | 지역 i32 배열 길이 3과 1 MiB 버퍼 및 그 길이를 담은 usize를 호출 동안 독점한다. 새 값은 null과 길이 0이고, 돌려준 길이가 버퍼 안일 때만 읽는다. |
 | crates/kestrel-sys/src/apple/mod.rs | - | 1 | 풀 토큰은 불투명 포인터이며 retain은 살아 있는 객체와 동일한 비널 객체를 반환한다. 런타임 함수는 C-unwind ABI다. |
 | crates/kestrel-sys/src/apple/mod.rs | drop | 1 | 외부에 넘기지 않은 지역 풀의 토큰을 push한 스레드에서 역순으로 한 번만 pop한다. |
 | crates/kestrel-sys/src/apple/mod.rs | drop | 2 | Owned 하나가 갖는 +1을 같은 스레드에서 정확히 한 번 반납한다. |
@@ -132,11 +134,14 @@
 | crates/kestrel-sys/tests/main_queue.rs | exception | 9 | 풀 안에서 NSArray 클래스에 array를 보낸다. |
 | crates/kestrel-sys/tests/main_queue.rs | exception | 10 | 자식의 풀 안에서 비널 빈 배열에 범위 예외를 일으키고 복구하지 않는다. |
 | crates/kestrel-sys/tests/main_queue.rs | child | 1 | 자식의 메인 스레드에서 작업 예약 후 실행 루프를 구동한다. |
-| crates/kestrel-sys/src/apple/cf.rs | - | 1 | CoreFoundation의 CFRelease·CFRetain·CFString 함수 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/cf.rs | - | 1 | CoreFoundation의 사전 콜백·사전·CFRelease·CFRetain·CFString 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
 | crates/kestrel-sys/src/apple/cf.rs | release | 1 | 호출자가 유효한 비널 +1 소유권을 반납할 때만 호출한다. |
 | crates/kestrel-sys/src/apple/cf.rs | release | 2 | 호출자로부터 넘겨받은 유효한 비널 CF 객체의 +1을 한 번 반납한다. |
 | crates/kestrel-sys/src/apple/cf.rs | from_create | 1 | 호출자가 Create·Copy 결과인 NULL 또는 유효한 +1 소유 포인터만 넘긴다. |
 | crates/kestrel-sys/src/apple/cf.rs | drop | 1 | Cf가 소유한 비널 +1 핸들을 마지막 사용 뒤 해당 형의 해제 함수로 정확히 한 번 놓는다. |
+| crates/kestrel-sys/src/apple/cf.rs | dictionary | 1 | 호출자가 유효한 비널 CF 키와 값만 넘긴다. |
+| crates/kestrel-sys/src/apple/cf.rs | dictionary | 2 | 호출 동안 유효한 같은 길이의 키·값 배열과 표준 CF 사전 콜백 주소로 불변 CFDictionary를 생성한다. 콜백이 키와 값을 보유한다. |
+| crates/kestrel-sys/src/apple/cf.rs | dictionary | 3 | CFDictionaryCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
 | crates/kestrel-sys/src/apple/cf.rs | from_get | 1 | 호출자가 Get 결과인 NULL 또는 수명 동안 살아 있는 유효한 포인터만 넘긴다. |
 | crates/kestrel-sys/src/apple/cf.rs | retain | 1 | 살아 있는 빌린 비널 CF 객체에 +1 참조를 얻는다. |
 | crates/kestrel-sys/src/apple/cf.rs | retain | 2 | CFRetain이 돌려준 비널 +1 결과를 새 Cf 소유권으로 한 번 감싼다. |
@@ -206,6 +211,25 @@
 | crates/kestrel-sys/src/apple/draw.rs | drop | 1 | Canvas가 저장한 남은 클립 상태와 기준 상태를 생성 시 저장한 횟수만큼만 정확히 복원한다. |
 | crates/kestrel-sys/src/apple/draw.rs | srgb_color | 1 | u8 채널을 0.0~1.0으로 정규화한 네 유한 값으로 sRGB CGColor를 생성한다. |
 | crates/kestrel-sys/src/apple/draw.rs | srgb_color | 2 | CGColorCreateSRGB의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/code.rs | - | 1 | CoreFoundation의 CFData·CFDictionary·CFNumber·형 번호 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/code.rs | - | 2 | Security의 SecCode 함수와 전역 키 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/code.rs | copied | 1 | 성공(0)을 확인한 Copy 함수가 지역 포인터에 쓴 +1 결과만 비널 확인 뒤 Cf로 한 번 소유한다. |
+| crates/kestrel-sys/src/apple/code.rs | found | 1 | 대여 중인 서명 정보 사전에서 프레임워크 전역 키의 값 포인터만 조회한다. |
+| crates/kestrel-sys/src/apple/code.rs | found | 2 | Get 결과인 NULL 또는 사전이 보유한 포인터를 사전의 대여 수명으로 묶는다. |
+| crates/kestrel-sys/src/apple/code.rs | found | 3 | 살아 있는 비널 CF 객체의 형 번호만 읽는다. |
+| crates/kestrel-sys/src/apple/code.rs | read | 1 | 대여 중인 비널 SecCode와 기본 플래그, NULL 요구 조건으로 유효성만 묻는다. |
+| crates/kestrel-sys/src/apple/code.rs | read | 2 | 대여 중인 비널 SecCode와 지역 포인터 하나의 독점 주소를 호출 동안 넘긴다. |
+| crates/kestrel-sys/src/apple/code.rs | read | 3 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kSecCodeInfoUnique의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/code.rs | read | 4 | 형 번호를 확인한 살아 있는 CFData의 길이만 읽는다. |
+| crates/kestrel-sys/src/apple/code.rs | read | 5 | 길이가 정확히 20임을 확인한 CFData에서 같은 크기의 지역 배열로 복사한다. |
+| crates/kestrel-sys/src/apple/code.rs | read | 6 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kSecCodeInfoStatus의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/code.rs | read | 7 | 형 번호를 확인한 살아 있는 CFNumber를 SInt64 형으로 정렬된 지역 i64 하나에 쓴다. |
+| crates/kestrel-sys/src/apple/code.rs | own_code | 1 | 기본 플래그와 지역 포인터 하나의 독점 주소를 호출 동안 넘긴다. |
+| crates/kestrel-sys/src/apple/code.rs | code_of | 1 | 호출 동안 살아 있는 32바이트 벡터의 주소와 길이로 새 CFData를 복사 생성한다. |
+| crates/kestrel-sys/src/apple/code.rs | code_of | 2 | CFDataCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/code.rs | code_of | 3 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kSecGuestAttributeAudit의 포인터 값만 읽는다. |
+| crates/kestrel-sys/src/apple/code.rs | code_of | 4 | 연결된 프레임워크의 비널 전역 키와 살아 있는 CFData 하나만 사전에 넘긴다. |
+| crates/kestrel-sys/src/apple/code.rs | code_of | 5 | NULL 호스트와 살아 있는 속성 사전, 지역 포인터 하나의 독점 주소를 호출 동안 넘긴다. |
 | crates/kestrel-sys/src/apple/png.rs | - | 1 | CoreFoundation의 가변 CFData 생성·조회 함수 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
 | crates/kestrel-sys/src/apple/png.rs | - | 2 | CoreGraphics의 CGBitmapContextCreateImage·CGImageRelease 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
 | crates/kestrel-sys/src/apple/png.rs | - | 3 | ImageIO의 CGImageDestination 생성·추가·확정 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
@@ -244,7 +268,7 @@
 | crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 11 | 살아 있는 CGImage의 세로 화소 수를 조회한다. |
 | crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 12 | 단독 소유한 미반전 시험 Bitmap 문맥에 일치하는 크기의 살아 있는 CGImage를 그린다. |
 | crates/kestrel-sys/src/apple/png/tests.rs | copy_bytes | 1 | 시험용 FakePng의 copy_bytes 구현은 안전한 슬라이스 복사만 수행하며 포인터 일치만 확인한다. |
-| crates/kestrel-sys/src/apple/text.rs | - | 1 | CoreFoundation의 불리언·사전 콜백·사전·속성 문자열 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/text.rs | - | 1 | CoreFoundation의 불리언·속성 문자열 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
 | crates/kestrel-sys/src/apple/text.rs | - | 2 | CoreText의 글꼴·조판·줄 함수와 속성 키 심볼 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
 | crates/kestrel-sys/src/apple/text.rs | metrics | 1 | 살아 있는 소유 CTFont의 비널 포인터로 상승 지표를 읽기만 한다. |
 | crates/kestrel-sys/src/apple/text.rs | metrics | 2 | 살아 있는 소유 CTFont의 비널 포인터로 하강 지표를 읽기만 한다. |
@@ -266,14 +290,12 @@
 | crates/kestrel-sys/src/apple/text.rs | create_attributes | 1 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kCTFontAttributeName의 포인터 값만 읽는다. |
 | crates/kestrel-sys/src/apple/text.rs | create_attributes | 2 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kCTForegroundColorFromContextAttributeName의 포인터 값만 읽는다. |
 | crates/kestrel-sys/src/apple/text.rs | create_attributes | 3 | 프레임워크가 제공하는 불변 전역 CFBooleanRef 심볼 kCFBooleanTrue의 포인터 값만 읽는다. |
-| crates/kestrel-sys/src/apple/text.rs | create_attributes | 4 | 호출 동안 유효한 길이 2의 비널 CF 키·값 배열과 표준 CF 사전 콜백 주소로 불변 CFDictionary를 생성한다. |
-| crates/kestrel-sys/src/apple/text.rs | create_attributes | 5 | CFDictionaryCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/text.rs | create_attributes | 4 | 비널을 확인한 프레임워크 키 둘과 살아 있는 CTFont·kCFBooleanTrue 값만 사전에 넘긴다. 사전이 값을 따로 보유한다. |
 | crates/kestrel-sys/src/apple/text.rs | new | 5 | 호출 동안 살아 있는 비널 CFString과 비널 CFDictionary로 불변 CFAttributedString을 생성한다. |
 | crates/kestrel-sys/src/apple/text.rs | new | 6 | CFAttributedStringCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
 | crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 1 | 프레임워크가 제공하는 불변 전역 CFStringRef 심볼 kCTTypesetterOptionAllowUnboundedLayout의 포인터 값만 읽는다. |
 | crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 2 | 프레임워크가 제공하는 불변 전역 CFBooleanRef 심볼 kCFBooleanFalse의 포인터 값만 읽는다. |
-| crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 3 | 호출 동안 유효한 길이 1의 비널 CF 키·값 배열과 표준 CF 사전 콜백 주소로 조판 옵션 CFDictionary를 생성한다. |
-| crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 4 | CFDictionaryCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
+| crates/kestrel-sys/src/apple/text.rs | create_typesetter_options | 3 | 비널을 확인한 프레임워크 키 하나와 kCFBooleanFalse 값만 사전에 넘긴다. |
 | crates/kestrel-sys/src/apple/text.rs | new | 7 | 호출 동안 살아 있는 비널 CFAttributedString과 무제한 배치 비활성 옵션 사전으로 CTTypesetter를 생성한다. |
 | crates/kestrel-sys/src/apple/text.rs | new | 8 | CTTypesetterCreateWithAttributedStringAndOptions의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
 | crates/kestrel-sys/src/apple/text.rs | new | 9 | 호출 동안 살아 있는 비널 CTTypesetter와 문자열 전체 UTF-16 범위(0..len)로 CTLine을 생성한다. |

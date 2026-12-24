@@ -167,7 +167,9 @@ fn the_search_tab_opens_once_and_closes_with_its_vault() {
     assert_eq!(shown(&shell, Area::Tabs), "시작");
     command(&mut shell, SEARCH_NOTES);
     assert!(shown(&shell, Area::Found).contains("tag:회의"));
-    shell.folder(folder.0.clone(), &Fixed).unwrap();
+    shell
+        .folder(Binding::OPEN_FOLDER, folder.0.clone(), &Fixed)
+        .unwrap();
     assert_eq!(shown(&shell, Area::Tabs), "시작");
     let mut empty = Shell::new(false).unwrap();
     show(&empty, 960.0, 600.0);

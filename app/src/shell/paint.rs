@@ -120,16 +120,21 @@ impl Shell {
         }
         p.rule(area(Area::Toolbar), area(Area::Toolbar).bottom() - 1.0)?;
         p.rule(area(Area::Status), area(Area::Status).y())?;
-        let title: &[_] = if self.demo {
-            &[
+        let title = if self.demo {
+            vec![
                 ("솔개", Face::Emphasis, Role::Text),
                 ("연습 공간", Face::System, Role::Text),
                 ("sample", Face::Mono, Role::Muted),
             ]
+        } else if let Some(project) = self.projects.current() {
+            let branch = project.spaces.first().and_then(|one| one.branch.as_deref());
+            let name = (&*project.name, Face::Emphasis, Role::Text);
+            let branch = branch.map(|branch| (branch, Face::Mono, Role::Muted));
+            [name].into_iter().chain(branch).collect()
         } else {
-            &[("프로젝트 없음", Face::System, Role::Muted)]
+            vec![("프로젝트 없음", Face::System, Role::Muted)]
         };
-        p.inline(area(Area::Title), title)?;
+        p.inline(area(Area::Title), &title)?;
         p.widget(&self.sidebar_button, area(Area::SidebarButton))?;
         p.widget(&self.palette_button, area(Area::PaletteButton))?;
         p.widget(&self.context_button, area(Area::ContextButton))?;
@@ -201,7 +206,7 @@ impl Shell {
             };
             format!("노트 {}개{looking}", notes.count())
         });
-        let states = ["데모".to_owned(), "데몬 연결 안 됨".to_owned()];
+        let states = ["데모".to_owned(), self.projects.tie().to_owned()];
         let states = states.into_iter().skip(usize::from(!self.demo));
         let mut x = area.x();
         for text in &states.chain(notes).collect::<Vec<_>>() {

@@ -55,7 +55,7 @@ pub trait Client {
     fn tick(&mut self, _: &dyn Measure) -> Result<bool> {
         Ok(false)
     }
-    fn folder(&mut self, _: PathBuf, _: &dyn Measure) -> Result<()> {
+    fn folder(&mut self, _: u16, _: PathBuf, _: &dyn Measure) -> Result<()> {
         Ok(())
     }
     fn placement(&self) -> Option<String> {
@@ -570,11 +570,16 @@ impl<H: Host> Controller<H> {
         self.arm(main);
     }
     fn perform(self: &Rc<Self>, main: &H::Token, id: u16) -> Result<()> {
-        if id == Binding::OPEN_FOLDER {
+        let panel = match id {
+            Binding::OPEN_FOLDER => Some("볼트 열기"),
+            Binding::OPEN_PROJECT => Some("프로젝트 열기"),
+            _ => None,
+        };
+        if let Some(prompt) = panel {
             if self.active().is_none() {
                 return Ok(());
             }
-            let Some(path) = self.host.choose_folder(main, "볼트 열기")? else {
+            let Some(path) = self.host.choose_folder(main, prompt)? else {
                 return Ok(());
             };
             let Some((win, client)) = self.active() else {
@@ -585,7 +590,7 @@ impl<H: Host> Controller<H> {
                 let Ok(mut client) = client.try_borrow_mut() else {
                     return Ok(());
                 };
-                client.folder(path, &self.measure)
+                client.folder(id, path, &self.measure)
             };
             result?;
             self.return_to_place(main);

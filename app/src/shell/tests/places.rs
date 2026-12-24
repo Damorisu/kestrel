@@ -213,7 +213,9 @@ fn nothing_else_happens_until_a_move_is_done() {
         assert!(!shell.event(Event::Edit(ignored), &Fixed).unwrap());
     }
     command(&mut shell, NEW_NOTE);
-    shell.folder(other.0.clone(), &Fixed).unwrap();
+    shell
+        .folder(Binding::OPEN_FOLDER, other.0.clone(), &Fixed)
+        .unwrap();
     send(&mut shell, Event::Focus(false));
     send(&mut shell, Event::Focus(true));
     let off = shell.bindings().into_iter().filter(|b| !b.enabled);

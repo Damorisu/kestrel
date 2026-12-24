@@ -19,6 +19,16 @@ const EMPTY_BYTE: u8 = 0;
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
+    static kCFTypeDictionaryKeyCallBacks: u8;
+    static kCFTypeDictionaryValueCallBacks: u8;
+    fn CFDictionaryCreate(
+        allocator: CfRaw,
+        keys: *const CfRaw,
+        values: *const CfRaw,
+        num_values: CFIndex,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> CfRaw;
     fn CFRelease(cf: CfNonNull);
     #[cfg(test)]
     fn CFRetain(cf: CfNonNull) -> CfRaw;
@@ -72,7 +82,33 @@ impl<T: CfType> Drop for Cf<T> {
     }
 }
 
+pub(super) enum CfDictionaryTag {}
+impl CfType for CfDictionaryTag {}
+
+pub(super) unsafe fn dictionary<const N: usize>(
+    pairs: [(CfRaw, CfRaw); N],
+) -> Result<Cf<CfDictionaryTag>> {
+    let (keys, values) = (pairs.map(|(key, _)| key), pairs.map(|(_, value)| value));
+    let key_callbacks = ptr::addr_of!(kCFTypeDictionaryKeyCallBacks).cast();
+    let value_callbacks = ptr::addr_of!(kCFTypeDictionaryValueCallBacks).cast();
+    let raw = unsafe {
+        CFDictionaryCreate(
+            ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            N as CFIndex,
+            key_callbacks,
+            value_callbacks,
+        )
+    };
+    unsafe { Cf::from_create(raw, "CFDictionaryCreate") }
+}
+
 impl<T: CfType> CfRef<'_, T> {
+    pub(super) fn as_ptr(&self) -> CfNonNull {
+        self.0
+    }
+
     pub(super) unsafe fn from_get(raw: CfRaw, call: &'static str) -> Result<Self> {
         let ptr = NonNull::new(raw.cast_mut()).ok_or(Error::Framework(call))?;
         Ok(Self(ptr, PhantomData))

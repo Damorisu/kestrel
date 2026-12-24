@@ -62,6 +62,7 @@ pub type Handle = *mut std::ffi::c_void;
 pub const POSIX_SPAWN_SETPGROUP: i16 = 2;
 pub const POSIX_SPAWN_SETSIGDEF: i16 = 4;
 pub const POSIX_SPAWN_SETSIGMASK: i16 = 8;
+pub const POSIX_SPAWN_SETSID: i16 = 1024;
 pub const POSIX_SPAWN_CLOEXEC_DEFAULT: i16 = 16384;
 pub const F_DUPFD_CLOEXEC: i32 = 67;
 pub const WNOHANG: i32 = 1;
@@ -108,13 +109,21 @@ pub struct SigAction {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AuditToken([u32; 8]);
+impl AuditToken {
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.iter().flat_map(|word| word.to_ne_bytes()).collect()
+    }
+}
 pub type Kinfo = Buffer<648>;
 pub const START_SEC: usize = 0;
 pub const START_USEC: usize = 8;
 pub const PID: usize = 40;
 pub const PPID: usize = 560;
+pub const CRED_UID: usize = 420;
+pub const TDEV: usize = 572;
+pub const NODEV: i32 = -1;
 pub const SOL_LOCAL: i32 = 0;
 pub const LOCAL_PEERPID: i32 = 2;
 pub const LOCAL_PEERTOKEN: i32 = 6;
@@ -126,3 +135,6 @@ pub const EWOULDBLOCK: i32 = 35;
 pub const CTL_KERN: i32 = 1;
 pub const KERN_PROC: i32 = 14;
 pub const KERN_PROC_PID: i32 = 1;
+pub const KERN_PROCARGS2: i32 = 49;
+pub const PROGRAM_BYTES: usize = 4096;
+pub const ARGUMENT_BYTES: usize = 1 << 20;

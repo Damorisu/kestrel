@@ -23,6 +23,7 @@ impl Binding {
     pub const CUT: u16 = u16::MAX - 6;
     pub const PASTE: u16 = u16::MAX - 7;
     pub const OPEN_FOLDER: u16 = u16::MAX - 8;
+    pub const OPEN_PROJECT: u16 = u16::MAX - 9;
 
     const fn action(&self) -> MenuAction {
         match self.id {

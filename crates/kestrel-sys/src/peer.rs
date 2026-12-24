@@ -1,4 +1,5 @@
-use crate::{Error, Result, abi::*, retry};
+pub use crate::apple::{Code, own_code};
+use crate::{Error, Result, abi::*, apple::code_of, fs::geteuid, retry};
 use std::{
     ffi::c_void,
     os::fd::{AsRawFd, BorrowedFd},
@@ -19,6 +20,16 @@ pub struct Peer {
     pub gid: u32,
     pub pid: i32,
     pub pid_version: i32,
+    token: AuditToken,
+}
+
+impl Peer {
+    pub fn is_same_user(&self) -> bool {
+        self.uid == geteuid()
+    }
+    pub fn code(&self) -> Result<Code> {
+        code_of(&self.token)
+    }
 }
 
 pub fn identity(sock: BorrowedFd<'_>) -> Result<Peer> {
@@ -62,6 +73,7 @@ pub fn identity(sock: BorrowedFd<'_>) -> Result<Peer> {
         gid,
         pid,
         pid_version: audit_token_to_pidversion(token),
+        token,
     })
 }
 

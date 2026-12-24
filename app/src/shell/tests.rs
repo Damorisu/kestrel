@@ -8,6 +8,7 @@ mod daily;
 mod find;
 mod notes;
 mod places;
+mod projects;
 mod speed;
 
 fn size(w: f64, h: f64) -> Size {
@@ -293,12 +294,12 @@ fn shortcuts_are_unique_and_unfinished_commands_stay_off() {
         off.map(|b| b.key).collect()
     };
     let nothing_open = [
-        "o", "t", "s", "", "", "", "w", "z", "z", "a", "c", "x", "v", "", "e",
+        "o", "o", "", "t", "s", "", "", "", "w", "z", "z", "a", "c", "x", "v", "", "e",
     ];
     assert_eq!(off(&shell), nothing_open);
     let mut shell = shell;
     shell.present(View::Edit, &Fixed).unwrap();
-    assert_eq!(off(&shell), ["o", "t", "z", "z"]);
+    assert_eq!(off(&shell), ["o", "o", "", "t", "z", "z"]);
     let empty = Shell::new(false).unwrap();
     assert!(
         ["n", "d", "p", "f", "3"]

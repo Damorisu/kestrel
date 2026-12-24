@@ -1,10 +1,10 @@
 use super::{
     AffineTransform, CF_NOT_FOUND, CFIndex, CFRange, CGFloat, Point,
-    cf::{Cf, CfNonNull, CfRaw, CfString, CfType},
+    cf::{Cf, CfDictionaryTag, CfNonNull, CfRaw, CfString, CfType, dictionary},
     draw::normalize_zero,
 };
 use crate::{Error, Result};
-use std::{ffi::c_void, ptr};
+use std::ptr;
 
 pub(super) type CtFontUiFontType = u32;
 
@@ -27,16 +27,6 @@ const SLANT: AffineTransform = AffineTransform {
 unsafe extern "C" {
     static kCFBooleanTrue: CfRaw;
     static kCFBooleanFalse: CfRaw;
-    static kCFTypeDictionaryKeyCallBacks: u8;
-    static kCFTypeDictionaryValueCallBacks: u8;
-    fn CFDictionaryCreate(
-        allocator: CfRaw,
-        keys: *const CfRaw,
-        values: *const CfRaw,
-        num_values: CFIndex,
-        key_callbacks: *const c_void,
-        value_callbacks: *const c_void,
-    ) -> CfRaw;
     fn CFAttributedStringCreate(alloc: CfRaw, string: CfNonNull, attributes: CfNonNull) -> CfRaw;
 }
 
@@ -78,9 +68,6 @@ unsafe extern "C" {
     fn CTLineGetStringIndexForPosition(line: CfNonNull, position: Point) -> CFIndex;
     pub(super) fn CTLineDraw(line: CfNonNull, context: CfNonNull);
 }
-
-enum CfDictionaryTag {}
-impl CfType for CfDictionaryTag {}
 
 enum CfAttributedStringTag {}
 impl CfType for CfAttributedStringTag {}
@@ -290,21 +277,8 @@ fn create_attributes(font: &Font) -> Result<Cf<CfDictionaryTag>> {
     if cf_true.is_null() {
         return Err(Error::Framework("kCFBooleanTrue"));
     }
-    let keys = [font_key, color_key];
-    let values = [font.0.as_ptr().as_ptr().cast_const(), cf_true];
-    let key_callbacks = ptr::addr_of!(kCFTypeDictionaryKeyCallBacks).cast();
-    let value_callbacks = ptr::addr_of!(kCFTypeDictionaryValueCallBacks).cast();
-    let raw = unsafe {
-        CFDictionaryCreate(
-            ptr::null(),
-            keys.as_ptr(),
-            values.as_ptr(),
-            2,
-            key_callbacks,
-            value_callbacks,
-        )
-    };
-    unsafe { Cf::<CfDictionaryTag>::from_create(raw, "CFDictionaryCreate") }
+    let font = font.0.as_ptr().as_ptr().cast_const();
+    unsafe { dictionary([(font_key, font), (color_key, cf_true)]) }
 }
 
 fn create_typesetter_options() -> Result<Cf<CfDictionaryTag>> {
@@ -316,21 +290,7 @@ fn create_typesetter_options() -> Result<Cf<CfDictionaryTag>> {
     if cf_false.is_null() {
         return Err(Error::Framework("kCFBooleanFalse"));
     }
-    let keys = [unbounded_key];
-    let values = [cf_false];
-    let key_callbacks = ptr::addr_of!(kCFTypeDictionaryKeyCallBacks).cast();
-    let value_callbacks = ptr::addr_of!(kCFTypeDictionaryValueCallBacks).cast();
-    let raw = unsafe {
-        CFDictionaryCreate(
-            ptr::null(),
-            keys.as_ptr(),
-            values.as_ptr(),
-            1,
-            key_callbacks,
-            value_callbacks,
-        )
-    };
-    unsafe { Cf::<CfDictionaryTag>::from_create(raw, "CFDictionaryCreate") }
+    unsafe { dictionary([(unbounded_key, cf_false)]) }
 }
 
 fn validate_pt(pt: CGFloat) -> Result<CGFloat> {

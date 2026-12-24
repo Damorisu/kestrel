@@ -23,6 +23,7 @@ pub(super) const DISCARD: u16 = 19;
 pub(super) const RESTORE: u16 = 20;
 pub(super) const TODAY: u16 = 21;
 pub(super) const TEMPLATE: u16 = 22;
+pub(super) const DROP_PROJECT: u16 = 23;
 
 const OWN_IDS: u16 = 1000;
 
@@ -69,12 +70,14 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 31] = [
+const BINDINGS: [Binding; 33] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
     key(TODAY, FILE, "오늘 노트", "d"),
     key(Binding::OPEN_FOLDER, FILE, "볼트 열기…", "o"),
+    shifted(Binding::OPEN_PROJECT, FILE, "프로젝트 열기…", "o"),
+    keyless(DROP_PROJECT, FILE, "프로젝트 빼기"),
     key(SWITCH_NOTE, FILE, "빠른 전환", "p"),
     keyless(FIND_TAG, FILE, "태그로 찾기"),
     later(NEW_AGENT, FILE, "새 에이전트", "t"),
@@ -115,6 +118,9 @@ pub(super) struct Usable {
     pub(super) tab: bool,
     pub(super) edit: bool,
     pub(super) entry: bool,
+    pub(super) name: bool,
+    pub(super) link: bool,
+    pub(super) project: bool,
 }
 
 pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
@@ -126,7 +132,10 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             SHOW_FLOW => usable.flow,
             Binding::OPEN_FOLDER => usable.folder,
             NEW_NOTE | TODAY | SWITCH_NOTE | FIND_TAG | SEARCH_NOTES | RESTORE => usable.vault,
-            RENAME | RELOCATE | DISCARD => usable.entry,
+            RENAME => usable.name,
+            RELOCATE | DISCARD => usable.entry,
+            Binding::OPEN_PROJECT => usable.link,
+            DROP_PROJECT => usable.project,
             SAVE_NOTE | READ_OR_EDIT => usable.note,
             CLOSE_TAB => usable.tab,
             TEMPLATE => usable.edit,
@@ -158,7 +167,8 @@ pub(super) fn hint(id: u16) -> Option<(String, &'static str)> {
 pub(super) fn palette_rows(usable: Usable) -> Vec<Row> {
     let listed = |b: &&Binding| match b.id {
         UNDO | REDO | OPEN_PALETTE => false,
-        id => id < OWN_IDS || id == Binding::OPEN_FOLDER,
+        Binding::OPEN_FOLDER | Binding::OPEN_PROJECT => true,
+        id => id < OWN_IDS,
     };
     let row = |b: &Binding| Row {
         id: Id(u64::from(b.id)),

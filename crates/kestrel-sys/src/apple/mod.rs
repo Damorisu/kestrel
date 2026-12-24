@@ -98,6 +98,10 @@ impl<T> Drop for Owned<T> {
 mod cf;
 pub use cf::CfString;
 
+mod code;
+pub(crate) use code::code_of;
+pub use code::{Code, own_code};
+
 mod draw;
 pub use draw::{Bitmap, Canvas, Rgba};
 mod png;

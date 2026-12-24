@@ -322,6 +322,7 @@ impl Client for NoteClient {
         vec![
             binding(Binding::PASTE, "편집", "붙여넣기", "v"),
             binding(Binding::OPEN_FOLDER, "파일", "볼트 열기", "o"),
+            binding(Binding::OPEN_PROJECT, "파일", "프로젝트 열기", "p"),
             binding(RUN, "보기", "실행", "k"),
         ]
     }
@@ -366,8 +367,13 @@ impl Client for NoteClient {
         result
     }
 
-    fn folder(&mut self, path: PathBuf, _: &dyn Measure) -> Result<()> {
-        self.record(format!("folder:{}", path.display()));
+    fn folder(&mut self, id: u16, path: PathBuf, _: &dyn Measure) -> Result<()> {
+        let what = if id == Binding::OPEN_PROJECT {
+            "project"
+        } else {
+            "folder"
+        };
+        self.record(format!("{what}:{}", path.display()));
         if self.fail_folder {
             return Err(Error::Invalid("vault"));
         }
@@ -629,6 +635,47 @@ fn open_folder_allows_reentry_and_handles_cancel_failure_and_termination() {
         .unwrap();
         assert_eq!(*term_log.borrow(), ["closing", "drop"]);
     }
+}
+
+#[test]
+fn each_kind_of_folder_is_asked_for_by_its_own_name() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let client = NoteClient::new(Rc::clone(&log));
+    let asked = Rc::clone(&log);
+    let host = FakeHost::new(move |m, c| {
+        c.launched(m);
+        for id in [Binding::OPEN_PROJECT, Binding::OPEN_FOLDER] {
+            let asked = Rc::clone(&asked);
+            c.host.0.borrow_mut().folder_hook = Some(Box::new(move |_, prompt, _| {
+                asked.borrow_mut().push(prompt.to_owned());
+                Ok(Some(PathBuf::from("/tmp/a")))
+            }));
+            c.command(m, id);
+        }
+        Ok(())
+    });
+    let options = WindowOptions {
+        initial: size(320.0, 240.0),
+        min: size(200.0, 200.0),
+        dark: None,
+    };
+    run_with(host, options, Box::new(client)).unwrap();
+    let log = log.borrow();
+    let log: Vec<_> = log
+        .iter()
+        .filter(|line| !line.starts_with("frame"))
+        .collect();
+    assert_eq!(
+        log,
+        [
+            "프로젝트 열기",
+            "project:/tmp/a",
+            "볼트 열기",
+            "folder:/tmp/a",
+            "closing",
+            "drop"
+        ]
+    );
 }
 
 #[test]

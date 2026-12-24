@@ -67,7 +67,7 @@
 
 - Client에 더하는 메서드는 `bindings(&self) -> Vec<Binding>`(기본 빈 목록), `command(&mut self, u16, &dyn Measure) -> Result<()>`(기본 아무것도 하지 않음), `copied(&self) -> Option<String>`(기본은 편집 중인 글의 선택, 선택이 비면 None)다. Binding은 명령 번호·메뉴·제목·키·수정 키·활성 여부다. `app.md`의 표에서 메뉴와 키를 함께 만든다.
 - 앱을 시작할 때 Binding 목록으로 메뉴를 한 번 만든다. 키와 수정 키가 같은 항목이 둘이면 Invalid다. Shift는 수정 키로 적는다. 키 조합은 AppKit이 keyDown 전에 메뉴에서 처리하므로 창은 keyDown에서 다시 찾지 않는다. Caps Lock은 AppKit이 비교에서 뺀다.
-- 종료·숨기기·최소화·닫기·전체 선택·복사·잘라내기·붙여넣기·폴더 열기(`OPEN_FOLDER`)의 번호는 `Binding::QUIT` 등으로 정해 둔다. 앞의 넷은 AppKit이 처리하고 뒤의 다섯은 창이 처리한다. 나머지 번호는 Client::command로 한 번 보낸다. 활성 여부는 메뉴를 열거나 키를 누를 때마다 bindings에서 다시 읽고, 등록하지 않았거나 비활성인 번호는 실행하지 않는다. `OPEN_FOLDER`는 대여를 푼 채 `choose_folder(main, "볼트 열기")`를 불러 취소·종료를 무시하고 실패는 `rejected`, 선택 경로는 `folder` 뒤 다시 그린다.
+- 종료·숨기기·최소화·닫기·전체 선택·복사·잘라내기·붙여넣기·볼트 열기(`OPEN_FOLDER`)·프로젝트 열기(`OPEN_PROJECT`)의 번호는 `Binding::QUIT` 등으로 정해 둔다. 앞의 넷은 AppKit이 처리하고 뒤의 여섯은 창이 처리한다. 나머지 번호는 Client::command로 한 번 보낸다. 활성 여부는 메뉴를 열거나 키를 누를 때마다 bindings에서 다시 읽고, 등록하지 않았거나 비활성인 번호는 실행하지 않는다. `OPEN_FOLDER`와 `OPEN_PROJECT`는 대여를 푼 채 그 이름(‘볼트 열기’·‘프로젝트 열기’)으로 `choose_folder`를 불러 취소·종료를 무시하고 실패는 `rejected`, 선택 경로는 명령 번호와 함께 Client의 `folder(id, path, measure)`에 준 뒤 다시 그린다.
 - 명령을 실행하기 전에 조합을 확정한다. 명령이 실패하면 이유를 `rejected`로 알리고 다시 그린다.
 - 붙여넣기는 명령을 받았을 때만 평문을 읽는다. 4 MiB를 넘으면 Limit이고, 글이 없거나 변환 결과가 비면 아무것도 하지 않는다. 한 줄 편집기는 ui ㉒의 single_line으로 바꾼 글을, 여러 줄 편집기는 원문 그대로를 입력기 확정과 같은 길로 Insert 한 건으로 보낸다. 거부하면 상태를 유지하고 이유를 알린다.
 - 복사는 copied의 글을 그대로 쓴다. 잘라내기는 쓰기에 성공한 뒤에만 선택을 지운다. M2의 복사와 잘라내기는 사용자가 입력한 원문과 고정 명령 이름만 다룬다. 에이전트·노트에서 온 글의 비밀값은 M6부터 T-11에 따라 가린다. 입력 글은 진단에 남기지 않는다.

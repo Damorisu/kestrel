@@ -1,8 +1,9 @@
 use super::notes::{Outcome, reason};
 use super::{Palette, Shell, regions::Area};
 use crate::note::{Notes, is_entry, shorten};
+use kestrel_proto::clean_name;
 use kestrel_ui::{Edit, EditState, Field, Id, Measure, Result, Role, Row};
-use kestrel_vault::{Entry, Kind, Moved, clean_title, join, split};
+use kestrel_vault::{Entry, Error, Kind, Moved, clean_title, join, split};
 use std::time::Duration;
 
 const QUICK: Duration = Duration::from_millis(150);
@@ -62,10 +63,23 @@ impl Shell {
         self.notes.as_ref().is_some_and(Notes::is_moving)
     }
 
+    pub(super) fn chosen_project(&self) -> Option<Id> {
+        let row = self.tree.selected().filter(|_| self.focus == Area::Tree);
+        row.filter(|id| self.projects.at(*id).is_some())
+    }
+
     pub(super) fn chosen(&self) -> Option<Id> {
+        if self.chosen_project().is_some() {
+            return None;
+        }
         let row = self.tree.selected().filter(|_| self.focus == Area::Tree);
         let row = row.filter(|id| is_entry(*id));
         row.or_else(|| self.note().map(|note| note.id))
+    }
+
+    fn name_of(&self, id: Id) -> Option<&str> {
+        let project = self.projects.at(id).map(|project| &*project.name);
+        project.or_else(|| self.entry(id).map(|entry| &*entry.title))
     }
 
     fn entry(&self, id: Id) -> Option<&Entry> {
@@ -97,12 +111,15 @@ impl Shell {
     }
 
     fn naming(&self, id: Id, title: &str) -> Row {
-        let same = self.entry(id).is_some_and(|entry| entry.title == title);
-        let usable = self.notes.as_ref().map(|notes| notes.can_name(id, title));
+        let usable = match (self.projects.at(id), &self.notes) {
+            (Some(_), _) => clean_name(title).map(drop).ok_or(Error::Invalid("name")),
+            (None, Some(notes)) => notes.can_name(id, title),
+            (None, None) => Ok(()),
+        };
         let refused = match usable {
             _ if title.is_empty() => "새 이름을 적으세요",
-            _ if same => "지금 이름과 같습니다",
-            Some(Err(error)) => reason(&error),
+            _ if self.name_of(id) == Some(title) => "지금 이름과 같습니다",
+            Err(error) => reason(&error),
             _ => return row(NEW, format!("‘{}’ 이름으로 바꾸기", shorten(title)), true),
         };
         row(NEW, refused, false)
@@ -126,11 +143,11 @@ impl Shell {
     }
 
     pub(super) fn ask_name(&mut self, measure: &dyn Measure) -> Outcome<()> {
-        let Some(id) = self.chosen() else {
+        let Some(id) = self.chosen_project().or_else(|| self.chosen()) else {
             return Ok(());
         };
-        let title = self.entry(id).map(|entry| entry.title.clone());
-        let mut state = EditState::new(&title.unwrap_or_default()).unwrap_or_default();
+        let title = self.name_of(id).unwrap_or_default();
+        let mut state = EditState::new(title).unwrap_or_default();
         state.apply(Edit::SelectAll)?;
         let mut palette = Palette::new(Vec::new(), "")?;
         palette.field = Field::new(Area::Field.id(), state).with_hint("새 이름")?;
@@ -177,6 +194,10 @@ impl Shell {
 
     pub(super) fn put(&mut self, place: Place, measure: &dyn Measure) -> Result<()> {
         let outcome = match place {
+            Place::Named(id, title) if self.projects.at(id).is_some() => {
+                self.projects.rename(id, title);
+                Ok(())
+            }
             Place::Named(id, title) => self.relocate(id, |path| join(split(path).0, &title)),
             Place::Within(id, chosen, written) => {
                 let folder = match chosen {

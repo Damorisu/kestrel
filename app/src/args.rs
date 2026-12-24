@@ -1,4 +1,5 @@
 use crate::Error;
+use crate::cli::Command;
 use kestrel_macos::{MAX_PNG_PIXELS, MAX_PNG_SIDE, MIN_PNG_SIDE};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
@@ -50,6 +51,7 @@ pub(crate) struct RenderSpec {
 pub(crate) enum Options {
     Help,
     Version,
+    Command(Command),
     Window(WindowSpec),
     Render(RenderSpec),
 }
@@ -62,6 +64,9 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options, Error> {
         if only == "--version" {
             return Ok(Options::Version);
         }
+    }
+    if let Some(command) = parse_command(args) {
+        return Ok(Options::Command(command));
     }
 
     let mut render: Option<OsString> = None;
@@ -123,6 +128,18 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options, Error> {
             Ok(Options::Window(WindowSpec { demo, view, theme }))
         }
     }
+}
+
+fn parse_command(args: &[OsString]) -> Option<Command> {
+    let (word, rest) = args.split_first()?;
+    Some(match (word.to_str()?, rest) {
+        ("daemon", []) => Command::Daemon,
+        ("status", []) => Command::Status,
+        ("stop", []) => Command::Stop,
+        ("projects", []) => Command::Projects,
+        ("add", [folder]) if !folder.is_empty() => Command::Add(folder.clone()),
+        _ => return None,
+    })
 }
 
 fn next_value<'a>(iter: &mut std::slice::Iter<'a, OsString>) -> Result<&'a OsStr, Error> {
@@ -254,6 +271,32 @@ mod tests {
             &["--version", "--demo"][..],
             &["--render", "out.png", "--help"][..],
             &["--help", "--help"][..],
+        ] {
+            assert!(matches!(parse(&args(bad)), Err(Error::Usage(_))), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_command_stands_alone_as_the_first_word() {
+        for (list, command) in [
+            (&["daemon"][..], Command::Daemon),
+            (&["status"][..], Command::Status),
+            (&["stop"][..], Command::Stop),
+            (&["projects"][..], Command::Projects),
+            (&["add", "."][..], Command::Add(".".into())),
+            (&["add", "--demo"][..], Command::Add("--demo".into())),
+        ] {
+            assert_eq!(parse(&args(list)), Ok(Options::Command(command)));
+        }
+        for bad in [
+            &["daemon", "status"][..],
+            &["status", "--demo"][..],
+            &["--demo", "status"][..],
+            &["add"][..],
+            &["add", ""][..],
+            &["add", "a", "b"][..],
+            &["Status"][..],
+            &["remove", "a"][..],
         ] {
             assert!(matches!(parse(&args(bad)), Err(Error::Usage(_))), "{bad:?}");
         }

@@ -48,16 +48,19 @@ fn check(call: &'static str, mut op: impl FnMut() -> i32) -> Result<()> {
 }
 struct Attributes(Handle);
 impl Attributes {
-    fn configured() -> Result<Self> {
+    fn configured(session: bool) -> Result<Self> {
         let mut handle = ptr::null_mut();
         check("posix_spawnattr_init", || unsafe {
             posix_spawnattr_init(&mut handle)
         })?;
         let mut attr = Self(handle);
-        let flags = POSIX_SPAWN_CLOEXEC_DEFAULT
-            | POSIX_SPAWN_SETPGROUP
-            | POSIX_SPAWN_SETSIGMASK
-            | POSIX_SPAWN_SETSIGDEF;
+        let group = if session {
+            POSIX_SPAWN_SETSID
+        } else {
+            POSIX_SPAWN_SETPGROUP
+        };
+        let flags =
+            POSIX_SPAWN_CLOEXEC_DEFAULT | group | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
         let defaults = 0x7fff_ffffu32 & !(1 << (SIGKILL - 1)) & !(1 << (SIGSTOP - 1));
         check("posix_spawnattr_setflags", || unsafe {
             posix_spawnattr_setflags(&mut attr.0, flags)
@@ -111,7 +114,7 @@ impl Actions {
         })
     }
     pub(super) fn launch(&self, spawn: &Spawn) -> Result<i32> {
-        let attr = Attributes::configured()?;
+        let attr = Attributes::configured(spawn.session)?;
         let argv = pointers(std::iter::once(&spawn.program).chain(&spawn.args));
         let envp = pointers(spawn.env.values());
         let mut pid = 0;

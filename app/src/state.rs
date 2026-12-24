@@ -6,16 +6,20 @@ use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+pub(crate) const ROOT: &str = ".kestrel";
 const VAULT: &str = "vault";
 const UNSAVED: &str = "unsaved";
 const LAYOUTS: &str = "layouts";
 const MAX_PATH_BYTES: u64 = 1024;
 const MAX_LAYOUT_BYTES: u64 = 512;
 
+pub(crate) fn private(home: &Path, name: &str) -> Result<Dir, kestrel_sys::Error> {
+    let own = ensure_private_dir(&Dir::open(home)?, Path::new(ROOT))?;
+    ensure_private_dir(&own, Path::new(name))
+}
+
 fn folder(home: &Path) -> Option<Dir> {
-    let home = Dir::open(home).ok()?;
-    let own = ensure_private_dir(&home, Path::new(".kestrel")).ok()?;
-    ensure_private_dir(&own, Path::new("app")).ok()
+    private(home, "app").ok()
 }
 
 pub(crate) fn last_vault(home: &Path) -> Option<PathBuf> {
