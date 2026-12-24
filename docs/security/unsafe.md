@@ -254,10 +254,11 @@
 | crates/kestrel-sys/src/apple/text.rs | index | 1 | 살아 있는 소유 CTLine에 유한한 x 좌표로 만든 Point 값을 넘겨 UTF-16 인덱스만 조회한다. |
 | crates/kestrel-sys/src/apple/draw.rs | text | 1 | Canvas가 단독 가변 대여한 유효한 문맥에 글 그리기 전 그래픽 상태를 한 번 저장한다. |
 | crates/kestrel-sys/src/apple/draw.rs | text | 2 | 단독 가변 대여한 유효한 문맥에서 이전 경로를 비우고 새 경로 상태로 맞춘다. |
-| crates/kestrel-sys/src/apple/draw.rs | text | 3 | 단독 가변 대여한 유효한 문맥에 호출 동안 살아 있는 유효한 sRGB CGColor를 채움 색으로 설정한다. |
-| crates/kestrel-sys/src/apple/draw.rs | text | 4 | 단독 가변 대여한 유효한 문맥에 유한한 기준선 좌표로 만든 (1,0,0,-1,x,y) 글 행렬을 설정한다. |
-| crates/kestrel-sys/src/apple/draw.rs | text | 5 | 살아 있는 소유 CTLine과 단독 가변 대여한 유효한 문맥으로 줄을 그린다. |
-| crates/kestrel-sys/src/apple/draw.rs | text | 6 | 같은 호출에서 저장한 그래픽 상태를 예외나 조기 반환 없이 정확히 한 번 복원한다. |
+| crates/kestrel-sys/src/apple/draw.rs | text | 3 | 단독 가변 대여한 유효한 문맥에 유한하고 음수가 아닌 크기의 글 영역을 클립으로 적용하고 같은 호출에서 상태와 함께 되돌린다. |
+| crates/kestrel-sys/src/apple/draw.rs | text | 4 | 단독 가변 대여한 유효한 문맥에 호출 동안 살아 있는 유효한 sRGB CGColor를 채움 색으로 설정한다. |
+| crates/kestrel-sys/src/apple/draw.rs | text | 5 | 단독 가변 대여한 유효한 문맥에 유한한 기준선 좌표로 만든 (1,0,0,-1,x,y) 글 행렬을 설정한다. |
+| crates/kestrel-sys/src/apple/draw.rs | text | 6 | 살아 있는 소유 CTLine과 단독 가변 대여한 유효한 문맥으로 줄을 그린다. |
+| crates/kestrel-sys/src/apple/draw.rs | text | 7 | 같은 호출에서 저장한 그래픽 상태를 예외나 조기 반환 없이 정확히 한 번 복원한다. |
 | crates/kestrel-sys/src/apple/text.rs | new | 1 | 검증된 UI 글꼴 종류와 1~256pt 유한 크기 및 NULL 언어로 새 CTFont를 생성한다. |
 | crates/kestrel-sys/src/apple/text.rs | new | 2 | CTFontCreateUIFontForLanguage의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
 | crates/kestrel-sys/src/apple/text.rs | new | 3 | 방금 만든 살아 있는 CTFont에 정적 기울임 CGAffineTransform 주소와 NULL 속성을 넘겨 기울인 CTFont 복사본을 생성한다. |
@@ -326,6 +327,9 @@
 | crates/kestrel-sys/src/apple/app.rs | policy | 1 | arm64 NSInteger 인자와 void 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | policy | 2 | objc_msgSend를 SDK와 대조한 NSInteger 인자와 void 반환 형으로 변환한다. |
 | crates/kestrel-sys/src/apple/app.rs | policy | 3 | 뷰의 다시 그리기 정책 값 1을 전달한다. |
+| crates/kestrel-sys/src/apple/app.rs | invalidate | 1 | arm64 CGRect 인자와 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/app.rs | invalidate | 2 | objc_msgSend를 SDK와 대조한 CGRect 인자와 void 반환 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/app.rs | invalidate | 3 | 메인에서 살아 있는 창의 비널 뷰에 뷰 경계와의 교집합인 유한한 사각형만 값으로 넘긴다. |
 | crates/kestrel-sys/src/apple/app.rs | number | 1 | arm64 BOOL 인자와 객체 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app.rs | number | 2 | objc_msgSend를 SDK와 대조한 BOOL 인자와 객체 반환 형으로 변환한다. |
 | crates/kestrel-sys/src/apple/app.rs | number | 3 | NSNumber 클래스에 참을 넘기고 풀 안에서만 쓴다. |

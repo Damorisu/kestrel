@@ -101,6 +101,11 @@ fn policy(receiver: Id, redraw: isize) {
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(c"setLayerContentsRedrawPolicy:"), redraw) }
 }
+fn invalidate(receiver: Id, area: Rect) {
+    type Send = unsafe extern "C-unwind" fn(Id, Id, Rect) -> ();
+    let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
+    unsafe { send(receiver, selector(c"setNeedsDisplayInRect:"), area) }
+}
 fn number(receiver: Id, value: bool) -> Raw {
     type Send = unsafe extern "C-unwind" fn(Id, Id, bool) -> Raw;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
@@ -496,8 +501,12 @@ impl Window {
         });
         Ok(())
     }
-    pub fn redraw(&self, _: &Main) {
-        pool(|_| flag(self.view.0, c"setNeedsDisplay:", true))
+    pub fn redraw(&self, _: &Main, area: Rect) {
+        pool(|_| {
+            if let Some(area) = intersection(bounds(self.view.0), area) {
+                invalidate(self.view.0, area)
+            }
+        })
     }
 }
 pub(super) mod control;

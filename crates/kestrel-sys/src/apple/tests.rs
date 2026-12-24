@@ -680,6 +680,7 @@ if(check(class_getInstanceMethod([NSView class],sel_registerName("bounds")),"{CG
 if(check(class_getInstanceMethod([NSView class],sel_registerName("setClipsToBounds:")),"v20@0:8B16"))return __LINE__;
 if(check(class_getInstanceMethod([NSView class],sel_registerName("setWantsLayer:")),"v20@0:8B16"))return __LINE__;
 if(check(class_getInstanceMethod([NSView class],sel_registerName("setNeedsDisplay:")),"v20@0:8B16"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("setNeedsDisplayInRect:")),"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"))return __LINE__;
 if(check(class_getInstanceMethod([NSView class],sel_registerName("setLayerContentsRedrawPolicy:")),"v24@0:8q16"))return __LINE__;
 if(check(class_getInstanceMethod([NSView class],sel_registerName("display")),"v16@0:8"))return __LINE__;
 if(check(class_getClassMethod([NSGraphicsContext class],sel_registerName("currentContext")),"@16@0:8"))return __LINE__;

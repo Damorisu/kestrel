@@ -211,7 +211,7 @@ fn oversized_and_negative_radius_clamped_and_non_finite_rejected() {
 }
 
 #[test]
-fn clip_restore_empty_stack_rejection_and_depth_64_bounds() {
+fn clip_restore_empty_stack_rejection_and_depth_65_bounds() {
     let mut bitmap = Bitmap::new(200, 200, 1).unwrap();
     {
         let mut canvas = bitmap.canvas();
@@ -288,22 +288,22 @@ fn clip_restore_empty_stack_rejection_and_depth_64_bounds() {
         canvas
             .fill(rect(0.0, 0.0, 200.0, 200.0), 0.0, WHITE)
             .unwrap();
-        for i in 0..63 {
+        for i in 0..64 {
             let inset = f64::from(i);
             canvas
                 .push_clip(rect(inset, inset, 200.0 - inset * 2.0, 200.0 - inset * 2.0))
                 .unwrap();
         }
-        assert_eq!(canvas.clip_depth, 63);
-        canvas.push_clip(rect(63.0, 63.0, 74.0, 74.0)).unwrap();
         assert_eq!(canvas.clip_depth, 64);
+        canvas.push_clip(rect(64.0, 64.0, 72.0, 72.0)).unwrap();
+        assert_eq!(canvas.clip_depth, 65);
         assert_eq!(
-            canvas.push_clip(rect(64.0, 64.0, 72.0, 72.0)),
+            canvas.push_clip(rect(65.0, 65.0, 70.0, 70.0)),
             Err(Error::Limit("clip depth"))
         );
-        assert_eq!(canvas.clip_depth, 64);
+        assert_eq!(canvas.clip_depth, 65);
         canvas.fill(rect(0.0, 0.0, 200.0, 200.0), 0.0, RED).unwrap();
-        for _ in 0..64 {
+        for _ in 0..65 {
             canvas.pop_clip().unwrap();
         }
         assert_eq!(canvas.clip_depth, 0);
@@ -311,10 +311,10 @@ fn clip_restore_empty_stack_rejection_and_depth_64_bounds() {
         canvas.fill(rect(0.0, 0.0, 10.0, 10.0), 0.0, BLUE).unwrap();
     }
     assert_eq!(deep.pixel(5, 5), Some(bgra(BLUE)));
-    assert_eq!(deep.pixel(62, 62), Some(bgra(WHITE)));
-    assert_eq!(deep.pixel(63, 63), Some(bgra(RED)));
-    assert_eq!(deep.pixel(136, 136), Some(bgra(RED)));
-    assert_eq!(deep.pixel(137, 137), Some(bgra(WHITE)));
+    assert_eq!(deep.pixel(63, 63), Some(bgra(WHITE)));
+    assert_eq!(deep.pixel(64, 64), Some(bgra(RED)));
+    assert_eq!(deep.pixel(135, 135), Some(bgra(RED)));
+    assert_eq!(deep.pixel(136, 136), Some(bgra(WHITE)));
 
     let mut reuse = Bitmap::new(200, 200, 2).unwrap();
     {

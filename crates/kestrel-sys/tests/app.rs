@@ -214,7 +214,14 @@ impl Delegate for Runner {
                 assert!(!layer.is_null());
                 action(layer, c"displayIfNeeded");
                 assert!(!flag(layer, c"needsDisplay"));
-                window.redraw(main);
+                let area = Rect {
+                    origin: kestrel_sys::apple::Point { x: 40.0, y: 20.0 },
+                    size: Size {
+                        width: 30.0,
+                        height: 10.0,
+                    },
+                };
+                window.redraw(main, area);
                 assert!(flag(layer, c"needsDisplay"));
                 action(view, c"display")
             }

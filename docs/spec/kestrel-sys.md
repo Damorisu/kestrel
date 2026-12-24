@@ -242,7 +242,7 @@
 
 - `Bitmap::new(w: u32, h: u32, scale: u8) -> Result<Self>`, `canvas(&mut self) -> Canvas<'_>`. 변 200~4096pt, 배율 1·2, 곱한 화소 합 40,000,000 이하를 할당 전에 확인한다. sRGB, BGRA8 선곱 알파 0x2002, 자동 버퍼·행 길이로 만든다. 실제 stride와 높이의 곱을 검사한다.
 - Canvas의 가변 메서드 `fill(Rect, f64, Rgba)`, `line(Point, Point, f64, Rgba)`, `push_clip(Rect)`, `pop_clip()`은 모두 Result<()>다. Rgba는 sRGB 네 바이트다. 반지름은 0과 짧은 변 절반 사이로 제한한다. 비유한 값·음수 크기·양수가 아닌 선 폭은 Invalid다. 빈 채움은 생략하고 빈 클립은 전부 가린다.
-- 배율 → 높이만큼 이동 → y 반전을 비트맵에 한 번 적용한다. 안티앨리어싱·스무딩·서브픽셀 위치·양자화의 allows와 should를 켠다. 클립은 저장·복원 64단까지, 경로는 매번 새로 시작한다. Canvas 종료 시 남은 저장 상태를 푼다.
+- 배율 → 높이만큼 이동 → y 반전을 비트맵에 한 번 적용한다. 안티앨리어싱·스무딩·서브픽셀 위치·양자화의 allows와 should를 켠다. 클립은 저장·복원 65단까지다(표시 목록의 64단과 다시 그릴 조각 한 단). 경로는 매번 새로 시작한다. Canvas 종료 시 남은 저장 상태를 푼다.
 - 변 200 미만·배율 1·2 외·끝점이 비유한한 사각형은 Invalid, 변 4096·화소 합 초과는 Limit, 빈 데이터나 비정상 행 길이는 Framework를 돌려주며, canvas는 기준 상태를 저장·복원해 다시 불러도 변환이 겹치지 않는다.
 - 완료 조건은 홀수 폭 행에서 위·아래 색 구별, 2배 좌표, 과대 반지름 제한, 클립 복원·빈 스택 거부, 한도 초과 시 생성 호출 0회다.
 
@@ -250,7 +250,7 @@
 
 - `Font::new(face: Face, pt: f64) -> Result<Self>`, `Font::metrics(&self) -> Result<Metrics>`, `Line::new(&Font, &str) -> Result<Line>`, `Line::metrics(&self) -> Result<Metrics>`. 시스템·강조·기울임(Slanted, 시스템 글꼴에 `c = -0.2` 기울임 행렬 적용. Core Text가 이 행렬을 위아래를 뒤집는 글 행렬 뒤에 곱하므로 음수라야 오른쪽으로 눕는다, 줄 높이 동일)·고정폭, 1~256pt, 줄 64 KiB까지다. Metrics는 폭·상승·하강·행간이며 글꼴 폭은 0이다.
 - 유한 CTTypesetter를 써서 전체 줄을 만든다. 무제한 옵션은 끈다. NULL은 Framework다. 글꼴과 문맥 전경색 속성을 유지한다. `Line::offset(&self, unit: usize) -> Result<f64>`, `index(&self, x: f64) -> Result<Option<usize>>`는 UTF-16 기준이다. 범위 밖·대리 쌍 내부 입력을 거부하고 kCFNotFound(-1)는 None이다.
-- `Canvas::text(&mut self, &Line, Point, Rgba) -> Result<()>`는 기준선마다 글 행렬 (1,0,0,-1,x,y)을 설정한다. 경로·글 위치·행렬은 그래픽 상태 복원에 의존하지 않는다.
+- `Canvas::text(&mut self, &Line, Point, Rect, Rgba) -> Result<()>`는 기준선마다 글 행렬 (1,0,0,-1,x,y)을 설정하고 넘겨받은 영역 안에만 그린다. 경로·글 위치·행렬은 그래픽 상태 복원에 의존하지 않는다.
 - 1~256pt 밖·비유한 글꼴 크기와 비유한 좌표는 호출 전에 Invalid, 65,536바이트 초과는 CF 호출 전에 Limit이며, 비유한·음수 지표, 비유한 오프셋, 범위 밖 인덱스 반환은 Framework다.
 - 완료 조건은 빈 줄, 한글·영문 혼합 양의 폭, 끝 대리 쌍 내부 거부, 조판 실패 전달, 연속 두 줄의 독립된 기준선이다.
 
@@ -262,7 +262,7 @@
 ### ⑦ 앱·창·뷰 감싸개
 
 - `Application::new(&Main) -> Result<Application>`, `run(&self, &Main, Rc<dyn Delegate>) -> Result<()>`. Delegate의 `launched(&self, &Main)`, `terminating(&self, &Main)`, `quit_on_close(&self, &Main) -> bool`을 연결한다. 대리자를 종료까지 소유한다.
-- `Window::new(&Main, Size, Size, Rc<dyn View>) -> Result<Window>`, `show(&self, &Main) -> Result<()>`, `redraw(&self, &Main)`. 크기는 초기·최소 콘텐츠 순이다. 스타일 0x0F, Buffered, `setReleasedWhenClosed:NO`를 호출한다. 첫 응답자로 뷰를 지정한다.
+- `Window::new(&Main, Size, Size, Rc<dyn View>) -> Result<Window>`, `show(&self, &Main) -> Result<()>`, `redraw(&self, &Main, Rect)`. `redraw`는 뷰 경계와 겹치는 부분만 다시 그리도록 요청하고 겹치지 않으면 요청하지 않는다. 크기는 초기·최소 콘텐츠 순이다. 스타일 0x0F, Buffered, `setReleasedWhenClosed:NO`를 호출한다. 첫 응답자로 뷰를 지정한다.
 - View의 `draw(&self, &Main, &mut Canvas<'_>, Rect)`, `changed(&self, &Main, Size, f64, bool)`은 더러운 영역과 크기·배율·다크 여부를 받는다. flipped·레이어 기반 뷰에 요청 시 다시 그린다. currentContext는 drawRect 안에서만 빌리고 놓지 않는다.
 - 뷰에 `setClipsToBounds:YES`를 설정하고 더러운 영역과 뷰 경계의 교집합만 `draw`에 넘긴다. 교집합이 비면 호출하지 않는다.
 - 대리자 클래스에는 `NSApplicationDelegate` 프로토콜을 붙이지 않는다. macOS 15의 AppKit에는 이 프로토콜의 런타임 정보가 없어 `objc_getProtocol`이 NULL이다. AppKit은 대리자가 선택자에 응답하는지만 본다.
