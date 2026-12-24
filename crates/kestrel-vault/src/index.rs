@@ -1,0 +1,144 @@
+use crate::meta::{Link, Meta, Target, fold, note_key};
+use crate::scan::natural_cmp;
+use crate::{Entry, Kind};
+use kestrel_md::Value;
+use std::collections::{HashMap, HashSet};
+
+pub const MAX_LISTED_TAGS: usize = 10_000;
+const TAG_LEVELS: usize = 8;
+
+#[derive(Debug, Default)]
+pub struct Index {
+    entries: Vec<Entry>,
+    paths: HashMap<String, usize>,
+    titles: HashMap<String, usize>,
+    notes: HashMap<String, Meta>,
+}
+
+impl Index {
+    pub fn list(&mut self, entries: Vec<Entry>) -> bool {
+        if entries == self.entries {
+            return false;
+        }
+        self.paths.clear();
+        self.titles.clear();
+        let mut listed = HashSet::new();
+        for (index, entry) in entries.iter().enumerate() {
+            if entry.kind == Kind::Note {
+                listed.insert(entry.path.as_str());
+                self.titles.entry(fold(&entry.title)).or_insert(index);
+                self.paths.entry(note_key(&entry.path)).or_insert(index);
+            }
+        }
+        self.notes.retain(|path, _| listed.contains(path.as_str()));
+        self.entries = entries;
+        true
+    }
+
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    pub fn notes(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().filter(|e| e.kind == Kind::Note)
+    }
+
+    pub fn unread(&self) -> impl Iterator<Item = &Entry> {
+        self.notes().filter(|e| !self.notes.contains_key(&e.path))
+    }
+
+    pub fn put(&mut self, path: &str, meta: Option<Meta>) -> bool {
+        let meta = meta.unwrap_or_default();
+        let changed = self.notes.get(path).unwrap_or(&Meta::default()) != &meta;
+        self.notes.insert(path.to_owned(), meta);
+        changed
+    }
+
+    fn at(&self, target: &Target) -> Option<&Entry> {
+        let index = match target {
+            Target::Path(path) => self.paths.get(path),
+            Target::Name(name) => self.paths.get(name).or_else(|| self.titles.get(name)),
+        };
+        self.entries.get(*index?)
+    }
+
+    pub fn named(&self, name: &str) -> Option<&Entry> {
+        self.at(&Target::Name(note_key(name)))
+    }
+
+    pub fn placed(&self, path: &str) -> Option<&Entry> {
+        self.at(&Target::Path(note_key(path)))
+    }
+
+    pub fn links_to(&self, path: &str) -> Vec<(&Entry, Vec<&Link>)> {
+        let title = path.rsplit('/').next().unwrap_or_default();
+        let (key, title) = (note_key(path), note_key(title));
+        let ways = [
+            Target::Path(key.clone()),
+            Target::Name(key),
+            Target::Name(title),
+        ];
+        let ways = ways.map(|way| self.at(&way).filter(|e| e.path == path).map(|_| way));
+        let others = self.notes().filter(|entry| entry.path != path);
+        let linking = others.filter_map(|entry| {
+            let links = self.notes.get(&entry.path)?.links.iter();
+            let here = |link: &&Link| ways.iter().flatten().any(|way| *way == link.target);
+            let mut links: Vec<_> = links.filter(here).collect();
+            links.dedup_by_key(|link| link.line);
+            (!links.is_empty()).then_some((entry, links))
+        });
+        linking.collect()
+    }
+
+    fn having(&self, wanted: impl Fn(&Meta) -> bool) -> Vec<&Entry> {
+        let has = |entry: &&Entry| self.notes.get(&entry.path).is_some_and(&wanted);
+        self.notes().filter(has).collect()
+    }
+
+    pub fn tagged(&self, tag: &str) -> Vec<&Entry> {
+        let tag = fold(tag.trim_matches('/'));
+        self.having(|meta| {
+            let mut tags = meta.tags.iter().map(|own| fold(own));
+            tags.any(|own| {
+                let rest = own.strip_prefix(tag.as_str());
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+        })
+    }
+
+    pub fn with(&self, name: &str, text: &str) -> Vec<&Entry> {
+        let (name, text) = (fold(name), fold(text));
+        self.having(|meta| {
+            let mut own = meta.properties.iter().filter(|p| fold(&p.name) == name);
+            own.any(|property| match &property.value {
+                Value::List(items) => items.iter().any(|item| fold(item) == text),
+                value => fold(&value.to_string()) == text,
+            })
+        })
+    }
+
+    pub fn tags(&self) -> Vec<(String, usize)> {
+        let mut found: HashMap<String, (String, usize)> = HashMap::new();
+        for meta in self.notes().filter_map(|e| self.notes.get(&e.path)) {
+            let mut counted = HashSet::new();
+            for tag in &meta.tags {
+                let ends = tag.match_indices('/').map(|(at, _)| at);
+                for end in ends.take(TAG_LEVELS).chain([tag.len()]) {
+                    let part = tag.get(..end).unwrap_or_default();
+                    let key = fold(part);
+                    if !counted.insert(key.clone()) {
+                        continue;
+                    }
+                    if let Some((_, count)) = found.get_mut(&key) {
+                        *count += 1;
+                    } else if found.len() < MAX_LISTED_TAGS {
+                        found.insert(key, (part.to_owned(), 1));
+                    }
+                }
+            }
+        }
+        let mut found: Vec<_> = found.into_iter().collect();
+        found.sort_unstable_by(|(a, _), (b, _)| natural_cmp(a, b).then_with(|| a.cmp(b)));
+        found.into_iter().map(|(_, tag)| tag).collect()
+    }
+}

@@ -1,0 +1,303 @@
+use super::{Palette, Shell, regions::Area};
+use crate::note::{Heading, Note, Notes, Pick, shorten};
+use kestrel_md::{Span, parse};
+use kestrel_ui::{Event, Id, Measure, Rect, Result, Row, Tree, Widget, visible};
+use kestrel_vault::Value;
+use std::collections::HashMap;
+
+const BACKLINKS: Id = Id(1);
+const OUTLINE: Id = Id(2);
+const TAGS: Id = Id(3);
+const PROPERTIES: Id = Id(4);
+const SECTIONS: [Id; 4] = [BACKLINKS, OUTLINE, TAGS, PROPERTIES];
+const SHARE: u64 = 1 << 20;
+const MAX_SOURCES: usize = 500;
+const MAX_LINES: usize = 10;
+const MAX_VALUES: usize = 500;
+const MAX_BYTES: usize = 3 << 20;
+
+#[derive(Debug, Clone)]
+enum Spot {
+    Fold,
+    Heading(usize),
+    Note(Id),
+    Place(Id, usize),
+    Pick(Pick),
+    Value(String, String),
+}
+
+pub(super) enum Goal {
+    Place(String),
+    At(usize),
+}
+
+pub(super) struct Context {
+    pub(super) tree: Tree,
+    spots: HashMap<Id, Spot>,
+    shape: Option<(Id, u64, u64)>,
+    closed: [bool; 4],
+}
+
+struct Rows {
+    rows: Vec<Row>,
+    spots: HashMap<Id, Spot>,
+    next: u64,
+    room: Option<usize>,
+}
+
+impl Rows {
+    fn section(&mut self, id: Id, title: &str, count: usize, none: &str) {
+        let detail = if count == 0 {
+            none.to_owned()
+        } else {
+            count.to_string()
+        };
+        self.rows.push(Row {
+            id,
+            depth: 0,
+            title: title.to_owned(),
+            detail,
+            enabled: count > 0,
+        });
+        self.next = id.0 * SHARE;
+    }
+
+    fn push(&mut self, row: Row, spot: Option<Spot>) {
+        let size = |text: &str| visible(text).map_or(MAX_BYTES, |text| text.len());
+        let size = size(&row.title) + size(&row.detail);
+        self.room = self.room.and_then(|room| room.checked_sub(size));
+        if self.room.is_some() {
+            self.spots.extend(spot.map(|spot| (row.id, spot)));
+            self.rows.push(row);
+        }
+    }
+
+    fn add(&mut self, depth: usize, (title, detail): (String, String), spot: Option<Spot>) {
+        let row = Row {
+            id: Id(self.next),
+            depth,
+            title,
+            detail,
+            enabled: spot.is_some(),
+        };
+        self.next += 1;
+        self.push(row, spot);
+    }
+
+    fn rest(&mut self, depth: usize, count: usize, shown: usize) {
+        if count > shown {
+            let more = format!("외 {}개", count - shown);
+            self.add(depth, (more, String::new()), None);
+        }
+    }
+
+    fn backlinks(&mut self, notes: &Notes, note: &Note) {
+        let sources = notes.links_to(note);
+        let none = if notes.indexed {
+            "없음"
+        } else {
+            "찾는 중"
+        };
+        self.section(BACKLINKS, "백링크", sources.len(), none);
+        for (row, links) in sources.iter().take(MAX_SOURCES) {
+            self.push(row.clone(), Some(Spot::Note(row.id)));
+            for link in links.iter().take(MAX_LINES) {
+                let spot = Spot::Place(row.id, link.at);
+                self.add(2, (link.text.clone(), String::new()), Some(spot));
+            }
+            self.rest(2, links.len(), MAX_LINES);
+        }
+        self.rest(1, sources.len(), MAX_SOURCES);
+    }
+
+    fn outline(&mut self, headings: &[Heading]) {
+        self.section(OUTLINE, "개요", headings.len(), "없음");
+        let mut levels: Vec<usize> = Vec::new();
+        for (index, heading) in headings.iter().enumerate() {
+            levels.retain(|level| *level < heading.level);
+            levels.push(heading.level);
+            let title = (heading.title.clone(), String::new());
+            self.add(levels.len(), title, Some(Spot::Heading(index)));
+        }
+    }
+
+    fn tags(&mut self, tags: &[String]) {
+        self.section(TAGS, "태그", tags.len(), "없음");
+        for tag in tags {
+            let spot = Spot::Pick(Pick::Tag(tag.clone()));
+            self.add(1, (format!("#{tag}"), String::new()), Some(spot));
+        }
+    }
+
+    fn properties(&mut self, note: &Note) {
+        let properties = &note.meta.properties;
+        self.section(PROPERTIES, "속성", properties.len(), "없음");
+        let mut room = MAX_VALUES;
+        for property in properties {
+            let name = &property.name;
+            if let Value::List(items) = &property.value {
+                let titles = (name.clone(), items.len().to_string());
+                self.add(1, titles, Some(Spot::Fold));
+                for item in items.iter().take(room) {
+                    self.add(2, (item.clone(), String::new()), Some(value(name, item)));
+                }
+                self.rest(2, items.len(), room);
+                room = room.saturating_sub(items.len());
+                continue;
+            }
+            let text = property.value.to_string();
+            if name.is_empty() {
+                self.add(1, (text, String::new()), None);
+            } else {
+                let spot = value(name, &text);
+                self.add(1, (name.clone(), text), Some(spot));
+            }
+        }
+    }
+}
+
+fn value(name: &str, text: &str) -> Spot {
+    let mut link = None;
+    if let Ok(document) = parse(text) {
+        document.visit(&mut |part| {
+            if let kestrel_md::Part::Inline(inline) = part
+                && let Span::Wiki { note, place, .. } = &inline.span
+            {
+                link.get_or_insert_with(|| Pick::Note {
+                    note: note.clone(),
+                    place: place.clone().unwrap_or_default(),
+                });
+            }
+        });
+    }
+    link.map_or_else(|| Spot::Value(name.to_owned(), text.to_owned()), Spot::Pick)
+}
+
+impl Context {
+    pub(super) fn new() -> Result<Self> {
+        Ok(Self {
+            tree: Tree::new(&[])?,
+            spots: HashMap::new(),
+            shape: None,
+            closed: [false; 4],
+        })
+    }
+
+    fn list(&mut self, rows: Rows, same: bool) -> Result<()> {
+        for (closed, id) in self.closed.iter_mut().zip(SECTIONS) {
+            *closed = self.tree.is_open(id).map_or(*closed, |open| !open);
+        }
+        if same {
+            self.tree.update(&rows.rows, true)?;
+        } else {
+            self.tree = Tree::new(&rows.rows)?;
+        }
+        self.spots = rows.spots;
+        for (closed, id) in self.closed.iter().zip(SECTIONS) {
+            if self.tree.is_open(id) == Some(*closed) {
+                self.tree.toggle(id)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Shell {
+    pub(super) fn list_context(&mut self, measure: &dyn Measure) -> Result<()> {
+        let shown = self.notes.as_ref().zip(self.note());
+        let shape = shown.map(|(notes, note)| {
+            let (id, parsed) = note.shape();
+            (id, parsed, notes.version)
+        });
+        if shape == self.context.shape {
+            return Ok(());
+        }
+        let mut rows = Rows {
+            rows: Vec::new(),
+            spots: HashMap::new(),
+            next: 0,
+            room: Some(MAX_BYTES),
+        };
+        if let Some((notes, note)) = shown {
+            rows.backlinks(notes, note);
+            rows.outline(&note.outline);
+            rows.tags(&note.meta.tags);
+            rows.properties(note);
+        }
+        let id = |shape: Option<(Id, u64, u64)>| shape.map(|(id, ..)| id);
+        let same = id(shape) == id(self.context.shape);
+        self.context.shape = shape;
+        self.context.list(rows, same)?;
+        let focused = Event::Focus(self.active && self.focus == Area::Records);
+        self.context.tree.event(&focused, Rect::ZERO, measure)?;
+        Ok(())
+    }
+
+    pub(super) fn show_spot(&mut self, id: Id, measure: &dyn Measure) -> Result<()> {
+        match self.context.spots.get(&id) {
+            Some(Spot::Heading(heading)) => self.go_heading(*heading, measure),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn open_spot(&mut self, id: Id, measure: &dyn Measure) -> Result<()> {
+        match self.context.spots.get(&id).cloned() {
+            Some(Spot::Heading(heading)) => {
+                self.go_heading(heading, measure)?;
+                self.move_focus(Area::Page, measure)
+            }
+            Some(Spot::Note(note)) => self.visit(note, None, measure),
+            Some(Spot::Place(note, at)) => self.visit(note, Some(Goal::At(at)), measure),
+            Some(Spot::Pick(pick)) => self.follow(Some(pick), measure),
+            Some(Spot::Value(name, text)) => {
+                let hint = format!("{name}: {text}");
+                self.show_notes(|notes| notes.with(&name, &text), &hint, measure)
+            }
+            Some(Spot::Fold) | None => {
+                let _ = self.context.tree.toggle(id);
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn show_tags(&mut self, measure: &dyn Measure) -> Result<()> {
+        let tags = self.notes.as_ref().map_or_else(Vec::new, Notes::tags);
+        let row = |(id, (tag, count)): (u64, (String, usize))| Row {
+            id: Id(id),
+            depth: 0,
+            title: format!("#{tag}"),
+            detail: count.to_string(),
+            enabled: true,
+        };
+        let rows = (TAGS.0 * SHARE..).zip(tags).map(row).collect();
+        self.set_palette(Some(Palette::new(rows, "태그 찾기")?), measure)
+    }
+
+    pub(super) fn choose(&mut self, id: Id, measure: &dyn Measure) -> Result<()> {
+        let rows = self.palette.as_ref().map(|palette| palette.all.iter());
+        let tag = rows.into_iter().flatten().find(|row| row.id == id);
+        let tag = tag.filter(|_| id.0 / SHARE == TAGS.0);
+        let tag = tag.map(|row| row.title.trim_start_matches('#').to_owned());
+        self.show_palette(false, measure)?;
+        match (tag, u16::try_from(id.0)) {
+            (Some(tag), _) => self.show_tagged(&tag, measure),
+            (None, Ok(command)) => self.run(command, measure),
+            (None, Err(_)) => self.open_note(id, measure).map(drop),
+        }
+    }
+
+    pub(super) fn show_tagged(&mut self, tag: &str, measure: &dyn Measure) -> Result<()> {
+        self.show_notes(|notes| notes.tagged(tag), &format!("#{tag}"), measure)
+    }
+
+    fn show_notes(
+        &mut self,
+        find: impl Fn(&Notes) -> Vec<Row>,
+        what: &str,
+        measure: &dyn Measure,
+    ) -> Result<()> {
+        let rows = self.notes.as_ref().map_or_else(Vec::new, find);
+        let hint = format!("{} · 노트 {}개", shorten(what), rows.len());
+        self.set_palette(Some(Palette::new(rows, &hint)?), measure)
+    }
+}

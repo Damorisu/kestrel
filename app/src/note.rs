@@ -1,3 +1,4 @@
+mod lookout;
 mod page;
 mod reader;
 mod store;
@@ -5,9 +6,13 @@ mod store;
 pub(crate) use reader::Pick;
 
 use kestrel_edit::Editor;
-use kestrel_md::{Document, Inline, Kind as Block, parse, plain};
+use kestrel_md::{Document, Inline, Kind as Block, Part, parse, plain};
 use kestrel_ui::{Builder, Event, Id, Measure, Rect, Result as UiResult, Row, Theme, Widget};
-use kestrel_vault::{Entry, Error, Kind, Result, Stamp, title_from};
+use kestrel_vault::{
+    Entry, Error, Index, Kind, Link, Meta, Result, Stamp, Vault, Watch, fold, local, stem,
+    title_from,
+};
+use lookout::{Found, Lookout};
 use reader::Reader;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -17,7 +22,6 @@ use store::Store;
 
 const QUIET: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(10);
-const LOOK: Duration = Duration::from_secs(2);
 const FIRST_ID: u64 = 1 << 32;
 const TITLE_BYTES: usize = 240;
 const MAX_OPEN: usize = 100;
@@ -50,16 +54,19 @@ pub(crate) struct Note {
     parsed: u64,
     pub(crate) letters: usize,
     pub(crate) outline: Vec<Heading>,
+    pub(crate) meta: Meta,
     reader: RefCell<Reader>,
 }
 
 pub(crate) struct Notes {
     store: Store,
-    entries: Vec<Entry>,
+    index: Index,
     ids: HashMap<String, Id>,
-    names: HashMap<String, usize>,
     next: u64,
     open: Vec<Note>,
+    lookout: Option<Lookout>,
+    pub(crate) indexed: bool,
+    pub(crate) version: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,8 +80,9 @@ pub(crate) fn shorten(text: &str) -> String {
     text.get(..end).unwrap_or_default().to_owned()
 }
 
-fn folded(name: &str) -> String {
-    kestrel_text::hangul::to_nfc(name).to_lowercase()
+fn words(text: &str) -> String {
+    let text = fold(text).replace(|c: char| !c.is_alphanumeric(), " ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl Note {
@@ -96,6 +104,7 @@ impl Note {
             parsed: u64::MAX,
             letters: 0,
             outline: Vec::new(),
+            meta: Meta::default(),
             reader: RefCell::default(),
         };
         note.parse()?;
@@ -119,6 +128,7 @@ impl Note {
         };
         let headings = self.document.blocks.iter().filter_map(heading);
         self.outline = headings.take(MAX_HEADINGS).collect();
+        self.meta = Meta::of(&self.path, text, &self.document);
         self.parsed = self.editor.version();
         self.reader.get_mut().stale();
         Ok(())
@@ -149,19 +159,43 @@ impl Note {
         Ok(())
     }
 
-    pub(crate) fn go(&mut self, heading: usize) -> UiResult<()> {
-        if self.reading {
-            return self.reader.get_mut().show(heading);
-        }
+    pub(crate) fn heading(&mut self, heading: usize) -> UiResult<Option<usize>> {
         self.parse()
             .map_err(|_| kestrel_ui::Error::Invalid("note"))?;
-        let at = self.outline.get(heading).map(|heading| heading.at);
-        at.map_or(Ok(()), |at| self.editor.show(at))
+        Ok(self.outline.get(heading).map(|heading| heading.at))
+    }
+
+    pub(crate) fn place(&mut self, place: &str) -> Option<usize> {
+        self.parse().ok()?;
+        let place = shorten(place.rsplit('#').next().unwrap_or_default().trim());
+        let Some(anchor) = place.strip_prefix('^').map(fold) else {
+            let wanted = words(&place);
+            let same = |h: &&Heading| h.title == place || words(&h.title) == wanted;
+            return self.outline.iter().find(same).map(|heading| heading.at);
+        };
+        let mut found = None;
+        self.document.visit(&mut |part| {
+            if let Part::Block(block) = part
+                && found.is_none()
+                && block.anchor.as_deref().map(fold).as_ref() == Some(&anchor)
+            {
+                found = Some(block.source.start);
+            }
+        });
+        found
+    }
+
+    pub(crate) fn show(&mut self, at: usize) -> UiResult<()> {
+        if self.reading {
+            return self.reader.get_mut().show(at);
+        }
+        let at = self.editor.text().floor_char_boundary(at);
+        self.editor.show(at)
     }
 
     pub(crate) fn lay(
         &self,
-        known: &dyn Fn(&str) -> bool,
+        known: &dyn Fn(&Pick) -> bool,
         area: Rect,
         measure: &dyn Measure,
     ) -> UiResult<()> {
@@ -197,6 +231,10 @@ impl Note {
     }
 }
 
+fn folder(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
 fn title_of(text: &[Inline]) -> String {
     let title = shorten(&plain(text));
     if title.trim().is_empty() {
@@ -208,48 +246,96 @@ fn title_of(text: &[Inline]) -> String {
 
 impl Notes {
     pub(crate) fn folder(path: &Path) -> Result<Self> {
-        Self::new(Store::folder(path)?)
+        let vault = Vault::open(path)?;
+        let watch = Watch::new(vault.try_clone()?);
+        let mut notes = Self::new(Store::Folder(vault))?;
+        let failed = |err| Error::File(kestrel_base::Error::Io(err));
+        notes.lookout = Some(Lookout::start(watch).map_err(failed)?);
+        Ok(notes)
     }
 
     pub(crate) fn demo() -> Result<Self> {
-        Self::new(Store::demo())
+        let mut notes = Self::new(Store::demo())?;
+        let paths: Vec<_> = notes.index.notes().map(|e| e.path.clone()).collect();
+        for path in paths {
+            notes.remember(path);
+        }
+        notes.indexed = true;
+        Ok(notes)
     }
 
     fn new(store: Store) -> Result<Self> {
         let mut notes = Self {
             store,
-            entries: Vec::new(),
+            index: Index::default(),
             ids: HashMap::new(),
-            names: HashMap::new(),
             next: FIRST_ID,
             open: Vec::new(),
+            lookout: None,
+            indexed: false,
+            version: 0,
         };
         notes.scan()?;
         Ok(notes)
     }
 
     pub(crate) fn scan(&mut self) -> Result<bool> {
-        let entries = self.store.scan()?;
-        if entries == self.entries {
+        if !self.index.list(self.store.scan()?) {
             return Ok(false);
         }
-        self.names.clear();
-        for (index, entry) in entries.iter().enumerate() {
-            if entry.kind == Kind::Note {
-                self.names.entry(folded(&entry.title)).or_insert(index);
-                let path = entry.path.strip_suffix(".md").unwrap_or(&entry.path);
-                self.names.insert(folded(path), index);
-            }
+        self.version += 1;
+        for entry in self.index.entries() {
             if !self.ids.contains_key(&entry.path) {
                 self.ids.insert(entry.path.clone(), Id(self.next));
                 self.next += 1;
             }
         }
-        self.entries = entries;
         for note in &mut self.open {
             note.reader.get_mut().stale();
         }
+        if self.indexed {
+            let unread: Vec<_> = self.index.unread().map(|e| e.path.clone()).collect();
+            unread.into_iter().for_each(|path| self.remember(path));
+        }
         Ok(true)
+    }
+
+    fn remember(&mut self, path: String) {
+        if let Some(lookout) = &mut self.lookout {
+            lookout.ask(Some(path));
+        } else if let Ok(text) = self.store.read(&path) {
+            let meta = Meta::read(&path, &text);
+            self.version += u64::from(self.index.put(&path, Some(meta)));
+        }
+    }
+
+    pub(crate) fn hurry(&mut self) {
+        if let Some(lookout) = &mut self.lookout {
+            lookout.hurry();
+        }
+    }
+
+    pub(crate) fn watch(&mut self, now: Instant, active: bool) -> bool {
+        let Some(lookout) = &mut self.lookout else {
+            return false;
+        };
+        let found = lookout.collect(now);
+        if active {
+            lookout.patrol(now);
+        }
+        let (mut changed, mut relisted) = (false, false);
+        for one in found {
+            match one {
+                Found::Note(path, meta) => changed |= self.index.put(&path, meta),
+                Found::One => {}
+                Found::Round { listed, .. } => {
+                    relisted |= listed == Some(true);
+                    changed |= listed.is_some() && !std::mem::replace(&mut self.indexed, true);
+                }
+            }
+        }
+        self.version += u64::from(changed);
+        relisted
     }
 
     pub(crate) fn name(&self) -> String {
@@ -267,27 +353,60 @@ impl Notes {
     }
 
     pub(crate) fn rows(&self) -> Vec<Row> {
-        let entries = self.entries.iter();
+        let entries = self.index.entries().iter();
         entries.filter_map(|e| self.row(e, e.depth, "")).collect()
     }
 
+    fn listed<'a>(&self, entries: impl IntoIterator<Item = &'a Entry>) -> Vec<Row> {
+        let row = |entry: &Entry| self.row(entry, 0, folder(&entry.path));
+        entries.into_iter().filter_map(row).collect()
+    }
+
     pub(crate) fn note_rows(&self) -> Vec<Row> {
-        let notes = self.entries.iter().filter(|e| e.kind == Kind::Note);
-        let row = |entry: &Entry| {
-            let folder = entry.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-            self.row(entry, 0, folder)
-        };
-        notes.filter_map(row).collect()
+        self.listed(self.index.notes())
+    }
+
+    pub(crate) fn tagged(&self, tag: &str) -> Vec<Row> {
+        self.listed(self.index.tagged(tag))
+    }
+
+    pub(crate) fn with(&self, name: &str, text: &str) -> Vec<Row> {
+        self.listed(self.index.with(name, text))
+    }
+
+    pub(crate) fn tags(&self) -> Vec<(String, usize)> {
+        self.index.tags()
+    }
+
+    pub(crate) fn links_to(&self, note: &Note) -> Vec<(Row, Vec<&Link>)> {
+        let found = self.index.links_to(&note.path).into_iter();
+        let row = |entry: &Entry| self.row(entry, 1, folder(&entry.path));
+        found
+            .filter_map(|(entry, links)| Some((row(entry)?, links)))
+            .collect()
     }
 
     pub(crate) fn count(&self) -> usize {
-        let notes = self.entries.iter().filter(|e| e.kind == Kind::Note);
-        notes.count()
+        self.index.notes().count()
     }
 
     pub(crate) fn find(&self, name: &str) -> Option<Id> {
-        let entry = self.entries.get(*self.names.get(&folded(name))?)?;
-        self.ids.get(&entry.path).copied()
+        self.ids.get(&self.index.named(name)?.path).copied()
+    }
+
+    pub(crate) fn placed(&self, path: &str) -> Option<Id> {
+        self.ids.get(&self.index.placed(path)?.path).copied()
+    }
+
+    pub(crate) fn knows(&self, from: &str, pick: &Pick) -> bool {
+        match pick {
+            Pick::Note { note, .. } => note.is_empty() || self.index.named(note).is_some(),
+            Pick::Address(address) => {
+                let path = local(from, address).map(|(path, _)| path);
+                path.is_none_or(|path| path == from || self.index.placed(&path).is_some())
+            }
+            Pick::Tag(_) | Pick::Task(_) => true,
+        }
     }
 
     pub(crate) fn get(&self, id: Option<Id>) -> Option<&Note> {
@@ -308,9 +427,8 @@ impl Notes {
         if self.open.len() >= MAX_OPEN {
             return Err(Error::Limit("open notes"));
         }
-        let mut entries = self.entries.iter();
-        let found = entries.find(|entry| self.ids.get(&entry.path) == Some(&id));
-        let Some(entry) = found.filter(|entry| entry.kind == Kind::Note) else {
+        let mut entries = self.index.notes();
+        let Some(entry) = entries.find(|entry| self.ids.get(&entry.path) == Some(&id)) else {
             return Ok(false);
         };
         self.open.push(Note::read(id, entry, &self.store)?);
@@ -318,15 +436,24 @@ impl Notes {
     }
 
     pub(crate) fn create(&mut self, beside: Option<Id>) -> Result<Option<Id>> {
-        let near = self
-            .entries
-            .iter()
-            .find(|entry| self.ids.get(&entry.path).copied() == beside);
+        let mut entries = self.index.entries().iter();
+        let near = entries.find(|entry| self.ids.get(&entry.path).copied() == beside);
         let folder = near.map_or("", |entry| match entry.kind {
             Kind::Folder => entry.path.as_str(),
-            Kind::Note => entry.path.rsplit_once('/').map_or("", |(folder, _)| folder),
+            Kind::Note => folder(&entry.path),
         });
         let path = self.store.create(folder, NEW_TITLE)?;
+        self.scan()?;
+        Ok(self.ids.get(&path).copied())
+    }
+
+    pub(crate) fn create_named(&mut self, from: &str, name: &str) -> Result<Option<Id>> {
+        let (wanted, title) = name.rsplit_once('/').unwrap_or((folder(from), name));
+        let wanted = wanted.strip_prefix('/').unwrap_or(wanted);
+        let mut folders = self.index.entries().iter();
+        let same = |e: &&Entry| e.kind == Kind::Folder && fold(&e.path) == fold(wanted);
+        let folder = folders.find(same).map_or(wanted, |entry| &entry.path);
+        let path = self.store.create_only(folder, stem(title))?;
         self.scan()?;
         Ok(self.ids.get(&path).copied())
     }
@@ -362,9 +489,8 @@ impl Notes {
             Err(error) => return Err(error),
         };
         if let Some((why, suffix)) = aside {
-            let folder = note.path.rsplit_once('/').map_or("", |(folder, _)| folder);
             let title = title_from(&note.title, suffix);
-            let path = self.store.create(folder, &title)?;
+            let path = self.store.create(folder(&note.path), &title)?;
             self.ids.remove(&note.path);
             self.ids.insert(path.clone(), id);
             note.path = path;
@@ -377,7 +503,9 @@ impl Notes {
         note.seen = text;
         note.unsaved = None;
         parsed?;
-        let Some(why) = note.moved.take() else {
+        let (moved, path) = (note.moved.take(), note.path.clone());
+        self.remember(path);
+        let Some(why) = moved else {
             return Ok(Saved::Kept);
         };
         self.scan()?;
@@ -417,11 +545,11 @@ impl Notes {
         self.open.iter().filter(due).map(|note| note.id).collect()
     }
 
-    pub(crate) fn wake(&self, now: Instant) -> Option<Duration> {
-        if self.open.is_empty() || !self.store.is_folder() {
-            return None;
-        }
+    pub(crate) fn wake(&self, now: Instant, active: bool) -> Option<Duration> {
+        let lookout = self.lookout.as_ref()?;
         let due = self.open.iter().filter_map(Note::due).min();
-        Some(due.map_or(LOOK, |due| due.saturating_duration_since(now).min(LOOK)))
+        let due = due.map(|due| due.saturating_duration_since(now));
+        let look = (active || !self.open.is_empty()).then(|| lookout.pace());
+        due.into_iter().chain(look).min()
     }
 }

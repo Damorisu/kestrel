@@ -1,16 +1,20 @@
 use super::commands::{
     CLOSE_TAB, NEW_NOTE, READ_OR_EDIT, REDO, SAVE_NOTE, SWITCH_NOTE, UNDO, Usable,
 };
-use super::flow::Summary;
 use super::{Palette, START_TAB, START_TITLE, Shell, regions::Area};
-use crate::note::{Heading, Note, Notes, Pick, Saved, shorten};
+use super::{context::Goal, flow::Summary};
+use crate::note::{Note, Notes, Pick, Saved, shorten};
 use crate::state;
-use kestrel_ui::{Event, Id, Measure, Rect, Role, Row, Size, Tree, Widget};
-use kestrel_vault::Error;
+use kestrel_ui::{Id, Measure, Rect, Role, Row, Size};
+use kestrel_vault::{Error, local};
 use std::path::Path;
 use std::time::Instant;
 
 const TOO_BIG: &str = "볼트가 너무 크거나 깊습니다";
+const ATTACHMENTS: [&str; 22] = [
+    "3gp", "avif", "base", "bmp", "canvas", "flac", "gif", "jpeg", "jpg", "m4a", "mkv", "mov",
+    "mp3", "mp4", "ogg", "ogv", "pdf", "png", "svg", "wav", "webm", "webp",
+];
 
 type Outcome<T> = Result<T, Failure>;
 
@@ -40,6 +44,7 @@ fn reason(error: &Error) -> &'static str {
         Error::Missing => "노트를 찾을 수 없습니다",
         Error::ReadOnly => "쓸 권한이 없어 저장하지 못했습니다",
         Error::Invalid(_) => "쓸 수 없는 이름입니다",
+        Error::Taken => "같은 이름의 파일이 이미 있습니다",
         Error::Changed | Error::File(_) => "노트를 읽거나 쓰지 못했습니다",
     }
 }
@@ -54,20 +59,9 @@ fn header(id: u64, title: String) -> Row {
     }
 }
 
-fn outline(headings: &[Heading]) -> Vec<Row> {
-    let mut levels: Vec<usize> = Vec::new();
-    let row = |(id, heading): (u64, &Heading)| {
-        levels.retain(|level| *level < heading.level);
-        levels.push(heading.level);
-        Row {
-            id: Id(id),
-            depth: levels.len() - 1,
-            title: heading.title.clone(),
-            detail: String::new(),
-            enabled: true,
-        }
-    };
-    (0..).zip(headings).map(row).collect()
+fn is_attachment(name: &str) -> bool {
+    let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_lowercase());
+    kind.is_some_and(|kind| ATTACHMENTS.contains(&kind.as_str()))
 }
 
 impl Shell {
@@ -84,10 +78,15 @@ impl Shell {
         self.note().filter(|note| shown && !note.reading)
     }
 
-    pub(super) fn knows(&self, name: &str) -> bool {
-        self.notes
-            .as_ref()
-            .is_some_and(|notes| notes.find(name).is_some())
+    pub(super) fn lay(
+        &self,
+        note: &Note,
+        page: Rect,
+        measure: &dyn Measure,
+    ) -> kestrel_ui::Result<()> {
+        let notes = self.notes.as_ref();
+        let known = |pick: &Pick| notes.is_some_and(|notes| notes.knows(&note.path, pick));
+        note.lay(&known, page, measure)
     }
 
     pub(super) fn usable(&self) -> Usable {
@@ -120,7 +119,7 @@ impl Shell {
                 format!("{mode} · {state}"),
                 format!("글자 {}자", note.letters),
             ],
-            list: format!("개요 {}개", note.outline.len()),
+            list: String::new(),
         })
     }
 
@@ -314,61 +313,113 @@ impl Shell {
     ) -> kestrel_ui::Result<()> {
         match pick {
             None => Ok(()),
-            Some(Pick::Address(address)) => {
-                let notice = format!("바깥 주소: {}", shorten(&address));
-                self.notice = Some((Role::Focus, notice));
-                Ok(())
-            }
+            Some(Pick::Tag(tag)) => self.show_tagged(&tag, measure),
             Some(Pick::Task(at)) => {
                 let checked = self.note_mut().map_or(Ok(()), |note| note.check(at));
                 self.tell(checked.map_err(Failure::Note))
             }
-            Some(Pick::Note { note, place }) => {
-                let found = self.notes.as_ref().and_then(|notes| notes.find(&note));
-                match found {
-                    Some(id) => self.open_note(id, measure).map(drop)?,
-                    None if note.is_empty() => {}
+            Some(Pick::Address(address)) => {
+                let from = self.note().map_or("", |note| &note.path);
+                let Some((path, place)) = local(from, &address) else {
+                    let notice = format!("바깥 주소: {}", shorten(&address));
+                    self.notice = Some((Role::Focus, notice));
+                    return Ok(());
+                };
+                let here = self.tabs.selected().filter(|_| path == from);
+                let placed = || self.notes.as_ref()?.placed(&path);
+                match here.or_else(placed) {
+                    Some(id) => self.visit(id, Some(Goal::Place(place)), measure),
                     None => {
-                        self.warn(format!("없는 노트입니다: {}", shorten(&note)));
-                        return Ok(());
+                        self.warn(format!("없는 노트입니다: {}", shorten(&path)));
+                        Ok(())
                     }
                 }
-                let place = shorten(place.trim_start_matches('#').trim());
-                self.pending = Some(place).filter(|place| !place.is_empty());
-                Ok(())
+            }
+            Some(Pick::Note { note, place }) => {
+                let here = self.tabs.selected().filter(|_| note.is_empty());
+                let mut found = here.or_else(|| self.find(&note));
+                if found.is_none() {
+                    self.rescan()?;
+                    found = self.find(&note);
+                }
+                match found {
+                    Some(id) => self.visit(id, Some(Goal::Place(place)), measure),
+                    None if is_attachment(&note) => {
+                        self.warn(format!("노트만 열 수 있습니다: {}", shorten(&note)));
+                        Ok(())
+                    }
+                    None => {
+                        let made = self.make_linked(&note, measure);
+                        self.tell(made)
+                    }
+                }
             }
         }
     }
 
-    pub(super) fn list_headings(&mut self, measure: &dyn Measure) -> kestrel_ui::Result<()> {
-        let shape = self.note().map(Note::shape);
-        if shape != self.outlined {
-            let known = self.outlined.map(|(id, _)| id);
-            self.outlined = shape;
-            let rows = self
-                .note()
-                .map_or_else(Vec::new, |note| outline(&note.outline));
-            if known == shape.map(|(id, _)| id) {
-                return self.outline.update(&rows, true);
+    fn find(&self, name: &str) -> Option<Id> {
+        self.notes.as_ref()?.find(name)
+    }
+
+    fn make_linked(&mut self, name: &str, measure: &dyn Measure) -> Outcome<()> {
+        let from = self.note().map_or_else(String::new, |n| n.path.clone());
+        let made = self.notes.as_mut().map(|n| n.create_named(&from, name));
+        self.list()?;
+        let id = match made.transpose() {
+            Err(Error::Missing) => {
+                self.warn(format!("없는 폴더입니다: {}", shorten(name)));
+                return Ok(());
             }
-            let focused = Event::Focus(self.active && self.focus == Area::Records);
-            self.outline = Tree::new(&rows)?;
-            self.outline.event(&focused, Rect::ZERO, measure)?;
+            made => made?.flatten(),
+        };
+        if let Some(id) = id {
+            self.open_note(id, measure)?;
+            let path = self.note().map(|note| shorten(&note.path));
+            let notice = format!("새 노트를 만들었습니다: {}", path.unwrap_or_default());
+            self.notice = Some((Role::Focus, notice));
         }
         Ok(())
     }
 
+    pub(super) fn visit(
+        &mut self,
+        id: Id,
+        goal: Option<Goal>,
+        measure: &dyn Measure,
+    ) -> kestrel_ui::Result<()> {
+        self.open_note(id, measure)?;
+        self.pending = goal.filter(|_| self.tabs.selected() == Some(id));
+        Ok(())
+    }
+
     pub(super) fn settle(&mut self, size: Size, measure: &dyn Measure) -> kestrel_ui::Result<()> {
-        self.list_headings(measure)?;
+        self.list_context(measure)?;
         let page = self.regions(&self.panes, size)?.get(Area::Page);
         self.page = page;
         if let Some(note) = self.note().filter(|note| note.reading) {
-            note.lay(&|name| self.knows(name), page, measure)?;
+            self.lay(note, page, measure)?;
         }
-        if let Some(place) = self.pending.take() {
-            let mut headings = self.note().into_iter().flat_map(|note| &note.outline);
-            if let Some(at) = headings.position(|heading| heading.title == place) {
-                self.go_heading(at, measure)?;
+        match self.pending.take() {
+            Some(Goal::At(at)) => self.go(at, measure),
+            Some(Goal::Place(place)) if !place.is_empty() => {
+                match self.note_mut().and_then(|note| note.place(&place)) {
+                    Some(at) => self.go(at, measure),
+                    None => {
+                        self.warn(format!("없는 제목입니다: {}", shorten(&place)));
+                        Ok(())
+                    }
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn go(&mut self, at: usize, measure: &dyn Measure) -> kestrel_ui::Result<()> {
+        let page = self.page;
+        if let Some(note) = self.note_mut() {
+            note.show(at)?;
+            if !note.reading {
+                note.editor.reveal(page, measure)?;
             }
         }
         Ok(())
@@ -379,14 +430,11 @@ impl Shell {
         heading: usize,
         measure: &dyn Measure,
     ) -> kestrel_ui::Result<()> {
-        let page = self.page;
-        if let Some(note) = self.note_mut() {
-            note.go(heading)?;
-            if !note.reading {
-                note.editor.reveal(page, measure)?;
-            }
+        let at = self.note_mut().map(|note| note.heading(heading));
+        match at.transpose()?.flatten() {
+            Some(at) => self.go(at, measure),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     pub(super) fn open_vault(&mut self, path: &Path) -> kestrel_ui::Result<()> {
@@ -460,7 +508,12 @@ impl Shell {
         }
     }
 
+    fn version(&self) -> Option<u64> {
+        self.notes.as_ref().map(|notes| notes.version)
+    }
+
     pub(super) fn on_tick(&mut self, now: Instant) -> kestrel_ui::Result<bool> {
+        let (version, active) = (self.version(), self.active);
         let due = self
             .notes
             .as_ref()
@@ -479,6 +532,9 @@ impl Shell {
                 }
             }
         }
-        Ok(changed)
+        if self.notes.as_mut().is_some_and(|n| n.watch(now, active)) {
+            self.rescan()?;
+        }
+        Ok(changed || self.version() != version)
     }
 }

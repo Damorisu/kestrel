@@ -1,5 +1,8 @@
+mod index;
+mod meta;
 mod path;
 mod scan;
+mod watch;
 
 use kestrel_sys::fs::{Dir, Kind as FsKind};
 use kestrel_text::hangul::to_nfc;
@@ -9,8 +12,13 @@ pub const MAX_NOTE_BYTES: usize = 4 << 20;
 pub const MAX_ENTRIES: usize = 50_000;
 pub const MAX_VISITED: usize = 1_000_000;
 pub const MAX_DEPTH: usize = 32;
+const MAX_SAME_NAMES: u16 = 999;
 
-pub use path::title_from;
+pub use index::{Index, MAX_LISTED_TAGS};
+pub use kestrel_md::{Property, Value};
+pub use meta::{Link, Meta, Target, fold, local, tags_of};
+pub use path::{stem, title_from};
+pub use watch::{MAX_INDEX_BYTES, MAX_INDEXED_NOTE_BYTES, Watch};
 
 #[derive(Debug)]
 pub enum Error {
@@ -20,6 +28,7 @@ pub enum Error {
     Changed,
     Missing,
     ReadOnly,
+    Taken,
     File(kestrel_base::Error),
 }
 
@@ -34,6 +43,7 @@ impl fmt::Display for Error {
             Self::Changed => f.write_str("note changed on disk"),
             Self::Missing => f.write_str("note not found"),
             Self::ReadOnly => f.write_str("note is read-only"),
+            Self::Taken => f.write_str("note name is taken"),
             Self::File(err) => err.fmt(f),
         }
     }
@@ -128,6 +138,13 @@ impl Vault {
         })
     }
 
+    pub fn try_clone(&self) -> Result<Vault> {
+        Ok(Vault {
+            dir: self.dir.try_clone().map_err(sys_err)?,
+            name: self.name.clone(),
+        })
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -194,6 +211,14 @@ impl Vault {
     }
 
     pub fn create(&self, folder: &str, title: &str) -> Result<String> {
+        self.create_free(folder, title, MAX_SAME_NAMES)
+    }
+
+    pub fn create_only(&self, folder: &str, title: &str) -> Result<String> {
+        self.create_free(folder, title, 1)
+    }
+
+    fn create_free(&self, folder: &str, title: &str, tries: u16) -> Result<String> {
         path::check_path(folder, false)?;
         let clean = path::clean_title(title)?;
         let sub;
@@ -203,7 +228,7 @@ impl Vault {
             sub = self.dir.open_dir(Path::new(folder)).map_err(write_sys)?;
             &sub
         };
-        for n in 1u16..=999 {
+        for n in 1..=tries {
             let filename = if n == 1 {
                 format!("{clean}.md")
             } else {
@@ -227,7 +252,7 @@ impl Vault {
                 Err(err) => return Err(write_sys(err)),
             }
         }
-        Err(Error::Limit("note name"))
+        Err(Error::Taken)
     }
 }
 

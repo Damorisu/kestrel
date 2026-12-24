@@ -16,6 +16,7 @@ pub(super) const SAVE_NOTE: u16 = 12;
 pub(super) const READ_OR_EDIT: u16 = 13;
 pub(super) const UNDO: u16 = 14;
 pub(super) const REDO: u16 = 15;
+pub(super) const FIND_TAG: u16 = 16;
 
 const OWN_IDS: u16 = 1000;
 
@@ -62,12 +63,13 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 24] = [
+const BINDINGS: [Binding; 25] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
     key(Binding::OPEN_FOLDER, FILE, "볼트 열기…", "o"),
     key(SWITCH_NOTE, FILE, "빠른 전환", "p"),
+    keyless(FIND_TAG, FILE, "태그로 찾기"),
     later(NEW_AGENT, FILE, "새 에이전트", "t"),
     key(SAVE_NOTE, FILE, "저장", "s"),
     key(CLOSE_TAB, FILE, "탭 닫기", "w"),
@@ -111,7 +113,7 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             REDO => usable.redo,
             SHOW_FLOW => usable.flow,
             Binding::OPEN_FOLDER => usable.folder,
-            NEW_NOTE | SWITCH_NOTE => usable.vault,
+            NEW_NOTE | SWITCH_NOTE | FIND_TAG => usable.vault,
             SAVE_NOTE | CLOSE_TAB | READ_OR_EDIT => usable.note,
             _ => usable.text || binding.menu != EDIT,
         };

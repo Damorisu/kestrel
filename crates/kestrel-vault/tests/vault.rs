@@ -723,10 +723,16 @@ fn create_titles_and_collisions() {
     for n in 2..=999 {
         fs::write(dup_dir.join(format!("x {n}.md")), "n").unwrap();
     }
-    assert!(matches!(
-        vault.create("full", "x"),
-        Err(Error::Limit("note name"))
-    ));
+    assert!(matches!(vault.create("full", "x"), Err(Error::Taken)));
+    symlink("nowhere", dup_dir.join("link.md")).unwrap();
+    for taken in ["x", "X", "x 999", "link"] {
+        assert!(matches!(
+            vault.create_only("full", taken),
+            Err(Error::Taken)
+        ));
+    }
+    assert_eq!(fs::read_dir(&dup_dir).unwrap().count(), 1000);
+    assert_eq!(vault.create_only("full", "y").unwrap(), "full/y.md");
     assert_eq!(fs::read_to_string(dup_dir.join("x.md")).unwrap(), "1");
     assert!(matches!(
         vault.create("no-such-folder", "x"),

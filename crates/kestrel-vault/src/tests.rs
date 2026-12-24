@@ -1,4 +1,7 @@
-use crate::{Error, MAX_NOTE_BYTES, path::clean_title, read_limited, scan, title_from, vault_name};
+use crate::{
+    Error, MAX_NOTE_BYTES, Vault, Watch, path::clean_title, read_limited, scan, title_from,
+    vault_name,
+};
 use kestrel_base::rng::Rng;
 use kestrel_sys::fs::Dir;
 use kestrel_text::hangul::to_nfc;
@@ -247,4 +250,35 @@ fn any_text_becomes_a_title_that_can_be_created() {
         }
     }
     assert_eq!(title_from("회의: 1/2", " (충돌)"), "회의  1 2 (충돌)");
+}
+
+#[test]
+fn a_watch_never_reports_more_than_its_room() {
+    let temp = Temp::new("room");
+    let write = |name: &str, links: usize| {
+        fs::write(temp.0.join(name), "[[가나다]]\n".repeat(links)).unwrap();
+    };
+    let one = crate::Meta::read("가.md", "[[가나다]]\n").size();
+    for name in ["1.md", "2.md", "3.md"] {
+        write(name, 4);
+    }
+    let mut watch = Watch::with_room(Vault::open(&temp.0).unwrap(), one * 10);
+    let mut look = || {
+        let mut sizes = Vec::new();
+        let mut found = |path: &str, meta: Option<crate::Meta>| {
+            sizes.push((path.to_owned(), meta.map(|meta| meta.size() / one)));
+            true
+        };
+        watch.look(&mut found).unwrap();
+        sizes
+    };
+    let sized = |name: &str, size| (name.to_owned(), size);
+    let first = [("1.md", Some(4)), ("2.md", Some(4)), ("3.md", None)];
+    assert_eq!(look(), first.map(|(name, size)| sized(name, size)));
+    write("1.md", 2);
+    write("3.md", 5);
+    assert_eq!(look(), [sized("1.md", Some(2)), sized("3.md", None)]);
+    fs::remove_file(temp.0.join("2.md")).unwrap();
+    write("3.md", 8);
+    assert_eq!(look(), [sized("3.md", Some(8))]);
 }

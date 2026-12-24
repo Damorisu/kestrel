@@ -81,6 +81,7 @@ name = "kestrel-vault"
 version = "0.0.0"
 dependencies = [
  "kestrel-base",
+ "kestrel-md",
  "kestrel-sys",
  "kestrel-text",
 ]

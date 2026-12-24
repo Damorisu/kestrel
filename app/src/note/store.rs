@@ -1,5 +1,4 @@
-use kestrel_vault::{Entry, Error, Kind, Result, Stamp, Vault};
-use std::path::Path;
+use kestrel_vault::{Entry, Error, Kind, Result, Stamp, Vault, stem};
 
 pub(super) enum Store {
     Folder(Vault),
@@ -15,25 +14,37 @@ const DEMO: [(&str, &str); 6] = [
     ("시작.md", include_str!("demo/start.md")),
 ];
 
-fn title(path: &str) -> &str {
-    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
-    name.strip_suffix(".md").unwrap_or(name)
+fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+fn add(
+    notes: &mut Vec<(String, String)>,
+    folder: &str,
+    title: &str,
+    tries: usize,
+) -> Result<String> {
+    let name = |n: usize| match (folder, n) {
+        ("", 1) => format!("{title}.md"),
+        ("", n) => format!("{title} {n}.md"),
+        (_, 1) => format!("{folder}/{title}.md"),
+        (_, n) => format!("{folder}/{title} {n}.md"),
+    };
+    let taken = |path: &String| notes.iter().any(|(name, _)| name == path);
+    let path = (1..=tries).map(name).find(|path| !taken(path));
+    let path = path.ok_or(Error::Taken)?;
+    let last = notes.iter().rposition(|(name, _)| split(name).0 == folder);
+    let at = last.map_or(notes.len(), |at| at + 1);
+    notes.insert(at, (path.clone(), String::new()));
+    Ok(path)
 }
 
 impl Store {
-    pub(super) fn folder(path: &Path) -> Result<Self> {
-        Vault::open(path).map(Self::Folder)
-    }
-
     pub(super) fn demo() -> Self {
         Self::Demo(
             DEMO.map(|(path, text)| (path.to_owned(), text.to_owned()))
                 .into(),
         )
-    }
-
-    pub(super) const fn is_folder(&self) -> bool {
-        matches!(self, Self::Folder(_))
     }
 
     pub(super) fn name(&self) -> &str {
@@ -51,7 +62,7 @@ impl Store {
         let mut entries = Vec::new();
         let mut inside = "";
         for (path, _) in notes {
-            let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+            let (folder, name) = split(path);
             if folder != inside && !folder.is_empty() {
                 entries.push(Entry {
                     path: folder.to_owned(),
@@ -63,7 +74,7 @@ impl Store {
             inside = folder;
             entries.push(Entry {
                 path: path.clone(),
-                title: title(path).to_owned(),
+                title: stem(name).to_owned(),
                 depth: usize::from(!folder.is_empty()),
                 kind: Kind::Note,
             });
@@ -102,27 +113,16 @@ impl Store {
     }
 
     pub(super) fn create(&mut self, folder: &str, title: &str) -> Result<String> {
-        let notes = match self {
-            Self::Folder(vault) => return vault.create(folder, title),
-            Self::Demo(notes) => notes,
-        };
-        let name = |n: usize| match (folder, n) {
-            ("", 1) => format!("{title}.md"),
-            ("", n) => format!("{title} {n}.md"),
-            (_, 1) => format!("{folder}/{title}.md"),
-            (_, n) => format!("{folder}/{title} {n}.md"),
-        };
-        let taken = |path: &String| notes.iter().any(|(name, _)| name == path);
-        let path = (1..=notes.len() + 1).map(name).find(|path| !taken(path));
-        let path = path.ok_or(Error::Limit("note names"))?;
-        let inside = |(name, _): &(String, String)| {
-            name.rsplit_once('/').map_or("", |(folder, _)| folder) == folder
-        };
-        let at = notes
-            .iter()
-            .rposition(inside)
-            .map_or(notes.len(), |at| at + 1);
-        notes.insert(at, (path.clone(), String::new()));
-        Ok(path)
+        match self {
+            Self::Folder(vault) => vault.create(folder, title),
+            Self::Demo(notes) => add(notes, folder, title, notes.len() + 1),
+        }
+    }
+
+    pub(super) fn create_only(&mut self, folder: &str, title: &str) -> Result<String> {
+        match self {
+            Self::Folder(vault) => vault.create_only(folder, title),
+            Self::Demo(notes) => add(notes, folder, title, 1),
+        }
     }
 }

@@ -9,11 +9,9 @@ pub(crate) fn is_md(name: &str) -> bool {
             .is_some_and(|ext| ext.eq_ignore_ascii_case(b".md"))
 }
 
-pub(crate) fn strip_md(name: &str) -> &str {
-    name.len()
-        .checked_sub(3)
-        .and_then(|n| name.get(..n))
-        .unwrap_or(name)
+pub fn stem(path: &str) -> &str {
+    let end = path.len() - if is_md(path) { 3 } else { 0 };
+    path.get(..end).unwrap_or(path)
 }
 
 pub(crate) fn check_path(path: &str, note: bool) -> Result<()> {

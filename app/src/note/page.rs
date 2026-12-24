@@ -1,9 +1,11 @@
 use super::reader::Pick;
-use kestrel_md::{Align, Block, Document, Inline, Kind, Span as Mark, Task, plain};
+use kestrel_md::{Align, Block, Document, Inline, Kind, Part, Property, Span as Mark};
+use kestrel_md::{Task, parse, plain};
 use kestrel_ui::{
     Face, Font, Measure, PieceKind, Rect, Result, Role, Span, Widths, WrappedRow, baseline,
     mark_label, wrap,
 };
+use kestrel_vault::tags_of;
 
 const BODY_PT: f64 = 15.0;
 const BODY_LINE: f64 = 26.0;
@@ -89,18 +91,18 @@ struct Run {
 }
 
 pub(super) struct Page<'a> {
-    known: &'a dyn Fn(&str) -> bool,
+    known: &'a dyn Fn(&Pick) -> bool,
     measure: &'a dyn Measure,
     widths: Widths,
-    y: f64,
-    items: Vec<Item>,
-    hits: Vec<Hit>,
-    picks: Vec<Pick>,
-    tops: Vec<f64>,
+    pub(super) y: f64,
+    pub(super) items: Vec<Item>,
+    pub(super) hits: Vec<Hit>,
+    pub(super) picks: Vec<Pick>,
+    pub(super) tops: Vec<(usize, f64)>,
 }
 
 impl<'a> Page<'a> {
-    pub(super) fn new(known: &'a dyn Fn(&str) -> bool, measure: &'a dyn Measure) -> Self {
+    pub(super) fn new(known: &'a dyn Fn(&Pick) -> bool, measure: &'a dyn Measure) -> Self {
         Self {
             known,
             measure,
@@ -113,50 +115,38 @@ impl<'a> Page<'a> {
         }
     }
 
-    pub(super) fn into_parts(self) -> (Vec<Item>, Vec<Hit>, Vec<Pick>, Vec<f64>, f64) {
-        (self.items, self.hits, self.picks, self.tops, self.y)
-    }
-
     pub(super) fn document(&mut self, document: &Document, source: &str, width: f64) -> Result<()> {
-        let front = document.front.clone().and_then(|front| source.get(front));
-        if let Some(front) = front.filter(|front| !front.trim().is_empty()) {
-            self.front(front, width)?;
+        let properties = document.properties(source);
+        if !properties.is_empty() {
+            self.front(&properties, width)?;
         }
-        for (index, block) in document.blocks.iter().enumerate() {
-            if index > 0 {
-                self.y += GAP;
-            }
-            if matches!(block.kind, Kind::Heading { .. }) {
-                self.tops.push(self.y);
-            }
-            self.block(block, 0.0, width, Role::Text)?;
-        }
-        Ok(())
+        self.blocks(&document.blocks, 0.0, width, GAP, Role::Text)
     }
 
-    fn front(&mut self, front: &str, width: f64) -> Result<()> {
+    fn front(&mut self, properties: &[Property], width: f64) -> Result<()> {
         let plate = self.plate(0.0, width)?;
         self.y += PAD - CELL_Y;
         let font = Font::new(Face::System, SMALL_PT)?;
-        for line in front.lines().filter(|line| !line.trim().is_empty()) {
-            let (key, value) = line.split_once(':').unwrap_or(("", line));
-            let (key, value) = if key.contains(char::is_whitespace) {
-                ("", line)
-            } else {
-                (key, value)
-            };
-            let look = |role| Look {
-                font,
-                line: SMALL_LINE,
-                role,
-            };
-            let quarter = (width - PAD * 2.0) / 4.0;
+        let look = |role| Look {
+            font,
+            line: SMALL_LINE,
+            role,
+        };
+        let quarter = (width - PAD * 2.0) / 4.0;
+        for property in properties {
             let top = self.y;
-            self.text(key, look(Role::Muted), PAD, quarter)?;
+            self.tops.push((property.source.start, top));
+            self.text(&property.name, look(Role::Muted), PAD, quarter)?;
             let below = self.y;
             self.y = top;
             let place = (PAD + quarter, quarter * 3.0);
-            self.text(value.trim(), look(Role::Text), place.0, place.1)?;
+            self.inline(
+                &value(property),
+                look(Role::Text),
+                place.0,
+                place.1,
+                Align::None,
+            )?;
             self.y = self.y.max(below);
         }
         self.y += PAD - CELL_Y;
@@ -215,6 +205,7 @@ impl<'a> Page<'a> {
     }
 
     fn block(&mut self, block: &Block, x: f64, width: f64, role: Role) -> Result<()> {
+        self.tops.push((block.source.start, self.y));
         let body = Look {
             font: Font::new(Face::System, BODY_PT)?,
             line: BODY_LINE,
@@ -429,6 +420,9 @@ impl<'a> Page<'a> {
         let plate = self.plate(x, total)?;
         for (index, (row, look)) in all().enumerate() {
             let start = self.y;
+            if let Some(first) = row.iter().flatten().next() {
+                self.tops.push((first.source.start, start));
+            }
             let mut bottom = start + look.line;
             let mut left = x + CELL_X;
             for ((size, align), cell) in sizes.iter().zip(align).zip(row) {
@@ -509,13 +503,14 @@ impl<'a> Page<'a> {
                         ..dress
                     },
                 )?,
-                Mark::Tag(name) => push(
-                    &format!("#{name}"),
-                    Dress {
+                Mark::Tag(name) => {
+                    let tag = Dress {
                         role: Some(Role::Focus),
+                        pick: Some(self.pick(Pick::Tag(name.clone()))),
                         ..dress
-                    },
-                )?,
+                    };
+                    push(&format!("#{name}"), tag)?;
+                }
                 Mark::Emphasis(text) => {
                     let slanted = Dress {
                         slanted: true,
@@ -546,10 +541,12 @@ impl<'a> Page<'a> {
                     self.collect(text, look, glow, runs)?;
                 }
                 Mark::Link { target, text, .. } => {
+                    let pick = Pick::Address(target.clone());
+                    let known = (self.known)(&pick);
                     let link = Dress {
-                        role: Some(Role::Focus),
+                        role: Some(if known { Role::Focus } else { Role::Muted }),
                         under: true,
-                        pick: Some(self.pick(Pick::Address(target.clone()))),
+                        pick: Some(self.pick(pick)),
                         ..dress
                     };
                     self.collect(text, look, link, runs)?;
@@ -581,14 +578,15 @@ impl<'a> Page<'a> {
                     } else {
                         label
                     };
-                    let known = note.is_empty() || (self.known)(note);
+                    let pick = Pick::Note {
+                        note: note.clone(),
+                        place: place.to_owned(),
+                    };
+                    let known = (self.known)(&pick);
                     let wiki = Dress {
                         role: Some(if known { Role::Focus } else { Role::Muted }),
                         under: !known,
-                        pick: Some(self.pick(Pick::Note {
-                            note: note.clone(),
-                            place: place.to_owned(),
-                        })),
+                        pick: Some(self.pick(pick)),
                         ..dress
                     };
                     push(&label, wiki)?;
@@ -701,6 +699,31 @@ impl<'a> Page<'a> {
     }
 }
 
+fn value(property: &Property) -> Vec<Inline> {
+    let inline = |span: Mark| Inline { source: 0..0, span };
+    if let Some(tags) = tags_of(property) {
+        let marked = |tag| [Mark::Tag(tag), Mark::Soft].map(inline);
+        return tags.into_iter().flat_map(marked).collect();
+    }
+    let text = property.value.to_string();
+    let plain = |start: usize, end: usize| {
+        inline(Mark::Text(
+            text.get(start..end).unwrap_or_default().to_owned(),
+        ))
+    };
+    let (mut parts, mut start) = (Vec::new(), 0);
+    parse(&text).unwrap_or_default().visit(&mut |part| {
+        if let Part::Inline(link) = part
+            && matches!(link.span, Mark::Wiki { .. })
+        {
+            parts.extend([plain(start, link.source.start), link.clone()]);
+            start = link.source.end;
+        }
+    });
+    parts.push(plain(start, text.len()));
+    parts
+}
+
 fn inside(x: f64, width: f64, by: f64) -> (f64, f64) {
     let by = by.min((width - ROOM).max(0.0));
     (x + by, width - by)
@@ -744,9 +767,8 @@ mod tests {
         let document = kestrel_md::parse(&text).unwrap();
         let mut page = Page::new(&|_| false, &Fixed);
         page.document(&document, &text, 320.0).unwrap();
-        let (_, hits, picks, ..) = page.into_parts();
-        assert_eq!(hits.len(), 400);
-        assert_eq!(picks, [Pick::Address("주소".to_owned())]);
+        assert_eq!(page.hits.len(), 400);
+        assert_eq!(page.picks, [Pick::Address("주소".to_owned())]);
     }
 
     #[test]
@@ -756,8 +778,7 @@ mod tests {
         let document = kestrel_md::parse(&text).unwrap();
         let mut page = Page::new(&|_| false, &Fixed);
         page.document(&document, &text, 320.0).unwrap();
-        let (items, ..) = page.into_parts();
-        let texts = items.iter().filter_map(|item| match item {
+        let texts = page.items.iter().filter_map(|item| match item {
             Item::Text { x, text, .. } => Some((*x, text.as_str())),
             _ => None,
         });
