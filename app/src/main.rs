@@ -1,4 +1,8 @@
 mod args;
+mod cli;
+mod daemon;
+mod launch;
+mod link;
 mod note;
 mod output;
 mod shell;
@@ -6,6 +10,7 @@ mod state;
 
 use args::{Options, RenderSpec, Theme, View, WindowSpec};
 use kestrel_macos::{Client, CoreMeasure, Renderer, WindowOptions};
+use kestrel_proto::Refusal;
 use kestrel_ui::Size;
 use shell::Shell;
 use std::ffi::OsString;
@@ -13,7 +18,7 @@ use std::fmt;
 use std::io::Write;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view shell|palette|note|edit] [--theme light|dark]";
+const USAGE: &str = "usage: kestrel <daemon | status | stop | projects | add <folder>>\n       kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view shell|palette|note|edit|search] [--theme light|dark]";
 const WINDOW_INITIAL_WIDTH: f64 = 1440.0;
 const WINDOW_INITIAL_HEIGHT: f64 = 900.0;
 const WINDOW_MIN_WIDTH: f64 = 960.0;
@@ -25,13 +30,15 @@ pub(crate) enum Error {
     Ui(kestrel_ui::Error),
     Backend(kestrel_macos::Error),
     Output(&'static str),
+    Daemon(&'static str),
+    Refused(Refusal),
 }
 
 impl Error {
     const fn exit_code(&self) -> u8 {
         match self {
             Self::Usage(_) => 2,
-            Self::Ui(_) | Self::Backend(_) | Self::Output(_) => 1,
+            _ => 1,
         }
     }
 }
@@ -43,6 +50,8 @@ impl fmt::Display for Error {
             Self::Ui(err) => write!(f, "ui: {err}"),
             Self::Backend(err) => write!(f, "backend: {err}"),
             Self::Output(kind) => write!(f, "output: {kind}"),
+            Self::Daemon(kind) => write!(f, "daemon: {kind}"),
+            Self::Refused(why) => write!(f, "refused: {why}"),
         }
     }
 }
@@ -75,7 +84,7 @@ fn run_window(spec: WindowSpec) -> Result<(), Error> {
     let min = Size::new(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT).map_err(Error::Ui)?;
     let mut client = build_client(spec.view, spec.demo)?;
     if let Some(home) = std::env::home_dir().filter(|_| !spec.demo) {
-        client = client.at_home(home).map_err(Error::Ui)?;
+        client = client.at_home(home).map_err(Error::Ui)?.linked();
     }
     let options = WindowOptions {
         initial,
@@ -92,25 +101,32 @@ fn render_to_file(spec: RenderSpec) -> Result<(), Error> {
     output::write_png(&spec.path, || render_png(&client, size, dark, spec.scale))
 }
 
-fn execute(options: Options) -> Result<(), Error> {
+fn execute(options: Options) -> Result<ExitCode, Error> {
     match options {
         Options::Help => {
-            writeln!(std::io::stdout(), "{USAGE}").map_err(|_| Error::Output("stdout"))
+            writeln!(std::io::stdout(), "{USAGE}").map_err(|_| Error::Output("stdout"))?;
         }
         Options::Version => writeln!(std::io::stdout(), "kestrel {}", env!("CARGO_PKG_VERSION"))
-            .map_err(|_| Error::Output("stdout")),
-        Options::Window(spec) => run_window(spec),
-        Options::Render(spec) => render_to_file(spec),
+            .map_err(|_| Error::Output("stdout"))?,
+        Options::Command(command) => {
+            let home = std::env::home_dir().filter(|home| home.is_absolute());
+            return cli::run(command, &home.ok_or(Error::Daemon("no home folder"))?);
+        }
+        Options::Window(spec) => run_window(spec)?,
+        Options::Render(spec) => render_to_file(spec)?,
     }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let Err(err) = args::parse(&args).and_then(execute) else {
-        return ExitCode::SUCCESS;
-    };
-    let _ = writeln!(std::io::stderr(), "{err}");
-    ExitCode::from(err.exit_code())
+    match args::parse(&args).and_then(execute) {
+        Ok(code) => code,
+        Err(err) => {
+            let _ = writeln!(std::io::stderr(), "{err}");
+            ExitCode::from(err.exit_code())
+        }
+    }
 }
 
 #[cfg(test)]

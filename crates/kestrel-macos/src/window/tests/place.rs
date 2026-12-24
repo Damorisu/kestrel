@@ -22,7 +22,7 @@ impl Client for Placed {
             enabled: true,
         }]
     }
-    fn folder(&mut self, path: PathBuf, _: &dyn Measure) -> Result<()> {
+    fn folder(&mut self, _: u16, path: PathBuf, _: &dyn Measure) -> Result<()> {
         self.log
             .borrow_mut()
             .push(format!("folder {}", path.display()));

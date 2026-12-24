@@ -49,6 +49,7 @@ pub struct Spawn {
     env: BTreeMap<Vec<u8>, CString>,
     bytes: usize,
     cwd: Option<CString>,
+    session: bool,
     files: BTreeMap<i32, Io>,
 }
 fn absolute(path: &Path) -> Result<CString> {
@@ -67,6 +68,7 @@ impl Spawn {
             env: BTreeMap::new(),
             bytes: 0,
             cwd: None,
+            session: false,
             files: BTreeMap::from([(0, Io::Null), (1, Io::Null), (2, Io::Null)]),
         })
     }
@@ -107,6 +109,10 @@ impl Spawn {
     pub fn cwd(&mut self, path: &Path) -> Result<&mut Self> {
         self.cwd = Some(absolute(path)?);
         Ok(self)
+    }
+    pub fn new_session(&mut self) -> &mut Self {
+        self.session = true;
+        self
     }
     pub fn stdin(&mut self, io: Io) -> &mut Self {
         self.files.insert(0, io);
@@ -217,6 +223,12 @@ pub struct Child {
     pub stderr: Option<PipeReader>,
     status: Option<ExitStatus>,
     lost: bool,
+}
+pub fn terminate(pid: i32) -> Result<()> {
+    if pid <= 1 {
+        return Err(Error::Invalid("pid"));
+    }
+    retry("kill", || native::kill(pid, SIGTERM)).map(drop)
 }
 impl Child {
     pub fn pid(&self) -> i32 {

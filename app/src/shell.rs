@@ -6,6 +6,7 @@ mod flow;
 mod notes;
 mod paint;
 mod places;
+mod projects;
 mod regions;
 #[cfg(test)]
 mod tests;
@@ -13,8 +14,8 @@ mod tests;
 use crate::args::View;
 use crate::note::Notes;
 use commands::{
-    FIND_TAG, GO_BODY, GO_TOOLBAR, OPEN_PALETTE, SEARCH_NOTES, SHOW_FLOW, SWITCH_NOTE,
-    TOGGLE_CONTEXT, TOGGLE_SIDEBAR,
+    DROP_PROJECT, FIND_TAG, GO_BODY, GO_TOOLBAR, OPEN_PALETTE, SEARCH_NOTES, SHOW_FLOW,
+    SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR,
 };
 use context::{Context, Goal};
 use find::Finder;
@@ -28,6 +29,7 @@ use kestrel_ui::{
     Target, Targets, Tree, Widget,
 };
 use places::Purpose;
+use projects::Projects;
 use regions::{Area, Body, Panes, Regions, regions};
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -112,6 +114,7 @@ pub(crate) struct Shell {
     page: Rect,
     home: Option<PathBuf>,
     vault: Option<PathBuf>,
+    projects: Projects,
     frame: Option<String>,
     palette: Option<Palette>,
     focus: Area,
@@ -122,18 +125,6 @@ pub(crate) struct Shell {
     clock: fn() -> kestrel_base::Result<Date>,
     size: Cell<Option<Size>>,
     editor: Cell<Option<FieldView>>,
-}
-
-fn empty_rows() -> Vec<Row> {
-    let titles = ["프로젝트", "프로젝트 없음"];
-    let row = |(id, title): (u64, &str)| Row {
-        id: Id(id),
-        depth: 0,
-        title: title.to_owned(),
-        detail: String::new(),
-        enabled: false,
-    };
-    (1..).zip(titles).map(row).collect()
 }
 
 fn first_tabs(demo: bool) -> kestrel_ui::Result<Tabs> {
@@ -171,6 +162,7 @@ impl Shell {
             page: Rect::ZERO,
             home: None,
             vault: None,
+            projects: Projects::default(),
             frame: None,
             palette: None,
             active: false,
@@ -238,7 +230,7 @@ impl Shell {
         if self.demo {
             flow::sidebar_rows()
         } else {
-            empty_rows()
+            self.projects.rows()
         }
     }
 
@@ -368,7 +360,8 @@ impl Shell {
             self.show_palette(false, measure)?;
         }
         match command {
-            Binding::OPEN_FOLDER => self.requested = Some(command),
+            Binding::OPEN_FOLDER | Binding::OPEN_PROJECT => self.requested = Some(command),
+            DROP_PROJECT => self.drop_project(),
             OPEN_PALETTE => self.show_palette(self.palette.is_none(), measure)?,
             TOGGLE_SIDEBAR => {
                 self.panes.sidebar.toggle();
@@ -391,6 +384,7 @@ impl Shell {
     }
 
     fn pick(&mut self, id: Id) -> kestrel_ui::Result<()> {
+        self.projects.choose(id);
         if let Some(view) = &mut self.flow
             && view.pick(id)?
         {
@@ -495,6 +489,7 @@ impl Client for Shell {
             if active && !self.is_moving() {
                 self.rescan()?;
                 self.notes.iter_mut().for_each(Notes::hurry);
+                self.projects.look(Instant::now());
                 self.on_tick(Instant::now())?;
             } else {
                 self.save_now()?;
@@ -572,9 +567,7 @@ impl Client for Shell {
         let reason = match error {
             Error::Limit(_) | Error::Ui(kestrel_ui::Error::Limit(_)) => "글이 너무 깁니다",
             Error::Clipboard(_) => "클립보드를 쓸 수 없습니다",
-            Error::Sys(kestrel_sys::Error::Invalid("folder")) => {
-                "고른 폴더를 볼트로 쓸 수 없습니다"
-            }
+            Error::Sys(kestrel_sys::Error::Invalid("folder")) => "고른 폴더를 쓸 수 없습니다",
             _ => "넣을 수 없는 글자가 있습니다",
         };
         self.warn(reason);
@@ -613,12 +606,16 @@ impl Client for Shell {
         self.requested.take()
     }
 
-    fn folder(&mut self, path: PathBuf, measure: &dyn Measure) -> Result<()> {
+    fn folder(&mut self, id: u16, path: PathBuf, measure: &dyn Measure) -> Result<()> {
         if self.is_moving() {
             return Ok(());
         }
         self.show_palette(false, measure)?;
-        self.open_vault(&path)?;
+        if id == Binding::OPEN_PROJECT {
+            self.open_project(path);
+        } else {
+            self.open_vault(&path)?;
+        }
         if let Some(size) = self.size.get() {
             self.arrange(size, measure)?;
         }
@@ -626,7 +623,10 @@ impl Client for Shell {
     }
 
     fn wake(&self) -> Option<Duration> {
-        self.notes.as_ref()?.wake(Instant::now(), self.active)
+        let notes = self.notes.as_ref();
+        let notes = notes.and_then(|notes| notes.wake(Instant::now(), self.active));
+        let projects = self.projects.pace(self.active);
+        notes.into_iter().chain(projects).min()
     }
 
     fn tick(&mut self, measure: &dyn Measure) -> Result<bool> {

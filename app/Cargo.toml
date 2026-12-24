@@ -8,8 +8,10 @@ publish.workspace = true
 [dependencies]
 kestrel-base = { path = "../crates/kestrel-base" }
 kestrel-edit = { path = "../crates/kestrel-edit" }
+kestrel-json = { path = "../crates/kestrel-json" }
 kestrel-macos = { path = "../crates/kestrel-macos" }
 kestrel-md = { path = "../crates/kestrel-md" }
+kestrel-proto = { path = "../crates/kestrel-proto" }
 kestrel-search = { path = "../crates/kestrel-search" }
 kestrel-sys = { path = "../crates/kestrel-sys" }
 kestrel-text = { path = "../crates/kestrel-text" }

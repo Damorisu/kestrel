@@ -1,4 +1,5 @@
 use super::cf::{CF_STRING_ENCODING_UTF8, CfRaw, CfStringEncoding};
+use super::code::{DEBUGGABLE, DEBUGGED, DYNAMIC_INFORMATION, NUMBER_INT64, RUNTIME, VALID};
 use super::draw::{
     BITMAP_INFO_BGRA8_PREMULTIPLIED, CG_IMAGE_ALPHA_PREMULTIPLIED_FIRST,
     CG_IMAGE_BYTE_ORDER_32_LITTLE, CgBitmapInfo,
@@ -176,6 +177,8 @@ fn sdk_layout_symbols_and_encodings() {
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
 #import <CoreText/CoreText.h>
+#import <Security/Security.h>
+#import <Kernel/kern/cs_blobs.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
@@ -298,6 +301,10 @@ _Static_assert(kCGImageAlphaPremultipliedFirst == {CG_IMAGE_ALPHA_PREMULTIPLIED_
 _Static_assert(kCGImageByteOrder32Little == {CG_IMAGE_BYTE_ORDER_32_LITTLE}U, "order32little");
 _Static_assert((kCGImageAlphaPremultipliedFirst | kCGImageByteOrder32Little) == {BITMAP_INFO_BGRA8_PREMULTIPLIED}U, "bgra8");
 _Static_assert(noErr == 0, "noErr");
+_Static_assert(kSecCSDynamicInformation == {DYNAMIC_INFORMATION} && kCFNumberSInt64Type == {NUMBER_INT64}, "code information");
+_Static_assert(kSecCodeStatusValid == {VALID} && kSecCodeStatusDebugged == {DEBUGGED}, "code status");
+_Static_assert(kSecCodeSignatureRuntime == {RUNTIME} && CS_RUNTIME == {RUNTIME}, "code runtime");
+_Static_assert(CS_GET_TASK_ALLOW == {DEBUGGABLE}, "code debuggable");
 _Static_assert(kCTFontUIFontUserFixedPitch == {CT_FONT_UI_FONT_USER_FIXED_PITCH}U, "ui_fixed");
 _Static_assert(kCTFontUIFontSystem == {CT_FONT_UI_FONT_SYSTEM}U, "ui_system");
 _Static_assert(kCTFontUIFontEmphasizedSystem == {CT_FONT_UI_FONT_EMPHASIZED_SYSTEM}U, "ui_emphasis");
@@ -373,6 +380,15 @@ size_t (*f_src_count)(CGImageSourceRef) = CGImageSourceGetCount;
 CGImageRef (*f_src_img)(CGImageSourceRef, size_t, CFDictionaryRef) = CGImageSourceCreateImageAtIndex;
 CFDictionaryRef (*f_dict_create)(CFAllocatorRef, const void **, const void **, CFIndex, const CFDictionaryKeyCallBacks *, const CFDictionaryValueCallBacks *) = CFDictionaryCreate;
 const void *(*f_dict_get)(CFDictionaryRef, const void *) = CFDictionaryGetValue;
+void (*f_data_copy)(CFDataRef, CFRange, UInt8 *) = CFDataGetBytes;
+Boolean (*f_number_get)(CFNumberRef, CFNumberType, void *) = CFNumberGetValue;
+CFTypeID (*f_type_of)(CFTypeRef) = CFGetTypeID;
+CFTypeID (*f_data_type)(void) = CFDataGetTypeID;
+CFTypeID (*f_number_type)(void) = CFNumberGetTypeID;
+OSStatus (*f_code_self)(SecCSFlags, SecCodeRef *) = SecCodeCopySelf;
+OSStatus (*f_code_guest)(SecCodeRef, CFDictionaryRef, SecCSFlags, SecCodeRef *) = SecCodeCopyGuestWithAttributes;
+OSStatus (*f_code_valid)(SecCodeRef, SecCSFlags, SecRequirementRef) = SecCodeCheckValidity;
+OSStatus (*f_code_info)(SecStaticCodeRef, SecCSFlags, CFDictionaryRef *) = SecCodeCopySigningInformation;
 CFAttributedStringRef (*f_attr_create)(CFAllocatorRef, CFStringRef, CFDictionaryRef) = CFAttributedStringCreate;
 CTFontRef (*f_font_ui)(CTFontUIFontType, CGFloat, CFStringRef) = CTFontCreateUIFontForLanguage;
 CTFontRef (*f_font_copy)(CTFontRef, CGFloat, const CGAffineTransform *, CTFontDescriptorRef) = CTFontCreateCopyWithAttributes;
@@ -394,6 +410,8 @@ if (!f_allow_subpos || !f_should_subpos || !f_allow_subq || !f_should_subq) retu
 if (!f_color_srgb || !f_color_release || !f_path_round || !f_path_release) return __LINE__;
 if (!f_begin_path || !f_fill_color || !f_stroke_color || !f_line_width || !f_fill_rect) return __LINE__;
 if (!f_add_path || !f_fill_path || !f_move_to || !f_line_to || !f_stroke_path || !f_clip_rect) return __LINE__;
+if (!f_data_copy || !f_number_get || !f_type_of || !f_data_type || !f_number_type) return __LINE__;
+if (!f_code_self || !f_code_guest || !f_code_valid || !f_code_info) return __LINE__;
 if (!f_data_create || !f_data_mut || !f_data_len || !f_data_ptr || !f_array_create) return __LINE__;
 if (!f_bmp_image || !f_img_release || !f_img_w || !f_img_h || !f_draw_img) return __LINE__;
 if (!f_dst_create || !f_dst_add || !f_dst_fin) return __LINE__;
@@ -470,6 +488,18 @@ if (!f_ts_create || !f_ts_line || !f_line_bounds || !f_line_offset || !f_line_in
         "kCFTypeDictionaryValueCallBacks",
         "CFDictionaryCreate",
         "CFDictionaryGetValue",
+        "CFDataGetBytes",
+        "CFNumberGetValue",
+        "CFGetTypeID",
+        "CFDataGetTypeID",
+        "CFNumberGetTypeID",
+        "kSecGuestAttributeAudit",
+        "kSecCodeInfoUnique",
+        "kSecCodeInfoStatus",
+        "SecCodeCopySelf",
+        "SecCodeCopyGuestWithAttributes",
+        "SecCodeCheckValidity",
+        "SecCodeCopySigningInformation",
         "CFAttributedStringCreate",
         "kCTFontAttributeName",
         "kCTForegroundColorFromContextAttributeName",
@@ -783,6 +813,8 @@ return check(class_getClassMethod(value,@selector(valueWithRect:)),"@48@0:8{CGRe
             "ImageIO",
             "-framework",
             "CoreText",
+            "-framework",
+            "Security",
             "-o",
             "probe",
         ])

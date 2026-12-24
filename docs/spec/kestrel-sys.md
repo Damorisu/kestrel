@@ -96,6 +96,7 @@
   - `cwd(&Path)`: NUL이 없는 절대 경로만 받는다. `posix_spawn_file_actions_addchdir_np`로 바꾼다.
   - `stdin`·`stdout`·`stderr(Io)`: `Io::Null`(기본), `Io::Pipe`, `Io::Inherit`, `Io::Fd(OwnedFd)`.
   - `keep_fd(fd: OwnedFd, target: i32)`: 3 ≤ `target` ≤ 63. 대상 번호가 겹치면 `Invalid`다.
+  - `new_session()`: 자식을 새 세션의 주인으로 띄운다. 제어 단말이 없고, 부모의 단말이 닫혀도 남는다. `SETPGROUP` 대신 `POSIX_SPAWN_SETSID`를 쓴다.
   - 한도: 인자 4,096개, 환경 변수 256개, 인자와 환경의 바이트 합 512 KiB. 넘으면 `Limit`다.
 - `spawn(self) -> Result<Child>`
   - 속성: `POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP`(그룹 0, 곧 자식 PID) `| POSIX_SPAWN_SETSIGMASK`(빈 마스크) `| POSIX_SPAWN_SETSIGDEF`(1~31 중 `SIGKILL`·`SIGSTOP`을 뺀 모두).
@@ -117,6 +118,7 @@
     - 자식이 스스로 끝난 뒤 남은 그룹을 정리하는 일은 M6에서 거두지 않고 끝남을 확인하는 방법(`waitid`의 `WNOWAIT`)으로 다룬다.
   - Drop은 신호도 거두기도 하지 않는다. 거두기는 호출자 몫이다(`wait`·⑫의 `wait_timeout`).
 - `Signal`: `Hup`·`Int`·`Quit`·`Kill`·`Term`·`Chld`·`Usr1`·`Usr2`. 번호는 ABI 대조로 확인한다.
+- `terminate(pid: i32) -> Result<()>`: 자식이 아닌 프로세스 하나에 `SIGTERM`을 보낸다. pid가 1 이하면 `Invalid`다. 받을 프로세스가 맞는지는 부르는 쪽이 ⑬으로 먼저 확인한다.
 - 완료 조건
   1. ABI 대조가 spawn 플래그, 신호 번호, `waitpid` 옵션 값을 확인한다. 종료 상태 해석은 단위 시험으로 확인한다.
   2. `/usr/bin/env`를 변수 없이 띄우면 출력이 비고, `env("A", "1")`이면 `A=1`과 줄바꿈뿐이다.
@@ -174,7 +176,11 @@
   - 토큰은 libbsm(`#[link(name = "bsm")]`)의 `audit_token_to_pid`·`audit_token_to_pidversion`·`audit_token_to_euid`로만 푼다.
   - 토큰의 pid가 `LOCAL_PEERPID`와 같고, 토큰의 euid가 `getpeereid`의 uid와 같아야 한다. 다르거나 길이가 틀리면 `Invalid`다.
   - 신원은 접속한 순간의 상대 프로세스다(fd를 넘겨받은 프로세스가 아니다).
-  - cdhash 확인은 M5(데몬)에서 Security 프레임워크로 만든다.
+  - `Peer::code(&self) -> Result<Code>`: 위에서 확인한 감사 토큰을 `SecCodeCopyGuestWithAttributes`(`kSecGuestAttributeAudit`)에 주어 살아 있는 프로세스의 코드 서명을 얻는다. `peer::own_code()`는 `SecCodeCopySelf`로 자기 것을 얻는다.
+    - `Code { hash: [u8; 20], hardened: bool }`. `SecCodeCheckValidity`가 성공한 뒤 `SecCodeCopySigningInformation`(`kSecCSDynamicInformation`)의 `kSecCodeInfoUnique`에서 해시를, `kSecCodeInfoStatus`에서 상태를 읽는다. 해시가 20바이트가 아니면 `Invalid`다.
+    - `hardened`는 유효(0x1)와 runtime(0x10000)이 켜지고 디버거 연결(0x1000_0000)과 디버거 허용(0x4)이 꺼진 것이다.
+    - 디스크의 실행 파일을 다시 읽어 비교하지 않는다.
+  - `Peer::is_same_user(&self) -> bool`: 상대의 uid가 `geteuid()`와 같은지다.
 - `fs::ensure_private_dir(parent: &Dir, rel: &Path) -> Result<Dir>`: 소켓 폴더 확인
   - `mkdirat` 0700으로 만들고, 이미 있으면(`EEXIST`) 그대로 쓴다.
   - `open_dir`로 연다. 연 fd를 `fstat`해 폴더이고 소유자가 `geteuid()`이며 `mode & 0o077 == 0`이어야 한다. 아니면 `Invalid`다.
@@ -185,7 +191,9 @@
 - `lineage::proc_info(pid: i32) -> Result<Option<ProcInfo>>`
   - `sysctl {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid}`로 `kinfo_proc` 버퍼(정렬 맞춤)를 채운다.
   - `sysctl`이 실패하면 `Os`다. 성공한 뒤 돌려받은 길이가 0이면 `None`(없는 프로세스)이고, 구조체 크기와 다르면 `Invalid`다.
-  - `ProcInfo { pid: i32, ppid: i32, start: (i64, i32) }`. `start`는 (초, 마이크로초)다.
+  - `ProcInfo { pid: i32, ppid: i32, uid: u32, start: (i64, i32), terminal: bool }`. `start`는 (초, 마이크로초), `uid`는 유효 사용자, `terminal`은 제어 단말이 있는지다.
+- `lineage::program(pid: i32) -> Result<PathBuf>`: `proc_pidpath`로 실행 파일의 절대 경로를 얻는다. 4,096바이트까지다.
+- `lineage::arguments(pid: i32, count: usize) -> Result<Vec<OsString>>`: `sysctl {CTL_KERN, KERN_PROCARGS2, pid}`의 버퍼에서 인자를 앞에서 `count`개까지 얻는다. 환경 변수는 돌려주지 않는다. 버퍼는 1 MiB까지고 형식이 다르면 `Invalid`다.
 - `lineage::ancestors(pid: i32, max_depth: usize) -> Result<Lineage>`
   - `ancestors_with(pid, max_depth, query)`가 조회 함수를 받아 같은 판정을 한다(합성 계보 시험용). `ancestors`는 `proc_info`를 넘긴다.
   - `Lineage { chain: Vec<ProcInfo>, end: End }`, `End::Root`(pid 1 도달) 또는 `End::Broken(Reason)`
@@ -195,7 +203,7 @@
   - 그 밖의 끊김: 없는 프로세스는 `NotFound`, 조회 오류는 `QueryFailed`, 이미 본 pid는 `Cycle`, `max_depth` 초과는 `TooDeep`이다.
   - `max_depth`는 1~256이고, 밖이면 조회하지 않고 `Invalid`다. 조회가 끊긴 것은 오류가 아니라 `Broken`으로 돌려준다.
 - 완료 조건
-  1. ABI 대조가 `audit_token_t`(32바이트)와 `kinfo_proc`의 크기, `p_starttime`·`p_pid`·`e_ppid` 위치, `SOL_LOCAL`·`LOCAL_PEERPID`·`LOCAL_PEERTOKEN`·`LOCK_*`·`CTL_KERN`·`KERN_PROC`·`KERN_PROC_PID` 값을 확인한다.
+  1. ABI 대조가 `audit_token_t`(32바이트)와 `kinfo_proc`의 크기, `p_starttime`·`p_pid`·`e_ppid`·`e_ucred.cr_uid`·`e_tdev` 위치, `SOL_LOCAL`·`LOCAL_PEERPID`·`LOCAL_PEERTOKEN`·`LOCK_*`·`CTL_KERN`·`KERN_PROC`·`KERN_PROC_PID` 값을 확인한다.
   2. `std::os::unix::net` 소켓 쌍에서 `identity`가 자기 uid를 돌려준다. ⑪로 띄운 다른 프로세스가 접속하면 그 프로세스의 pid를 돌려준다.
   3. `ensure_private_dir`: 권한 0755인 기존 폴더는 `Invalid`이고, 링크와 일반 파일은 `open_dir`에서 `Os`(`ELOOP`·`ENOTDIR`)로 실패한다. 어느 경우에도 `Dir`을 돌려주지 않는다.
   4. `LockFile`
@@ -206,6 +214,8 @@
      - 없는 pid는 `Broken(NotFound)`다.
      - `max_depth` 0과 257은 `Invalid`다.
      - `Changed`·`StartOrder`·`Cycle`·`TooDeep`·`QueryFailed`는 `ancestors_with`의 합성 계보 시험으로 확인한다.
+  6. 자기와 접속한 시험 프로세스의 `code`가 `own_code`와 같고, 다른 프로그램은 다르다. 같은 파일을 hardened runtime으로 서명해 띄우면 `hardened`가 참이다.
+  7. ⑪로 띄운 프로세스의 `program`과 `arguments`가 띄울 때 준 것과 같다. `new_session`으로 띄운 자식의 그룹 번호는 자기 pid이고 제어 단말이 없다. 인자 버퍼의 끊김·넘침·빈 인자는 합성 바이트로 확인한다.
 
 ## 3. Apple 프레임워크 (M2)
 

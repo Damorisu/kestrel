@@ -4,8 +4,8 @@ use crate::{
     fs::{Dir, Kind, copy_metadata, ensure_private_dir},
     lineage::*,
     lock::LockFile,
-    peer::identity,
-    process::{Child, ExitStatus, Signal, Spawn},
+    peer::{identity, own_code},
+    process::{Child, ExitStatus, Signal, Spawn, terminate},
     random, time,
     time::monotonic_raw,
 };
@@ -112,10 +112,11 @@ fn p(s: &str) -> &Path {
 fn abi_probe() {
     let temp = Temp::new("abi");
     let mut src = String::from(
-        "#include <copyfile.h>\n#include <sys/types.h>\n#include <sys/attr.h>\n#include <sys/vnode.h>\n#include <unistd.h>\n#include <sys/socket.h>\n#include <sys/un.h>\n#include <sys/sysctl.h>\n#include <sys/file.h>\n#include <mach/message.h>\n#include <poll.h>\n#include <spawn.h>\n#include <sys/wait.h>\n#include <signal.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <time.h>\n#include <fcntl.h>\n#include <errno.h>\n#include <sys/stat.h>\nint main(void){\nint (*fcopyfile_fn)(int, int, copyfile_state_t, copyfile_flags_t) = fcopyfile;\n(void)fcopyfile_fn;\nint (*bulk_fn)(int, void *, void *, size_t, uint64_t) = getattrlistbulk;\n(void)bulk_fn;\n",
+        "#include <copyfile.h>\n#include <sys/types.h>\n#include <sys/attr.h>\n#include <sys/vnode.h>\n#include <unistd.h>\n#include <sys/socket.h>\n#include <sys/un.h>\n#include <sys/sysctl.h>\n#include <sys/file.h>\n#include <mach/message.h>\n#include <poll.h>\n#include <spawn.h>\n#include <sys/wait.h>\n#include <signal.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <time.h>\n#include <fcntl.h>\n#include <errno.h>\n#include <sys/stat.h>\n#include <libproc.h>\n#include <limits.h>\nint main(void){\nint (*program_fn)(int, void *, uint32_t) = proc_pidpath;\n(void)program_fn;\nint (*fcopyfile_fn)(int, int, copyfile_state_t, copyfile_flags_t) = fcopyfile;\n(void)fcopyfile_fn;\nint (*bulk_fn)(int, void *, void *, size_t, uint64_t) = getattrlistbulk;\n(void)bulk_fn;\n",
     );
     let checks = [
         ("POSIX_SPAWN_SETPGROUP", POSIX_SPAWN_SETPGROUP as i64),
+        ("POSIX_SPAWN_SETSID", POSIX_SPAWN_SETSID as i64),
         ("POSIX_SPAWN_SETSIGDEF", POSIX_SPAWN_SETSIGDEF as i64),
         ("POSIX_SPAWN_SETSIGMASK", POSIX_SPAWN_SETSIGMASK as i64),
         (
@@ -274,6 +275,16 @@ fn abi_probe() {
         ),
         ("offsetof(struct kinfo_proc,kp_proc.p_pid)", PID as i64),
         ("offsetof(struct kinfo_proc,kp_eproc.e_ppid)", PPID as i64),
+        (
+            "offsetof(struct kinfo_proc,kp_eproc.e_ucred.cr_uid)",
+            CRED_UID as i64,
+        ),
+        ("offsetof(struct kinfo_proc,kp_eproc.e_tdev)", TDEV as i64),
+        ("sizeof(((struct kinfo_proc *)0)->kp_eproc.e_tdev)", 4),
+        ("NODEV", NODEV as i64),
+        ("PROC_PIDPATHINFO_MAXSIZE", PROGRAM_BYTES as i64),
+        ("ARG_MAX", ARGUMENT_BYTES as i64),
+        ("KERN_PROCARGS2", KERN_PROCARGS2 as i64),
         ("ELOOP", 62),
         ("ENOTDIR", 20),
         ("EEXIST", EEXIST as i64),
@@ -670,8 +681,10 @@ fn peer_pair() {
     let (a, b) = UnixStream::pair().unwrap();
     let me = identity(a.as_fd()).unwrap();
     assert_eq!(me.uid, crate::fs::geteuid());
+    assert!(me.is_same_user());
     assert_eq!(me.pid, std::process::id() as i32);
     assert_eq!(identity(b.as_fd()).unwrap(), me);
+    assert_eq!(me.code().unwrap(), own_code().unwrap());
 }
 
 #[test]
@@ -709,8 +722,10 @@ fn peer_child() {
         }
     };
     let peer = identity(stream.as_fd());
+    let code = peer.as_ref().map(|peer| peer.code().unwrap());
     drop(stream);
     child.finish();
+    assert_ne!(code.unwrap().hash, own_code().unwrap().hash);
     assert_eq!(peer.unwrap().pid, pid);
 }
 
@@ -816,12 +831,16 @@ fn synthetic_lineage() {
     let child = ProcInfo {
         pid: 3,
         ppid: 2,
+        uid: 0,
         start: (5, 1),
+        terminal: false,
     };
     let parent = ProcInfo {
         pid: 2,
         ppid: 1,
+        uid: 0,
         start: (5, 1),
+        terminal: false,
     };
     let check = |depth, mut rows: std::vec::IntoIter<ProcInfo>, reason| {
         let tree = ancestors_with(3, depth, |pid| {
@@ -870,7 +889,9 @@ fn lineage_at_depth_limit() {
         Ok(Some(ProcInfo {
             pid,
             ppid: pid - 1,
+            uid: 0,
             start: (1, pid),
+            terminal: false,
         }))
     })
     .unwrap();
@@ -975,4 +996,68 @@ fn open_writable_and_copy_metadata() {
         })
     ));
     fs::set_permissions(&src_path, fs::Permissions::from_mode(0o640)).unwrap();
+}
+
+#[test]
+fn a_program_signed_for_the_hardened_runtime_is_told_apart() {
+    let test = "tests::a_program_signed_for_the_hardened_runtime_is_told_apart";
+    if env::var("KESTREL_SYS_CHILD").as_deref() == Ok(test) {
+        let mut stream = UnixStream::connect(env::var_os("KESTREL_SYS_SOCKET").unwrap()).unwrap();
+        stream.read_to_end(&mut Vec::new()).unwrap();
+        return;
+    }
+    let temp = Temp::new("hardened");
+    let (exe, socket) = (temp.0.join("probe"), temp.0.join("s"));
+    fs::copy(env::current_exe().unwrap(), &exe).unwrap();
+    let signed = Command::new("/usr/bin/codesign")
+        .args(["--force", "--sign", "-", "--options", "runtime"])
+        .arg(&exe)
+        .output();
+    assert!(signed.unwrap().status.success());
+    let listener = UnixListener::bind(&socket).unwrap();
+    let mut spawn = Spawn::new(&exe).unwrap();
+    spawn.args(["--exact", test]).unwrap();
+    for (key, value) in [
+        ("KESTREL_SYS_CHILD", test.as_ref()),
+        ("KESTREL_SYS_SOCKET", socket.as_os_str()),
+    ] {
+        spawn.env(key.as_ref(), value).unwrap();
+    }
+    let mut child = Guard::single(spawn);
+    let (stream, _) = listener.accept().unwrap();
+    let code = identity(stream.as_fd()).unwrap().code().unwrap();
+    drop(stream);
+    assert_eq!(child.finish(), ExitStatus::Exited(0));
+    let own = own_code().unwrap();
+    assert!(code.hardened && !own.hardened);
+    assert_ne!(code.hash, own.hash);
+}
+
+#[test]
+fn a_running_program_tells_its_path_arguments_and_terminal() {
+    let mut spawn = Spawn::new(p("/bin/sleep")).unwrap();
+    spawn.args(["5"]).unwrap().new_session();
+    let child = Guard::start(spawn);
+    let pid = child.0.pid();
+    assert_eq!(program(pid).unwrap(), p("/bin/sleep"));
+    assert_eq!(arguments(pid, 9).unwrap(), ["/bin/sleep", "5"]);
+    assert_eq!(arguments(pid, 1).unwrap(), ["/bin/sleep"]);
+    let info = proc_info(pid).unwrap().unwrap();
+    assert_eq!((info.terminal, info.uid), (false, crate::fs::geteuid()));
+    child.0.signal_group(Signal::Kill).unwrap();
+    assert_eq!(program(1).unwrap(), p("/sbin/launchd"));
+    assert!(matches!(program(i32::MAX), Err(Error::Os { .. })));
+    assert!(matches!(arguments(1, 1), Err(Error::Os { .. })));
+}
+
+#[test]
+fn only_other_programs_can_be_asked_to_end() {
+    for pid in [i32::MIN, -1, 0, 1] {
+        assert!(matches!(terminate(pid), Err(Error::Invalid(_))));
+    }
+    let mut spawn = Spawn::new(p("/bin/sleep")).unwrap();
+    spawn.args(["5"]).unwrap();
+    let mut child = Guard::single(spawn);
+    terminate(child.0.pid()).unwrap();
+    assert_eq!(child.finish(), ExitStatus::Signaled(15));
 }

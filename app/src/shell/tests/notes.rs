@@ -59,7 +59,9 @@ pub(super) fn vault(folder: &Folder) -> Shell {
     let mut shell = Shell::new(false).unwrap();
     show(&shell, 1440.0, 900.0);
     send(&mut shell, Event::Focus(true));
-    shell.folder(folder.0.clone(), &Fixed).unwrap();
+    shell
+        .folder(Binding::OPEN_FOLDER, folder.0.clone(), &Fixed)
+        .unwrap();
     show(&shell, 1440.0, 900.0);
     shell
 }
@@ -161,7 +163,8 @@ fn the_first_window_asks_for_a_vault_by_mouse_and_by_key() {
         assert_eq!(shown(&shell, Area::OpenButton), "볼트 열기…  ⌘O");
         ask(&mut shell);
         assert_eq!(shell.requested(), Some(Binding::OPEN_FOLDER));
-        shell.folder(folder.0.clone(), &Fixed).unwrap();
+        let vault = folder.0.clone();
+        shell.folder(Binding::OPEN_FOLDER, vault, &Fixed).unwrap();
         assert_eq!(shell.focus, Area::Tabs);
         let start =
             "열린 노트가 없습니다|⌘P|빠른 전환|⇧⌘F|검색|⌘N|새 노트|⌘D|오늘 노트|⌘K|명령 팔레트";
@@ -400,7 +403,9 @@ fn text_that_cannot_be_saved_is_kept_aside_when_quitting() {
     let mut shell = start();
     show(&shell, 1440.0, 900.0);
     send(&mut shell, Event::Focus(true));
-    shell.folder(folder.0.clone(), &Fixed).unwrap();
+    shell
+        .folder(Binding::OPEN_FOLDER, folder.0.clone(), &Fixed)
+        .unwrap();
     show(&shell, 1440.0, 900.0);
     press_text(&mut shell, Area::Tree, "자료");
     command(&mut shell, READ_OR_EDIT);
@@ -550,7 +555,9 @@ fn the_last_vault_opens_again_and_a_missing_one_is_reported() {
     let start = || Shell::new(false).unwrap().at_home(home.0.clone()).unwrap();
     let mut shell = start();
     assert!(shell.notes.is_none());
-    shell.folder(folder.0.clone(), &Fixed).unwrap();
+    shell
+        .folder(Binding::OPEN_FOLDER, folder.0.clone(), &Fixed)
+        .unwrap();
     assert_eq!(start().notes.as_ref().unwrap().count(), 2);
     let own = fs::metadata(home.0.join(".kestrel/app")).unwrap();
     assert_eq!(own.permissions().mode() & 0o777, 0o700);
@@ -573,12 +580,16 @@ fn each_vault_opens_the_way_it_was_left() {
     let mut shell = start();
     shell.placed(place(1));
     assert_eq!(shell.placement(), place(1));
-    shell.folder(one.0.clone(), &Fixed).unwrap();
+    shell
+        .folder(Binding::OPEN_FOLDER, one.0.clone(), &Fixed)
+        .unwrap();
     assert_eq!(shell.placement(), None);
     shell.panes.sidebar.resize(40.0).unwrap();
     command(&mut shell, TOGGLE_CONTEXT);
     shell.placed(place(2));
-    shell.folder(two.0.clone(), &Fixed).unwrap();
+    shell
+        .folder(Binding::OPEN_FOLDER, two.0.clone(), &Fixed)
+        .unwrap();
     assert_eq!(shell.placement(), None);
     assert_eq!(widths(&mut shell), [280.0, 0.0]);
     command(&mut shell, TOGGLE_CONTEXT);
@@ -587,7 +598,9 @@ fn each_vault_opens_the_way_it_was_left() {
     let mut shell = start();
     assert_eq!(shell.placement(), place(3));
     assert_eq!(widths(&mut shell), [280.0, 280.0]);
-    shell.folder(one.0.clone(), &Fixed).unwrap();
+    shell
+        .folder(Binding::OPEN_FOLDER, one.0.clone(), &Fixed)
+        .unwrap();
     assert_eq!(shell.placement(), place(2));
     assert_eq!(widths(&mut shell), [280.0, 0.0]);
     command(&mut shell, TOGGLE_CONTEXT);
@@ -599,7 +612,9 @@ fn a_broken_layout_never_stops_a_vault_from_opening() {
     let (home, folder) = (Folder::new(), Folder::with_notes());
     let start = || Shell::new(false).unwrap().at_home(home.0.clone()).unwrap();
     let mut shell = start();
-    shell.folder(folder.0.clone(), &Fixed).unwrap();
+    shell
+        .folder(Binding::OPEN_FOLDER, folder.0.clone(), &Fixed)
+        .unwrap();
     shell.placed(None);
     let layouts = home.0.join(".kestrel/app/layouts");
     let kept = fs::read_dir(&layouts).unwrap().next().unwrap().unwrap();
@@ -908,7 +923,9 @@ fn a_shortcut_leaves_the_palette_for_what_it_opened() {
     let other = Folder::new();
     other.write("하나.md", "글");
     command(&mut shell, SWITCH_NOTE);
-    shell.folder(other.0.clone(), &Fixed).unwrap();
+    shell
+        .folder(Binding::OPEN_FOLDER, other.0.clone(), &Fixed)
+        .unwrap();
     assert!(shell.palette.is_none());
     assert!(shown(&shell, Area::Tree).contains("하나"));
 }

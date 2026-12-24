@@ -109,6 +109,9 @@ impl Shell {
             tab: self.note().is_some() || self.finder().is_some(),
             edit: self.note().is_some_and(|note| !note.reading),
             entry: self.chosen().is_some(),
+            name: self.chosen().is_some() || self.chosen_project().is_some(),
+            link: self.projects.is_linked(),
+            project: self.projects.current().is_some(),
         }
     }
 
@@ -553,7 +556,7 @@ impl Shell {
             .notes
             .as_ref()
             .map_or_else(Vec::new, |notes| notes.due(now));
-        let mut changed = !due.is_empty();
+        let mut changed = self.hear(now)? || !due.is_empty();
         let saved = self.save_all(due);
         self.tell(saved)?;
         if let Some((notes, id)) = self.notes.as_mut().zip(self.tabs.selected()) {
