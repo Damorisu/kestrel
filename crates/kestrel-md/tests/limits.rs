@@ -158,6 +158,11 @@ fn verify_tree(source: &str, doc: &Document) -> (usize, usize) {
             assert!(front.end <= first.source.start);
         }
     }
+    let mut prev = 0;
+    for address in &doc.addresses {
+        check_range(source, address, &root, prev);
+        prev = address.end;
+    }
     verify_blocks(source, &doc.blocks, &root, 0)
 }
 

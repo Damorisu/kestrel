@@ -5,6 +5,7 @@ use kestrel_ui::{
 use std::collections::HashSet;
 
 mod notes;
+mod places;
 
 fn size(w: f64, h: f64) -> Size {
     Size::new(w, h).unwrap()
@@ -33,8 +34,10 @@ fn areas(shell: &mut Shell) -> Regions {
 }
 
 fn press(shell: &mut Shell, key: NamedKey, modifiers: Modifiers) {
-    let key = KeyEvent::new(Key::Named(key), KeyState::Down, false, modifiers).unwrap();
-    send(shell, Event::Key(key));
+    for state in [KeyState::Down, KeyState::Up] {
+        let key = KeyEvent::new(Key::Named(key), state, false, modifiers).unwrap();
+        send(shell, Event::Key(key));
+    }
 }
 
 fn point(shell: &mut Shell, kind: PointerKind, x: f64, y: f64) {
@@ -285,7 +288,9 @@ fn shortcuts_are_unique_and_unfinished_commands_stay_off() {
         let off = shell.bindings().into_iter().filter(|b| !b.enabled);
         off.map(|b| b.key).collect()
     };
-    let nothing_open = ["o", "t", "s", "w", "z", "z", "a", "c", "x", "v", "f", "e"];
+    let nothing_open = [
+        "o", "t", "s", "", "", "", "w", "z", "z", "a", "c", "x", "v", "f", "e",
+    ];
     assert_eq!(off(&shell), nothing_open);
     let mut shell = shell;
     shell.present(View::Edit, &Fixed).unwrap();

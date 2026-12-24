@@ -3,6 +3,7 @@ mod context;
 mod flow;
 mod notes;
 mod paint;
+mod places;
 mod regions;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ use kestrel_ui::{
     KeyEvent, KeyState, Label, Measure, NamedKey, PointerKind, Rect, Role, Row, Size, Tabs, Target,
     Targets, Tree, Widget, search,
 };
+use places::Purpose;
 use regions::{Area, Panes, Regions, regions};
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -31,6 +33,7 @@ const FLOW_TAB: Id = Id(1);
 const START_TAB: Id = Id(2);
 const START_TITLE: &str = "시작";
 const MAX_FOUND: usize = 200;
+const LONGEST_MOVE: Duration = Duration::from_secs(60);
 const FOCUS_ORDER: [Area; 10] = [
     Area::SidebarButton,
     Area::PaletteButton,
@@ -46,6 +49,7 @@ const FOCUS_ORDER: [Area; 10] = [
 const OVERLAY: [Area; 3] = [Area::Scrim, Area::Field, Area::Results];
 
 struct Palette {
+    purpose: Purpose,
     field: Field,
     all: Vec<Row>,
     results: Tree,
@@ -56,18 +60,23 @@ impl Palette {
     fn new(all: Vec<Row>, hint: &str) -> kestrel_ui::Result<Self> {
         let field = Field::new(Area::Field.id(), EditState::default());
         let mut palette = Self {
+            purpose: Purpose::Open,
             field: field.with_hint(hint)?,
             all,
             results: Tree::new(&[])?,
             rows: 0,
         };
-        palette.search()?;
+        palette.list(palette.found())?;
         Ok(palette)
     }
 
-    fn search(&mut self) -> kestrel_ui::Result<()> {
+    fn found(&self) -> Vec<Row> {
         let mut rows = search(&self.all, self.field.state().text());
         rows.truncate(MAX_FOUND);
+        rows
+    }
+
+    fn list(&mut self, rows: Vec<Row>) -> kestrel_ui::Result<()> {
         self.results = Tree::new(&rows)?;
         self.rows = rows.len();
         Ok(())
@@ -390,7 +399,7 @@ impl Shell {
                 }
                 Ok(())
             }
-            Action::Edit(_) => self.palette.as_mut().map_or(Ok(()), Palette::search),
+            Action::Edit(_) => self.search_palette(),
             Action::Select(id) if area == Area::Records && self.note().is_some() => {
                 self.show_spot(id, measure)
             }
@@ -444,7 +453,7 @@ impl Client for Shell {
             self.active = active;
             self.capture = Capture::default();
             self.signal(active, measure)?;
-            if active {
+            if active && !self.is_moving() {
                 self.rescan()?;
                 self.notes.iter_mut().for_each(Notes::hurry);
                 self.on_tick(Instant::now())?;
@@ -455,7 +464,8 @@ impl Client for Shell {
             return Ok(true);
         }
         let moved = matches!(&event, Event::Pointer(p) if p.kind() == PointerKind::Move);
-        let Some(size) = self.size.get().filter(|_| !moved) else {
+        let ignored = moved || self.is_moving();
+        let Some(size) = self.size.get().filter(|_| !ignored) else {
             return Ok(false);
         };
         let regions = self.arrange(size, measure)?;
@@ -478,7 +488,14 @@ impl Client for Shell {
             }
             Event::Focus(_) | Event::Modifiers(_) | Event::Command(_) => return Ok(false),
         };
-        self.notice = None;
+        let released = match &event {
+            Event::Key(key) => key.state() != KeyState::Down,
+            Event::Pointer(pointer) => pointer.kind() == PointerKind::Up,
+            _ => false,
+        };
+        if !released {
+            self.notice = None;
+        }
         let Some(area) = area else {
             return Ok(true);
         };
@@ -554,6 +571,9 @@ impl Client for Shell {
     }
 
     fn folder(&mut self, path: PathBuf, measure: &dyn Measure) -> Result<()> {
+        if self.is_moving() {
+            return Ok(());
+        }
         self.show_palette(false, measure)?;
         self.open_vault(&path)?;
         if let Some(size) = self.size.get() {
@@ -573,11 +593,15 @@ impl Client for Shell {
     }
 
     fn closing(&mut self) {
+        let _ = self.finish_move(LONGEST_MOVE);
         let _ = self.save_now();
         self.keep_unsaved();
     }
 
     fn command(&mut self, id: u16, measure: &dyn Measure) -> Result<()> {
+        if self.is_moving() {
+            return Ok(());
+        }
         self.notice = None;
         self.run(id, measure)?;
         if let Some(size) = self.size.get() {

@@ -26,6 +26,10 @@ impl Watch {
         }
     }
 
+    pub const fn vault(&self) -> &Vault {
+        &self.vault
+    }
+
     pub fn look(&mut self, found: &mut dyn FnMut(&str, Option<Meta>) -> bool) -> Result<bool> {
         let entries = self.vault.scan()?;
         let changed = entries != self.entries;

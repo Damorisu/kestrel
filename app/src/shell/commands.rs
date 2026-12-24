@@ -17,6 +17,10 @@ pub(super) const READ_OR_EDIT: u16 = 13;
 pub(super) const UNDO: u16 = 14;
 pub(super) const REDO: u16 = 15;
 pub(super) const FIND_TAG: u16 = 16;
+pub(super) const RENAME: u16 = 17;
+pub(super) const RELOCATE: u16 = 18;
+pub(super) const DISCARD: u16 = 19;
+pub(super) const RESTORE: u16 = 20;
 
 const OWN_IDS: u16 = 1000;
 
@@ -63,7 +67,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 25] = [
+const BINDINGS: [Binding; 29] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -72,6 +76,10 @@ const BINDINGS: [Binding; 25] = [
     keyless(FIND_TAG, FILE, "태그로 찾기"),
     later(NEW_AGENT, FILE, "새 에이전트", "t"),
     key(SAVE_NOTE, FILE, "저장", "s"),
+    keyless(RENAME, FILE, "이름 바꾸기…"),
+    keyless(RELOCATE, FILE, "폴더로 옮기기…"),
+    keyless(DISCARD, FILE, "휴지통으로 옮기기"),
+    keyless(RESTORE, FILE, "휴지통에서 되살리기…"),
     key(CLOSE_TAB, FILE, "탭 닫기", "w"),
     shifted(Binding::CLOSE, FILE, "창 닫기", "w"),
     key(UNDO, EDIT, "실행 취소", "z"),
@@ -103,6 +111,7 @@ pub(super) struct Usable {
     pub(super) folder: bool,
     pub(super) vault: bool,
     pub(super) note: bool,
+    pub(super) entry: bool,
 }
 
 pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
@@ -113,7 +122,8 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             REDO => usable.redo,
             SHOW_FLOW => usable.flow,
             Binding::OPEN_FOLDER => usable.folder,
-            NEW_NOTE | SWITCH_NOTE | FIND_TAG => usable.vault,
+            NEW_NOTE | SWITCH_NOTE | FIND_TAG | RESTORE => usable.vault,
+            RENAME | RELOCATE | DISCARD => usable.entry,
             SAVE_NOTE | CLOSE_TAB | READ_OR_EDIT => usable.note,
             _ => usable.text || binding.menu != EDIT,
         };

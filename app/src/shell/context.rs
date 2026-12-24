@@ -278,7 +278,11 @@ impl Shell {
         let tag = rows.into_iter().flatten().find(|row| row.id == id);
         let tag = tag.filter(|_| id.0 / SHARE == TAGS.0);
         let tag = tag.map(|row| row.title.trim_start_matches('#').to_owned());
+        let place = self.palette.as_mut().and_then(|palette| palette.place(id));
         self.show_palette(false, measure)?;
+        if let Some(place) = place {
+            return self.put(place, measure);
+        }
         match (tag, u16::try_from(id.0)) {
             (Some(tag), _) => self.show_tagged(&tag, measure),
             (None, Ok(command)) => self.run(command, measure),

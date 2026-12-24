@@ -1,5 +1,6 @@
 use super::commands::{
-    CLOSE_TAB, NEW_NOTE, READ_OR_EDIT, REDO, SAVE_NOTE, SWITCH_NOTE, UNDO, Usable,
+    CLOSE_TAB, DISCARD, NEW_NOTE, READ_OR_EDIT, REDO, RELOCATE, RENAME, RESTORE, SAVE_NOTE,
+    SWITCH_NOTE, UNDO, Usable,
 };
 use super::{Palette, START_TAB, START_TITLE, Shell, regions::Area};
 use super::{context::Goal, flow::Summary};
@@ -8,7 +9,7 @@ use crate::state;
 use kestrel_ui::{Id, Measure, Rect, Role, Row, Size};
 use kestrel_vault::{Error, local};
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const TOO_BIG: &str = "볼트가 너무 크거나 깊습니다";
 const ATTACHMENTS: [&str; 22] = [
@@ -16,7 +17,7 @@ const ATTACHMENTS: [&str; 22] = [
     "mp3", "mp4", "ogg", "ogv", "pdf", "png", "svg", "wav", "webm", "webp",
 ];
 
-type Outcome<T> = Result<T, Failure>;
+pub(super) type Outcome<T> = Result<T, Failure>;
 
 pub(super) enum Failure {
     Note(Error),
@@ -35,16 +36,18 @@ impl From<kestrel_ui::Error> for Failure {
     }
 }
 
-fn reason(error: &Error) -> &'static str {
+pub(super) fn reason(error: &Error) -> &'static str {
     match error {
         Error::Limit("note bytes") => "4 MiB를 넘는 노트는 다룰 수 없습니다",
         Error::Limit("open notes") => "열린 노트가 너무 많습니다. 탭을 닫고 다시 여세요",
         Error::Limit(_) => TOO_BIG,
         Error::NotText => "UTF-8 글이 아니어서 열 수 없습니다",
         Error::Missing => "노트를 찾을 수 없습니다",
-        Error::ReadOnly => "쓸 권한이 없어 저장하지 못했습니다",
+        Error::ReadOnly => "쓸 권한이 없어 바꾸지 못했습니다",
         Error::Invalid(_) => "쓸 수 없는 이름입니다",
         Error::Taken => "같은 이름의 파일이 이미 있습니다",
+        Error::Stuck(_) => "링크를 고칠 수 없는 노트가 있어 그대로 두었습니다",
+        Error::Torn(_) => "옮기다 멈췄습니다. 이 노트의 링크를 확인하세요",
         Error::Changed | Error::File(_) => "노트를 읽거나 쓰지 못했습니다",
     }
 }
@@ -74,7 +77,7 @@ impl Shell {
     }
 
     pub(super) fn writing(&self) -> Option<&Note> {
-        let shown = self.focus == Area::Page && self.palette.is_none();
+        let shown = self.focus == Area::Page && self.palette.is_none() && !self.is_moving();
         self.note().filter(|note| shown && !note.reading)
     }
 
@@ -90,6 +93,9 @@ impl Shell {
     }
 
     pub(super) fn usable(&self) -> Usable {
+        if self.is_moving() {
+            return Usable::default();
+        }
         let writing = self.writing();
         Usable {
             text: self.palette.is_some() || writing.is_some(),
@@ -99,6 +105,7 @@ impl Shell {
             folder: !self.demo,
             vault: self.notes.is_some(),
             note: self.note().is_some(),
+            entry: self.chosen().is_some(),
         }
     }
 
@@ -148,14 +155,20 @@ impl Shell {
         match outcome {
             Ok(()) => Ok(()),
             Err(Failure::Note(error)) => {
-                self.warn(reason(&error));
+                let why = reason(&error);
+                match error {
+                    Error::Stuck(path) | Error::Torn(path) => {
+                        self.warn(format!("{why}: {}", shorten(&path)));
+                    }
+                    _ => self.warn(why),
+                }
                 Ok(())
             }
             Err(Failure::Ui(error)) => Err(error),
         }
     }
 
-    fn save_all(&mut self, ids: Vec<Id>) -> Outcome<()> {
+    pub(super) fn save_all(&mut self, ids: Vec<Id>) -> Outcome<()> {
         let mut outcome = Ok(());
         for id in ids {
             let saved = self.save(id);
@@ -187,7 +200,7 @@ impl Shell {
         Ok(())
     }
 
-    fn unsaved(&self) -> Vec<Id> {
+    pub(super) fn unsaved(&self) -> Vec<Id> {
         self.notes.as_ref().map_or_else(Vec::new, Notes::unsaved)
     }
 
@@ -236,7 +249,7 @@ impl Shell {
         Ok(true)
     }
 
-    fn close_note(&mut self, id: Id, measure: &dyn Measure) -> Outcome<()> {
+    pub(super) fn close_note(&mut self, id: Id, measure: &dyn Measure) -> Outcome<()> {
         self.save(id)?;
         if let Some(notes) = &mut self.notes {
             notes.close(id);
@@ -246,7 +259,9 @@ impl Shell {
             self.tabs.put(START_TAB, START_TITLE)?;
             self.start = true;
         }
-        self.focus = Area::Tabs;
+        if self.focus != Area::Tree {
+            self.focus = Area::Tabs;
+        }
         self.signal(self.active, measure)?;
         Ok(())
     }
@@ -275,6 +290,10 @@ impl Shell {
                 self.set_palette(Some(Palette::new(rows, "노트 찾기")?), measure)?;
             }
             SAVE_NOTE => self.save_all(self.tabs.selected().into_iter().collect())?,
+            RENAME => self.ask_name(measure)?,
+            RELOCATE => self.ask_folder(measure)?,
+            DISCARD => self.discard(measure)?,
+            RESTORE => self.ask_discarded(measure)?,
             CLOSE_TAB => {
                 if let Some(id) = self.note().map(|note| note.id) {
                     self.close_note(id, measure)?;
@@ -513,6 +532,9 @@ impl Shell {
     }
 
     pub(super) fn on_tick(&mut self, now: Instant) -> kestrel_ui::Result<bool> {
+        if self.is_moving() {
+            return self.finish_move(Duration::ZERO);
+        }
         let (version, active) = (self.version(), self.active);
         let due = self
             .notes

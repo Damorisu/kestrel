@@ -9,6 +9,9 @@ use crate::scan::{
 };
 use crate::unicode::replace_nul;
 use crate::{Inline, MAX_DEPTH, Span};
+use std::ops::Range;
+
+type Resolved = (usize, String, String, Option<Range<usize>>);
 
 struct Bracket {
     node: usize,
@@ -373,7 +376,7 @@ impl<'a> InlineParser<'a> {
             return;
         }
         let after_bracket = close_pos + 1;
-        let Some((end_pos, target, title)) =
+        let Some((end_pos, target, title, written)) =
             self.try_resolve_link(&opener, close_pos, after_bracket)
         else {
             self.push_text(close_pos, close_pos + 1, "]".to_owned());
@@ -387,6 +390,9 @@ impl<'a> InlineParser<'a> {
             self.push_text(close_pos, close_pos + 1, "]".to_owned());
             self.pos = close_pos + 1;
             return;
+        }
+        if let Some(written) = written {
+            self.defs.written(self.mapped.map_range(written));
         }
         let first_child = self.arena.nodes.get(opener.node).and_then(|n| n.next);
         let (children, inner_depth) =
@@ -433,7 +439,7 @@ impl<'a> InlineParser<'a> {
         opener: &Bracket,
         close_pos: usize,
         after: usize,
-    ) -> Option<(usize, String, String)> {
+    ) -> Option<Resolved> {
         if self.bytes.get(after) == Some(&b'(')
             && let Some(res) = self.parse_inline_link(after)
         {
@@ -441,7 +447,7 @@ impl<'a> InlineParser<'a> {
         }
         if let Some((end, label)) = parse_label(self.s, after) {
             let (target, title) = self.defs.resolve(&label)?;
-            return Some((end, target, title));
+            return Some((end, target, title, None));
         }
         let collapsed = self
             .s
@@ -454,10 +460,10 @@ impl<'a> InlineParser<'a> {
             return None;
         }
         let (target, title) = self.defs.resolve(label)?;
-        Some((end, target, title))
+        Some((end, target, title, None))
     }
 
-    fn parse_inline_link(&mut self, open_paren: usize) -> Option<(usize, String, String)> {
+    fn parse_inline_link(&mut self, open_paren: usize) -> Option<Resolved> {
         let last_rp = *self
             .last_rparen
             .get_or_insert_with(|| self.bytes.iter().rposition(|&b| b == b')'));
@@ -466,19 +472,20 @@ impl<'a> InlineParser<'a> {
         }
         let p = skip_ws_one_nl(self.bytes, open_paren + 1);
         if self.bytes.get(p) == Some(&b')') {
-            return Some((p + 1, String::new(), String::new()));
+            return Some((p + 1, String::new(), String::new(), None));
         }
         let (after_dest, target) = parse_destination(self.s, p)?;
+        let written = Some(p..after_dest);
         let after_ws = skip_ws_one_nl(self.bytes, after_dest);
         if self.bytes.get(after_ws) == Some(&b')') {
-            return Some((after_ws + 1, target, String::new()));
+            return Some((after_ws + 1, target, String::new(), written));
         }
         if after_ws > after_dest
             && let Some((after_title, title)) = parse_title(self.s, after_ws)
         {
             let end_ws = skip_ws_one_nl(self.bytes, after_title);
             if self.bytes.get(end_ws) == Some(&b')') {
-                return Some((end_ws + 1, target, title));
+                return Some((end_ws + 1, target, title, written));
             }
         }
         None

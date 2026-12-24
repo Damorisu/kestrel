@@ -14,7 +14,7 @@ use std::time::Instant;
 const MEETING: &str =
     "# 모임\n\n- [ ] 장소 정하기\n\n[[자료]]와 [[빈 이름]]을 본다.\n\n## 다음\n\n끝\n";
 
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -26,7 +26,7 @@ impl Drop for Folder {
 }
 
 impl Folder {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let (process, next) = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let folder = std::env::temp_dir().join(format!("kestrel-shell-{process}-{next}"));
@@ -34,7 +34,7 @@ impl Folder {
         Self(folder.canonicalize().unwrap())
     }
 
-    fn with_notes() -> Self {
+    pub(super) fn with_notes() -> Self {
         let folder = Self::new();
         fs::create_dir(folder.0.join("회의")).unwrap();
         folder.write("회의/첫 모임.md", MEETING);
@@ -42,20 +42,20 @@ impl Folder {
         folder
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(super) fn write(&self, path: &str, text: &str) {
         fs::write(self.0.join(path), text).unwrap();
     }
 
-    fn allow(&self, path: &str, mode: u32) {
+    pub(super) fn allow(&self, path: &str, mode: u32) {
         fs::set_permissions(self.0.join(path), fs::Permissions::from_mode(mode)).unwrap();
     }
 
-    fn read(&self, path: &str) -> String {
+    pub(super) fn read(&self, path: &str) -> String {
         fs::read_to_string(self.0.join(path)).unwrap()
     }
 }
 
-fn vault(folder: &Folder) -> Shell {
+pub(super) fn vault(folder: &Folder) -> Shell {
     let mut shell = Shell::new(false).unwrap();
     show(&shell, 1440.0, 900.0);
     send(&mut shell, Event::Focus(true));
@@ -64,14 +64,14 @@ fn vault(folder: &Folder) -> Shell {
     shell
 }
 
-fn meeting(folder: &Folder) -> Shell {
+pub(super) fn meeting(folder: &Folder) -> Shell {
     let mut shell = vault(folder);
     press_text(&mut shell, Area::Tree, "회의");
     press_text(&mut shell, Area::Tree, "첫 모임");
     shell
 }
 
-fn writing(folder: &Folder) -> Shell {
+pub(super) fn writing(folder: &Folder) -> Shell {
     let mut shell = meeting(folder);
     command(&mut shell, READ_OR_EDIT);
     go(&mut shell, Motion::TextEnd);
@@ -82,7 +82,7 @@ fn go(shell: &mut Shell, to: Motion) {
     send(shell, Event::Edit(Edit::Move { to, shift: false }));
 }
 
-fn shown(shell: &Shell, area: Area) -> String {
+pub(super) fn shown(shell: &Shell, area: Area) -> String {
     let window = shell.size.get().unwrap();
     let place = shell.regions(&shell.panes, window).unwrap().get(area);
     let list = shell.frame(window, false, &Fixed).unwrap();
@@ -99,7 +99,7 @@ fn wait(shell: &mut Shell, seconds: u64) {
     shell.list_context(&Fixed).unwrap();
 }
 
-fn look_around(shell: &mut Shell) {
+pub(super) fn look_around(shell: &mut Shell) {
     shell.notes.as_mut().unwrap().hurry();
     let clock = Instant::now();
     shell.on_tick(clock).unwrap();
@@ -111,7 +111,7 @@ fn look_around(shell: &mut Shell) {
     shell.list_context(&Fixed).unwrap();
 }
 
-fn section(shell: &Shell, name: &str) -> String {
+pub(super) fn section(shell: &Shell, name: &str) -> String {
     let all = shown(shell, Area::Records);
     let words: Vec<_> = all.split('|').collect();
     let at = words.iter().position(|word| *word == name).unwrap();

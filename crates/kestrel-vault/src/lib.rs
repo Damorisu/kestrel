@@ -1,6 +1,9 @@
+mod address;
 mod index;
+mod links;
 mod meta;
 mod path;
+mod place;
 mod scan;
 mod watch;
 
@@ -14,10 +17,14 @@ pub const MAX_VISITED: usize = 1_000_000;
 pub const MAX_DEPTH: usize = 32;
 const MAX_SAME_NAMES: u16 = 999;
 
+pub use address::local;
 pub use index::{Index, MAX_LISTED_TAGS};
 pub use kestrel_md::{Property, Value};
-pub use meta::{Link, Meta, Target, fold, local, tags_of};
-pub use path::{stem, title_from};
+pub use links::{Change, Links, Move};
+pub use meta::{Link, Meta, Target, fold, tags_of};
+pub use path::{clean_title, join, split, stem, title_from};
+pub use place::Moved;
+pub use scan::listing;
 pub use watch::{MAX_INDEX_BYTES, MAX_INDEXED_NOTE_BYTES, Watch};
 
 #[derive(Debug)]
@@ -29,6 +36,8 @@ pub enum Error {
     Missing,
     ReadOnly,
     Taken,
+    Stuck(String),
+    Torn(String),
     File(kestrel_base::Error),
 }
 
@@ -44,6 +53,8 @@ impl fmt::Display for Error {
             Self::Missing => f.write_str("note not found"),
             Self::ReadOnly => f.write_str("note is read-only"),
             Self::Taken => f.write_str("note name is taken"),
+            Self::Stuck(_) => f.write_str("a note's links cannot be changed"),
+            Self::Torn(_) => f.write_str("some links could not be put back"),
             Self::File(err) => err.fmt(f),
         }
     }
@@ -234,11 +245,7 @@ impl Vault {
             } else {
                 format!("{clean} {n}.md")
             };
-            let full = if folder.is_empty() {
-                filename.clone()
-            } else {
-                format!("{folder}/{filename}")
-            };
+            let full = path::join(folder, &filename);
             if full.len() > 1023 {
                 return Err(Error::Invalid("path"));
             }

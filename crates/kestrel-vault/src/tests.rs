@@ -1,6 +1,6 @@
 use crate::{
-    Error, MAX_NOTE_BYTES, Vault, Watch, path::clean_title, read_limited, scan, title_from,
-    vault_name,
+    Error, Links, MAX_NOTE_BYTES, Move, Vault, Watch, listing, path::clean_title, read_limited,
+    scan, title_from, vault_name,
 };
 use kestrel_base::rng::Rng;
 use kestrel_sys::fs::Dir;
@@ -281,4 +281,60 @@ fn a_watch_never_reports_more_than_its_room() {
     fs::remove_file(temp.0.join("2.md")).unwrap();
     write("3.md", 8);
     assert_eq!(look(), [sized("3.md", Some(8))]);
+}
+
+#[test]
+fn a_note_changed_during_a_move_keeps_both_changes() {
+    let temp = Temp::new("during");
+    let file = temp.0.join("가.md");
+    let first = "[[나]] 하나\n";
+    fs::write(&file, first).unwrap();
+    fs::write(temp.0.join("나.md"), "").unwrap();
+    let vault = Vault::open(&temp.0).unwrap();
+    let moved = Move {
+        from: "나.md".to_owned(),
+        to: "다.md".to_owned(),
+    };
+    let links = Links::new(&vault.scan().unwrap(), &moved, &|_| true);
+    let planned = links.change("가.md", first).unwrap().unwrap();
+    let cases = [
+        (
+            "[[나]] 하나 둘 [[나|셋]]\n",
+            "[[다]] 하나 둘 [[다|셋]]\n",
+            2,
+        ),
+        ("링크를 지운 글\n", "링크를 지운 글\n", 1),
+    ];
+    for (meanwhile, expected, links_after) in cases {
+        let mut change = planned.clone();
+        fs::write(&file, meanwhile).unwrap();
+        vault.write_change(&links, &mut change).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), expected);
+        assert_eq!(change.links, links_after);
+    }
+}
+
+#[test]
+fn a_listing_is_in_the_order_of_a_scan() {
+    for seed in 0..120 {
+        let mut rng = Rng::from_seed(seed);
+        let temp = Temp::new("order");
+        for _ in 0..14 {
+            let mut path = temp.0.clone();
+            for _ in 0..rng.below(3) {
+                path.push(random_name(&mut rng).trim_start_matches('.'));
+            }
+            let name = random_name(&mut rng);
+            let _ = fs::create_dir_all(&path);
+            let _ = fs::write(
+                path.join(format!("{}.md", name.trim_start_matches('.'))),
+                "",
+            );
+        }
+        let scanned = Vault::open(&temp.0).unwrap().scan().unwrap();
+        let notes = scanned.iter().filter(|e| e.kind == crate::Kind::Note);
+        let mut notes: Vec<&str> = notes.map(|entry| entry.path.as_str()).collect();
+        notes.sort_by_cached_key(|_| rng.next_u64());
+        assert_eq!(listing(notes), scanned, "{seed}");
+    }
 }

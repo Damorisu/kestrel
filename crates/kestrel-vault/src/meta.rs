@@ -1,4 +1,5 @@
-use crate::path::{is_md, stem};
+use crate::address::local;
+use crate::path::stem;
 use kestrel_md::{Document, Part, Property, Span, Value, parse};
 use kestrel_text::hangul::to_nfc;
 use std::collections::HashSet;
@@ -55,41 +56,19 @@ pub fn tags_of(property: &Property) -> Option<Vec<String>> {
     Some(tags)
 }
 
-pub fn local(from: &str, address: &str) -> Option<(String, String)> {
-    let (path, place) = address.split_once('#').unwrap_or((address, ""));
-    let (path, place) = (decoded(path)?, decoded(place)?);
-    if path.is_empty() {
-        return Some((from.to_owned(), place));
-    }
-    if !is_md(&path) || path.split('/').next()?.contains(':') {
-        return None;
-    }
-    let folder = from.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let folder = if path.starts_with('/') { "" } else { folder };
-    let mut parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => drop(parts.pop()?),
-            part => parts.push(part),
-        }
-    }
-    Some((parts.join("/"), place))
-}
-
-fn decoded(text: &str) -> Option<String> {
-    let mut bytes = text.bytes();
-    let mut out = Vec::with_capacity(text.len());
-    while let Some(byte) = bytes.next() {
-        out.push(if byte == b'%' {
-            let digit = |b: u8| char::from(b).to_digit(16);
-            let (high, low) = (digit(bytes.next()?)?, digit(bytes.next()?)?);
-            u8::try_from(high * 16 + low).ok()?
-        } else {
-            byte
-        });
-    }
-    String::from_utf8(out).ok()
+pub(crate) fn front_lines<'a>(
+    text: &'a str,
+    document: &Document,
+) -> impl Iterator<Item = (usize, &'a str)> {
+    let front = document.front.clone().unwrap_or_default();
+    let mut start = front.start;
+    let lines = text.get(front).unwrap_or_default();
+    let lines = lines.split_inclusive(['\n', '\r']).map(move |line| {
+        start += line.len();
+        let text = line.trim_start();
+        (start - text.len(), text)
+    });
+    lines.filter(|(_, text)| text.contains("[[") && !text.starts_with('#'))
 }
 
 fn cut(text: &str, bytes: usize) -> &str {
@@ -107,7 +86,7 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn inlines(&mut self, document: &Document, shift: usize, tags: bool) {
+    fn inlines(&mut self, document: &Document, shift: usize, body: bool) {
         document.visit(&mut |part| {
             let Part::Inline(inline) = part else {
                 return;
@@ -117,13 +96,13 @@ impl Reader<'_> {
                 Span::Wiki { note, .. } if !note.is_empty() => {
                     self.link(Target::Name(note_key(note)), at);
                 }
-                Span::Link { target, .. } => {
+                Span::Link { target, .. } if body => {
                     let local = local(self.path, target).filter(|(path, _)| path != self.path);
                     if let Some((path, _)) = local {
                         self.link(Target::Path(note_key(&path)), at);
                     }
                 }
-                Span::Tag(name) if tags => self.tag(name),
+                Span::Tag(name) if body => self.tag(name),
                 _ => {}
             }
         });
@@ -170,16 +149,7 @@ impl Reader<'_> {
     }
 
     fn front(&mut self, document: &Document) {
-        let front = document.front.clone().unwrap_or_default();
-        let mut start = front.start;
-        let lines = self.text.get(front).unwrap_or_default();
-        let lines = lines.split_inclusive(['\n', '\r']).map(|line| {
-            start += line.len();
-            let text = line.trim_start();
-            (start - text.len(), text)
-        });
-        let linking = |(_, text): &(usize, &str)| text.contains("[[") && !text.starts_with('#');
-        for (shift, line) in lines.filter(linking).take(MAX_LINKS) {
+        for (shift, line) in front_lines(self.text, document).take(MAX_LINKS) {
             if let Ok(line) = parse(line) {
                 self.inlines(&line, shift, false);
             }

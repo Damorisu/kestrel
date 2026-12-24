@@ -9,14 +9,15 @@ use kestrel_edit::Editor;
 use kestrel_md::{Document, Inline, Kind as Block, Part, parse, plain};
 use kestrel_ui::{Builder, Event, Id, Measure, Rect, Result as UiResult, Row, Theme, Widget};
 use kestrel_vault::{
-    Entry, Error, Index, Kind, Link, Meta, Result, Stamp, Vault, Watch, fold, local, stem,
-    title_from,
+    Entry, Error, Index, Kind, Link, Meta, Move, Moved, Result, Stamp, Vault, Watch, clean_title,
+    fold, join, local, split, stem, title_from,
 };
-use lookout::{Found, Lookout};
+use lookout::{Ask, Found, Lookout};
 use reader::Reader;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 use store::Store;
 
@@ -27,6 +28,7 @@ const TITLE_BYTES: usize = 240;
 const MAX_OPEN: usize = 100;
 const MAX_HEADINGS: usize = 4_000;
 const NEW_TITLE: &str = "제목 없음";
+const MOVING: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy)]
 struct Unsaved {
@@ -65,6 +67,7 @@ pub(crate) struct Notes {
     next: u64,
     open: Vec<Note>,
     lookout: Option<Lookout>,
+    moving: Option<(String, Receiver<Result<Moved>>)>,
     pub(crate) indexed: bool,
     pub(crate) version: u64,
 }
@@ -232,7 +235,11 @@ impl Note {
 }
 
 fn folder(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+    split(path).0
+}
+
+pub(crate) const fn is_entry(id: Id) -> bool {
+    id.0 >= FIRST_ID
 }
 
 fn title_of(text: &[Inline]) -> String {
@@ -272,6 +279,7 @@ impl Notes {
             next: FIRST_ID,
             open: Vec::new(),
             lookout: None,
+            moving: None,
             indexed: false,
             version: 0,
         };
@@ -302,7 +310,7 @@ impl Notes {
 
     fn remember(&mut self, path: String) {
         if let Some(lookout) = &mut self.lookout {
-            lookout.ask(Some(path));
+            lookout.ask(Ask::One(path));
         } else if let Ok(text) = self.store.read(&path) {
             let meta = Meta::read(&path, &text);
             self.version += u64::from(self.index.put(&path, Some(meta)));
@@ -427,8 +435,7 @@ impl Notes {
         if self.open.len() >= MAX_OPEN {
             return Err(Error::Limit("open notes"));
         }
-        let mut entries = self.index.notes();
-        let Some(entry) = entries.find(|entry| self.ids.get(&entry.path) == Some(&id)) else {
+        let Some(entry) = self.entry(id).filter(|entry| entry.kind == Kind::Note) else {
             return Ok(false);
         };
         self.open.push(Note::read(id, entry, &self.store)?);
@@ -436,13 +443,13 @@ impl Notes {
     }
 
     pub(crate) fn create(&mut self, beside: Option<Id>) -> Result<Option<Id>> {
-        let mut entries = self.index.entries().iter();
-        let near = entries.find(|entry| self.ids.get(&entry.path).copied() == beside);
+        let near = beside.and_then(|id| self.entry(id));
         let folder = near.map_or("", |entry| match entry.kind {
             Kind::Folder => entry.path.as_str(),
             Kind::Note => folder(&entry.path),
         });
-        let path = self.store.create(folder, NEW_TITLE)?;
+        let folder = folder.to_owned();
+        let path = self.store.create(&folder, NEW_TITLE)?;
         self.scan()?;
         Ok(self.ids.get(&path).copied())
     }
@@ -450,10 +457,140 @@ impl Notes {
     pub(crate) fn create_named(&mut self, from: &str, name: &str) -> Result<Option<Id>> {
         let (wanted, title) = name.rsplit_once('/').unwrap_or((folder(from), name));
         let wanted = wanted.strip_prefix('/').unwrap_or(wanted);
-        let mut folders = self.index.entries().iter();
-        let same = |e: &&Entry| e.kind == Kind::Folder && fold(&e.path) == fold(wanted);
-        let folder = folders.find(same).map_or(wanted, |entry| &entry.path);
-        let path = self.store.create_only(folder, stem(title))?;
+        let folder = self.folder_at(wanted).map_or(wanted, |entry| &entry.path);
+        let folder = folder.to_owned();
+        let path = self.store.create_only(&folder, stem(title))?;
+        self.scan()?;
+        Ok(self.ids.get(&path).copied())
+    }
+
+    pub(crate) fn entry(&self, id: Id) -> Option<&Entry> {
+        let mut entries = self.index.entries().iter();
+        entries.find(|entry| self.ids.get(&entry.path) == Some(&id))
+    }
+
+    pub(crate) fn folder_at(&self, path: &str) -> Option<&Entry> {
+        let mut entries = self.index.entries().iter();
+        entries.find(|entry| entry.kind == Kind::Folder && fold(&entry.path) == fold(path))
+    }
+
+    pub(crate) fn can_name(&self, id: Id, title: &str) -> Result<()> {
+        let entry = self.entry(id).ok_or(Error::Missing)?;
+        let wanted = fold(&join(folder(&entry.path), &clean_title(title)?));
+        let same = |other: &Entry| {
+            let path = match other.kind {
+                Kind::Note => stem(&other.path),
+                Kind::Folder => &other.path,
+            };
+            other.kind == entry.kind && other.path != entry.path && fold(path) == wanted
+        };
+        if self.index.entries().iter().any(same) {
+            return Err(Error::Taken);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn folders_for(&self, id: Id) -> Vec<Row> {
+        let Some(moved) = self.entry(id).map(|entry| entry.path.as_str()) else {
+            return Vec::new();
+        };
+        let inside = format!("{moved}/");
+        let usable = |entry: &&Entry| {
+            let path = &entry.path;
+            let within = path == moved || path.starts_with(&inside);
+            entry.kind == Kind::Folder && !within && path != folder(moved)
+        };
+        let row = |entry: &Entry| {
+            let title = shorten(&entry.path);
+            Some(Row {
+                title,
+                ..self.row(entry, 0, "")?
+            })
+        };
+        let folders = self.index.entries().iter().filter(usable);
+        folders.filter_map(row).collect()
+    }
+
+    pub(crate) fn relocate(&mut self, id: Id, to: &str) -> Result<()> {
+        let from = self.entry(id).ok_or(Error::Missing)?.path.clone();
+        let (tell, told) = channel();
+        if let Some(lookout) = &mut self.lookout {
+            lookout.ask(Ask::Move(from.clone(), to.to_owned(), tell));
+        } else {
+            let _ = tell.send(self.store.relocate(&from, to));
+        }
+        self.moving = Some((from, told));
+        Ok(())
+    }
+
+    pub(crate) const fn is_moving(&self) -> bool {
+        self.moving.is_some()
+    }
+
+    pub(crate) fn moved(&mut self, wait: Duration) -> Option<Result<(Id, bool, Moved)>> {
+        let (from, told) = self.moving.take()?;
+        let moved = match told.recv_timeout(wait) {
+            Err(RecvTimeoutError::Timeout) => {
+                self.moving = Some((from, told));
+                return None;
+            }
+            Err(RecvTimeoutError::Disconnected) => Err(Error::Torn(from.clone())),
+            Ok(moved) => moved,
+        };
+        Some(moved.and_then(|moved| {
+            let to = moved.path.clone();
+            let stays = folder(&from) == folder(&to);
+            let id = self.arrive(&Move { from, to })?;
+            Ok((id, stays, moved))
+        }))
+    }
+
+    fn arrive(&mut self, step: &Move) -> Result<Id> {
+        let inside = self.ids.extract_if(|path, _| step.place(path).is_some());
+        let inside: Vec<_> = inside.collect();
+        let placed = |(path, id): (String, Id)| Some((step.place(&path)?, id));
+        self.ids.extend(inside.into_iter().filter_map(placed));
+        for note in &mut self.open {
+            note.path = step.place(&note.path).unwrap_or(note.path.clone());
+            note.parsed = u64::MAX;
+        }
+        self.watch(Instant::now(), false);
+        self.scan()?;
+        for id in self.open.iter().map(|note| note.id).collect::<Vec<_>>() {
+            let looked = self.look(id);
+            let title = self.entry(id).map(|entry| entry.title.clone());
+            if let Some(note) = self.get_mut(Some(id)) {
+                note.title = title.unwrap_or(note.title.clone());
+                note.parse()?;
+            }
+            if let Err(error) = looked
+                && !matches!(error, Error::Missing)
+            {
+                return Err(error);
+            }
+        }
+        self.ids.get(&step.to).copied().ok_or(Error::Missing)
+    }
+
+    pub(crate) fn discard(&mut self, id: Id) -> Result<(String, Vec<Id>)> {
+        let path = self.entry(id).ok_or(Error::Missing)?.path.clone();
+        self.store.discard(&path)?;
+        self.scan()?;
+        let gone = Move {
+            from: path.clone(),
+            to: String::new(),
+        };
+        let open = self.open.iter();
+        let open = open.filter(|note| gone.place(&note.path).is_some());
+        Ok((path, open.map(|note| note.id).collect()))
+    }
+
+    pub(crate) fn discarded(&self) -> Result<Vec<Entry>> {
+        self.store.discarded()
+    }
+
+    pub(crate) fn restore(&mut self, path: &str) -> Result<Option<Id>> {
+        let path = self.store.restore(path)?;
         self.scan()?;
         Ok(self.ids.get(&path).copied())
     }
@@ -546,6 +683,9 @@ impl Notes {
     }
 
     pub(crate) fn wake(&self, now: Instant, active: bool) -> Option<Duration> {
+        if self.is_moving() {
+            return Some(MOVING);
+        }
         let lookout = self.lookout.as_ref()?;
         let due = self.open.iter().filter_map(Note::due).min();
         let due = due.map(|due| due.saturating_duration_since(now));

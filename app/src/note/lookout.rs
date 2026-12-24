@@ -1,4 +1,4 @@
-use kestrel_vault::{Meta, Watch};
+use kestrel_vault::{Meta, Moved, Result, Watch};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -7,6 +7,12 @@ const PAUSE: Duration = Duration::from_secs(5);
 const REST_SHARE: u32 = 50;
 const SOON: Duration = Duration::from_millis(100);
 const CALM: Duration = Duration::from_secs(2);
+
+pub(super) enum Ask {
+    Round,
+    One(String),
+    Move(String, String, Sender<Result<Moved>>),
+}
 
 pub(super) enum Found {
     Note(String, Option<Meta>),
@@ -18,7 +24,7 @@ pub(super) enum Found {
 }
 
 pub(super) struct Lookout {
-    ask: Sender<Option<String>>,
+    ask: Sender<Ask>,
     found: Receiver<Found>,
     waiting: usize,
     next: Instant,
@@ -36,12 +42,12 @@ impl Lookout {
             waiting: 0,
             next: Instant::now(),
         };
-        lookout.ask(None);
+        lookout.ask(Ask::Round);
         Ok(lookout)
     }
 
-    pub(super) fn ask(&mut self, path: Option<String>) {
-        self.waiting += usize::from(self.ask.send(path).is_ok());
+    pub(super) fn ask(&mut self, ask: Ask) {
+        self.waiting += usize::from(self.ask.send(ask).is_ok());
     }
 
     pub(super) fn hurry(&mut self) {
@@ -50,7 +56,7 @@ impl Lookout {
 
     pub(super) fn patrol(&mut self, now: Instant) {
         if self.waiting == 0 && now >= self.next {
-            self.ask(None);
+            self.ask(Ask::Round);
         }
     }
 
@@ -70,17 +76,28 @@ impl Lookout {
     }
 }
 
-fn run(mut watch: Watch, asked: &Receiver<Option<String>>, tell: &Sender<Found>) {
-    while let Ok(path) = asked.recv() {
+fn run(mut watch: Watch, asked: &Receiver<Ask>, tell: &Sender<Found>) {
+    while let Ok(ask) = asked.recv() {
         let clock = Instant::now();
         let mut found = |path: &str, meta| tell.send(Found::Note(path.to_owned(), meta)).is_ok();
-        let end = if let Some(path) = path {
-            watch.look_at(&path, &mut found);
-            Found::One
-        } else {
-            let listed = watch.look(&mut found).ok();
-            let took = clock.elapsed();
-            Found::Round { listed, took }
+        let end = match ask {
+            Ask::Round => {
+                let listed = watch.look(&mut found).ok();
+                let took = clock.elapsed();
+                Found::Round { listed, took }
+            }
+            Ask::One(path) => {
+                watch.look_at(&path, &mut found);
+                Found::One
+            }
+            Ask::Move(from, to, done) => {
+                let moved = watch.vault().relocate(&from, &to);
+                if moved.is_ok() {
+                    let _ = watch.look(&mut found);
+                }
+                let _ = done.send(moved);
+                Found::One
+            }
         };
         if tell.send(end).is_err() {
             return;

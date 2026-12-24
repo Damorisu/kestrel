@@ -129,15 +129,15 @@ impl Tree {
             }
         }
         next.unfold();
-        let still = |at: Option<usize>| {
-            let id = self.items.get(at?)?.id;
-            let mut shown = next.shown.iter().copied();
-            shown.find(|&at| {
-                let item = next.items.get(at);
-                item.is_some_and(|item| item.enabled && item.id == id)
-            })
-        };
-        let (selected, pressed) = (still(self.selected), still(self.pressed));
+        let shown = next.shown.iter().filter_map(|&at| {
+            let item = next.items.get(at).filter(|item| item.enabled)?;
+            Some((item.id, at))
+        });
+        let shown: HashMap<Id, usize> = shown.collect();
+        let still = |at: usize| shown.get(&self.items.get(at)?.id).copied();
+        let near = |at: usize| (at..self.items.len()).chain((0..at).rev());
+        let selected = self.selected.and_then(|at| near(at).find_map(still));
+        let pressed = self.pressed.and_then(still);
         next.selected = selected.or(next.selected);
         next.pressed = pressed;
         next.focused = self.focused;
