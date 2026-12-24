@@ -390,20 +390,24 @@ fn pop_timer(host: &FakeHost) -> Option<TimerEntry> {
 }
 
 #[test]
-fn timer_arms_at_most_one_redraws_by_tick_result_and_stops_after_terminate() {
+fn the_earliest_wake_wins_redraws_by_tick_result_and_stops_after_terminate() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let mut client = NoteClient::new(Rc::clone(&log));
-    client.wake_delay = Some(Duration::from_millis(50));
+    client.wake_delay = Some(Duration::from_secs(60));
     client.tick_results = vec![Err(Error::Invalid("save")), Ok(true), Ok(false)];
 
     let log_check = Rc::clone(&log);
     let host = FakeHost::new(move |m, c| {
         c.launched(m);
-        assert_eq!(c.host.0.borrow().timers.len(), 1);
-        assert_eq!(c.host.0.borrow().timers[0].0, Duration::from_millis(50));
-
         c.event(m, NativeEvent::Focus(true));
         c.command(m, RUN);
+        let timers = c.host.0.borrow();
+        let delays: Vec<u128> = timers.timers.iter().map(|t| t.0.as_millis()).collect();
+        drop(timers);
+        assert_eq!(delays, [60_000, 25]);
+        let (_, overtaken) = pop_timer(&c.host).unwrap();
+        overtaken(m);
+        assert!(!log_check.borrow().iter().any(|s| s.starts_with("tick")));
         assert_eq!(c.host.0.borrow().timers.len(), 1);
 
         let before = c.host.0.borrow().redraw_calls;
@@ -468,13 +472,13 @@ fn wake_is_queried_after_event_command_and_folder_and_recovers_from_later_error(
         assert_eq!(c.host.0.borrow().timers.len(), 1);
         assert_eq!(c.host.0.borrow().timers[0].0, Duration::from_millis(25));
         let _ = pop_timer(&c.host);
-        c.state.borrow_mut().armed = false;
+        c.state.borrow_mut().due = None;
 
         c.command(m, RUN);
         assert_eq!(c.host.0.borrow().timers.len(), 1);
         assert_eq!(c.host.0.borrow().timers[0].0, Duration::from_millis(30));
         let _ = pop_timer(&c.host);
-        c.state.borrow_mut().armed = false;
+        c.state.borrow_mut().due = None;
 
         c.host.0.borrow_mut().folder_hook =
             Some(Box::new(|_, _, _| Ok(Some(PathBuf::from("/tmp/vault")))));

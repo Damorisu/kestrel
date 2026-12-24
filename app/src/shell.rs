@@ -1,6 +1,7 @@
 mod commands;
 mod context;
 mod daily;
+mod find;
 mod flow;
 mod notes;
 mod paint;
@@ -12,20 +13,22 @@ mod tests;
 use crate::args::View;
 use crate::note::Notes;
 use commands::{
-    FIND_TAG, GO_BODY, GO_TOOLBAR, OPEN_PALETTE, SHOW_FLOW, SWITCH_NOTE, TOGGLE_CONTEXT,
-    TOGGLE_SIDEBAR,
+    FIND_TAG, GO_BODY, GO_TOOLBAR, OPEN_PALETTE, SEARCH_NOTES, SHOW_FLOW, SWITCH_NOTE,
+    TOGGLE_CONTEXT, TOGGLE_SIDEBAR,
 };
 use context::{Context, Goal};
+use find::Finder;
 use flow::FlowView;
 use kestrel_base::time::{Date, DateTime};
 use kestrel_macos::{Binding, Client, EditorSnapshot, Error, Result};
+use kestrel_search::rank;
 use kestrel_ui::{
-    Action, Button, Capture, DisplayList, EditState, Event, Face, Field, FieldView, Font, Id, Key,
-    KeyEvent, KeyState, Label, Measure, NamedKey, PointerKind, Rect, Role, Row, Size, Tabs, Target,
-    Targets, Tree, Widget, search,
+    Action, Button, Capture, DisplayList, Edit, EditState, Event, Face, Field, FieldView, Font, Id,
+    Key, KeyEvent, KeyState, Label, Measure, NamedKey, PointerKind, Rect, Role, Row, Size, Tabs,
+    Target, Targets, Tree, Widget,
 };
 use places::Purpose;
-use regions::{Area, Panes, Regions, regions};
+use regions::{Area, Body, Panes, Regions, regions};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -33,10 +36,12 @@ use std::time::{Duration, Instant};
 const FONT_PT: f64 = 13.0;
 const FLOW_TAB: Id = Id(1);
 const START_TAB: Id = Id(2);
+const SEARCH_TAB: Id = Id(3);
 const START_TITLE: &str = "시작";
+const DEMO_QUERY: &str = "조합";
 const MAX_FOUND: usize = 200;
 const LONGEST_MOVE: Duration = Duration::from_secs(60);
-const FOCUS_ORDER: [Area; 10] = [
+const FOCUS_ORDER: [Area; 12] = [
     Area::SidebarButton,
     Area::PaletteButton,
     Area::ContextButton,
@@ -45,6 +50,8 @@ const FOCUS_ORDER: [Area; 10] = [
     Area::Tabs,
     Area::OpenButton,
     Area::Page,
+    Area::SearchField,
+    Area::Found,
     Area::ContextBar,
     Area::Records,
 ];
@@ -73,9 +80,11 @@ impl Palette {
     }
 
     fn found(&self) -> Vec<Row> {
-        let mut rows = search(&self.all, self.field.state().text());
-        rows.truncate(MAX_FOUND);
-        rows
+        let usable: Vec<&Row> = self.all.iter().filter(|row| row.enabled).collect();
+        let (state, titles) = (self.field.state(), usable.iter().map(|row| &*row.title));
+        let found = rank(state.text(), titles);
+        let found = found.iter().filter_map(|at| usable.get(*at));
+        found.take(MAX_FOUND).map(|row| (*row).clone()).collect()
     }
 
     fn list(&mut self, rows: Vec<Row>) -> kestrel_ui::Result<()> {
@@ -98,6 +107,7 @@ pub(crate) struct Shell {
     flow: Option<FlowView>,
     notes: Option<Notes>,
     context: Context,
+    finder: Option<Finder>,
     pending: Option<Goal>,
     page: Rect,
     home: Option<PathBuf>,
@@ -156,6 +166,7 @@ impl Shell {
             flow,
             notes,
             context: Context::new()?,
+            finder: None,
             pending: None,
             page: Rect::ZERO,
             home: None,
@@ -198,6 +209,18 @@ impl Shell {
         match view {
             View::Shell => Ok(()),
             View::Palette => self.show_palette(true, measure),
+            View::Search => {
+                self.run(SEARCH_NOTES, measure)?;
+                let text = DEMO_QUERY.to_owned();
+                self.fill_search(
+                    Edit::Insert {
+                        text,
+                        replace: None,
+                    },
+                    measure,
+                )?;
+                self.search(true)
+            }
             View::Note | View::Edit => {
                 let notes = self.notes.as_ref();
                 if let Some(id) = notes.and_then(|notes| notes.find(flow::DEMO_NOTE)) {
@@ -233,6 +256,8 @@ impl Shell {
                 &mut note.editor
             }
             Area::Page => &mut self.flow.as_mut()?.flow,
+            Area::SearchField => &mut self.finder.as_mut()?.field,
+            Area::Found => &mut self.finder.as_mut()?.tree,
             Area::ContextBar => &mut self.panes.context,
             Area::Records if self.note().is_some() => &mut self.context.tree,
             Area::Records => &mut self.flow.as_mut()?.records,
@@ -251,7 +276,12 @@ impl Shell {
     fn regions(&self, panes: &Panes, size: Size) -> kestrel_ui::Result<Regions> {
         let rows = self.palette.as_ref().map(|palette| palette.rows);
         let summary = self.about().as_ref().map(paint::summary_height);
-        regions(panes, rows, summary, self.notes.is_none(), size)
+        let body = match self.notes {
+            None => Body::Start,
+            Some(_) if self.finder().is_some() => Body::Search,
+            Some(_) => Body::Page,
+        };
+        regions(panes, rows, summary, body, size)
     }
 
     fn warn(&mut self, notice: impl Into<String>) {
@@ -265,6 +295,7 @@ impl Shell {
     fn arrange(&mut self, size: Size, measure: &dyn Measure) -> kestrel_ui::Result<Regions> {
         self.panes.fit(size.w())?;
         self.settle(size, measure)?;
+        self.keep_found(Instant::now())?;
         let regions = self.regions(&self.panes, size)?;
         let closed = self.focus == Area::Page && !self.has_page();
         if closed || !regions.shows(self.focus) {
@@ -353,6 +384,7 @@ impl Shell {
             }
             GO_TOOLBAR => self.move_focus(Area::SidebarButton, measure)?,
             FIND_TAG => self.show_tags(measure)?,
+            SEARCH_NOTES if self.notes.is_some() => self.open_search(measure)?,
             _ => self.note_command(command, measure)?,
         }
         Ok(())
@@ -403,7 +435,9 @@ impl Shell {
                 }
                 Ok(())
             }
+            Action::Edit(_) if area == Area::SearchField => self.search(true),
             Action::Edit(_) => self.search_palette(),
+            Action::Activate(id) if area == Area::Found => self.open_found(id, measure),
             Action::Select(id) if area == Area::Records && self.note().is_some() => {
                 self.show_spot(id, measure)
             }
@@ -446,6 +480,7 @@ impl Shell {
                 }
                 Ok(None)
             }
+            _ if self.focus == Area::SearchField => Ok(Some(Area::Found)),
             _ => Ok(Some(self.focus)),
         }
     }
@@ -477,6 +512,7 @@ impl Client for Shell {
         let area = match &event {
             Event::Key(key) => self.key(*key, &targets, measure)?,
             Event::Edit(_) if self.palette.is_some() => Some(Area::Field),
+            Event::Edit(_) if self.asking().is_some() => Some(Area::SearchField),
             Event::Edit(_) => self.writing().map(|_| Area::Page),
             Event::Pointer(_) | Event::Wheel(_) => {
                 let id = self.capture.route(&targets, &event);
@@ -552,16 +588,19 @@ impl Client for Shell {
         if let Some(palette) = &self.palette {
             return snapshot(palette.field.state());
         }
+        if let Some(finder) = self.asking() {
+            return snapshot(finder.field.state());
+        }
         let state = self.writing()?.editor.state().ok()?;
         snapshot(&state).map(EditorSnapshot::lines)
     }
 
     fn copied(&self) -> Option<String> {
-        let selected = if let Some(palette) = &self.palette {
-            let state = palette.field.state();
-            state.text().get(state.selection())
-        } else {
-            self.writing()?.editor.selected()
+        let palette = self.palette.as_ref().map(|palette| &palette.field);
+        let field = palette.or_else(|| Some(&self.asking()?.field));
+        let selected = match field.map(Field::state) {
+            Some(state) => state.text().get(state.selection()),
+            None => self.writing()?.editor.selected(),
         };
         selected.filter(|text| !text.is_empty()).map(str::to_owned)
     }

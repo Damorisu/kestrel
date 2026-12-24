@@ -23,11 +23,11 @@ pub use daily::{day_folder, day_template, fill, templates};
 pub use index::{Index, MAX_LISTED_TAGS};
 pub use kestrel_md::{Property, Value};
 pub use links::{Change, Links, Move};
-pub use meta::{Link, Meta, Target, fold, tags_of};
+pub use meta::{Link, Meta, Target, excerpt, fold, tags_of};
 pub use path::{clean_title, join, split, stem, title_from};
 pub use place::Moved;
 pub use scan::listing;
-pub use watch::{MAX_INDEX_BYTES, MAX_INDEXED_NOTE_BYTES, Watch};
+pub use watch::{MAX_INDEX_BYTES, MAX_INDEXED_NOTE_BYTES, Seen, Watch};
 
 #[derive(Debug)]
 pub enum Error {

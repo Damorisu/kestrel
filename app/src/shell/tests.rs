@@ -5,6 +5,7 @@ use kestrel_ui::{
 use std::collections::HashSet;
 
 mod daily;
+mod find;
 mod notes;
 mod places;
 
@@ -171,7 +172,7 @@ fn tab_visits_each_visible_control_in_order() {
     let regions = areas(&mut shell);
     let mut order = FOCUS_ORDER.to_vec();
     order.retain(|area| regions.shows(*area));
-    assert_eq!(order.len(), FOCUS_ORDER.len() - 1);
+    assert_eq!(order.len(), FOCUS_ORDER.len() - 3);
     let start = order.iter().position(|a| *a == Area::Tree).unwrap() + 1;
     order.rotate_left(start);
     for expected in order {
@@ -245,6 +246,7 @@ fn results_run_by_arrow_keys_and_by_clicking() {
     command(&mut shell, OPEN_PALETTE);
     typed(&mut shell, "전환");
     press(&mut shell, NamedKey::Down, Modifiers::NONE);
+    press(&mut shell, NamedKey::Down, Modifiers::NONE);
     press(&mut shell, NamedKey::Enter, Modifiers::NONE);
     assert_eq!(widths(&mut shell), [0.0, 280.0]);
     command(&mut shell, OPEN_PALETTE);
@@ -290,15 +292,15 @@ fn shortcuts_are_unique_and_unfinished_commands_stay_off() {
         off.map(|b| b.key).collect()
     };
     let nothing_open = [
-        "o", "t", "s", "", "", "", "w", "z", "z", "a", "c", "x", "v", "", "f", "e",
+        "o", "t", "s", "", "", "", "w", "z", "z", "a", "c", "x", "v", "", "e",
     ];
     assert_eq!(off(&shell), nothing_open);
     let mut shell = shell;
     shell.present(View::Edit, &Fixed).unwrap();
-    assert_eq!(off(&shell), ["o", "t", "z", "z", "f"]);
+    assert_eq!(off(&shell), ["o", "t", "z", "z"]);
     let empty = Shell::new(false).unwrap();
     assert!(
-        ["n", "d", "p", "3"]
+        ["n", "d", "p", "f", "3"]
             .iter()
             .all(|key| off(&empty).contains(key))
     );

@@ -76,6 +76,23 @@ fn cut(text: &str, bytes: usize) -> &str {
         .unwrap_or_default()
 }
 
+pub fn excerpt(text: &str, line: usize, at: usize) -> String {
+    let near = text.ceil_char_boundary(at.saturating_sub(BEFORE_BYTES));
+    let before = text.get(line.max(near)..at).unwrap_or_default();
+    let (mark, before) = if near > line {
+        let words = before.split_once(char::is_whitespace);
+        ("…", words.map_or(before, |(_, words)| words))
+    } else {
+        ("", before.trim_start())
+    };
+    let after = cut(
+        text.get(at..).unwrap_or_default(),
+        TEXT_BYTES - BEFORE_BYTES,
+    );
+    let after = after.split(['\n', '\r']).next().unwrap_or_default();
+    format!("{mark}{before}{}", after.trim_end())
+}
+
 struct Reader<'a> {
     path: &'a str,
     text: &'a str,
@@ -117,26 +134,11 @@ impl Reader<'_> {
             self.line = self.seen + end + 1;
         }
         self.seen = at;
-        let near = self
-            .text
-            .ceil_char_boundary(at.saturating_sub(BEFORE_BYTES));
-        let before = self.text.get(self.line.max(near)..at).unwrap_or_default();
-        let (mark, before) = if near > self.line {
-            let words = before.split_once(char::is_whitespace);
-            ("…", words.map_or(before, |(_, words)| words))
-        } else {
-            ("", before.trim_start())
-        };
-        let after = cut(
-            self.text.get(at..).unwrap_or_default(),
-            TEXT_BYTES - BEFORE_BYTES,
-        );
-        let after = after.split(['\n', '\r']).next().unwrap_or_default();
         self.meta.links.push(Link {
             target,
             at,
             line: self.line,
-            text: format!("{mark}{before}{}", after.trim_end()),
+            text: excerpt(self.text, self.line, at),
         });
     }
 

@@ -1,5 +1,8 @@
 use super::QUIET;
-use kestrel_vault::{Meta, Moved, Result, Watch};
+use super::find::{Answer, Request, answer};
+use kestrel_search::Index;
+use kestrel_vault::{Meta, Moved, Result, Watch, split, stem};
+use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -7,15 +10,18 @@ use std::time::{Duration, Instant};
 const PAUSE: Duration = Duration::from_secs(5);
 const REST_SHARE: u32 = 50;
 const SOON: Duration = Duration::from_millis(100);
+const ANSWER: Duration = Duration::from_millis(4);
 
 pub(super) enum Ask {
     Round,
     One(String),
     Move(String, String, Sender<Result<Moved>>),
+    Find(Request),
 }
 
 pub(super) enum Found {
     Note(String, Option<Meta>),
+    Answer(Answer),
     One,
     Round {
         listed: Option<bool>,
@@ -49,8 +55,10 @@ impl Lookout {
         Ok(lookout)
     }
 
-    pub(super) fn ask(&mut self, ask: Ask) {
-        self.waiting += usize::from(self.ask.send(ask).is_ok());
+    pub(super) fn ask(&mut self, ask: Ask) -> bool {
+        let sent = self.ask.send(ask).is_ok();
+        self.waiting += usize::from(sent);
+        sent
     }
 
     pub(super) fn hurry(&mut self) {
@@ -77,22 +85,44 @@ impl Lookout {
         found
     }
 
-    pub(super) const fn pace(&self) -> Duration {
-        if self.waiting > 0 { SOON } else { QUIET }
+    pub(super) const fn pace(&self, finding: bool) -> Duration {
+        match self.waiting {
+            _ if finding => ANSWER,
+            0 => QUIET,
+            _ => SOON,
+        }
     }
 }
 
 fn run(mut watch: Watch, asked: &Receiver<Ask>, tell: &Sender<Found>) {
-    while let Ok(ask) = asked.recv() {
+    let Ok(vault) = watch.vault().try_clone() else {
+        return;
+    };
+    let read = |path: &str| vault.read(path).ok();
+    let mut words = Index::default();
+    let mut later = VecDeque::new();
+    while let Some(ask) = later.pop_front().or_else(|| asked.recv().ok()) {
         let clock = Instant::now();
         let mut quiet = true;
-        let mut found = |path: &str, meta| {
+        let mut found = |path: &str, text: &str, meta| {
             quiet = false;
+            words.put(path, stem(split(path).1), text);
+            for ask in asked.try_iter() {
+                match ask {
+                    Ask::Find(request) => {
+                        let _ = tell.send(Found::Answer(answer(&words, &read, &request)));
+                    }
+                    ask => later.push_back(ask),
+                }
+            }
             tell.send(Found::Note(path.to_owned(), meta)).is_ok()
         };
         let end = match ask {
             Ask::Round => {
                 let listed = watch.look(&mut found).ok();
+                if listed == Some(true) {
+                    words.retain(|path| watch.knows(path));
+                }
                 let took = clock.elapsed();
                 Found::Round {
                     listed,
@@ -106,12 +136,13 @@ fn run(mut watch: Watch, asked: &Receiver<Ask>, tell: &Sender<Found>) {
             }
             Ask::Move(from, to, done) => {
                 let moved = watch.vault().relocate(&from, &to);
-                if moved.is_ok() {
-                    let _ = watch.look(&mut found);
+                if moved.is_ok() && matches!(watch.look(&mut found), Ok(true)) {
+                    words.retain(|path| watch.knows(path));
                 }
                 let _ = done.send(moved);
                 Found::One
             }
+            Ask::Find(request) => Found::Answer(answer(&words, &read, &request)),
         };
         if tell.send(end).is_err() {
             return;
@@ -123,6 +154,7 @@ fn run(mut watch: Watch, asked: &Receiver<Ask>, tell: &Sender<Found>) {
 mod tests {
     use super::*;
     use crate::note::Notes;
+    use kestrel_search::Query;
     use kestrel_vault::Vault;
     use std::fs::{Permissions, create_dir, remove_dir, set_permissions};
     use std::os::unix::fs::PermissionsExt;
@@ -156,7 +188,8 @@ mod tests {
             lookout.collect(now);
             assert_eq!(lookout.next, now + Duration::from_secs(rest));
         }
-        assert_eq!(lookout.pace(), QUIET);
+        assert_eq!(lookout.pace(false), QUIET);
+        assert_eq!(lookout.pace(true), ANSWER);
     }
 
     #[test]
@@ -178,6 +211,44 @@ mod tests {
             _ => None,
         });
         assert_eq!(quiet.collect::<Vec<_>>(), [false, true]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_search_does_not_wait_for_the_whole_index() {
+        let folder = std::env::temp_dir().join(format!("kestrel-early-{}", std::process::id()));
+        create_dir(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        for name in ["가.md", "나.md"] {
+            std::fs::write(folder.join(name), "같은 글").unwrap();
+        }
+        let (ask, asked) = channel();
+        let (tell, found) = channel();
+        let request = || Request {
+            query: Query::parse("같은"),
+            within: None,
+        };
+        for ask_one in [
+            Ask::Round,
+            Ask::Find(request()),
+            Ask::One("나.md".to_owned()),
+            Ask::Find(request()),
+        ] {
+            ask.send(ask_one).unwrap();
+        }
+        drop(ask);
+        run(Watch::new(Vault::open(&folder).unwrap()), &asked, &tell);
+        drop(tell);
+        let order: Vec<String> = found
+            .iter()
+            .map(|one| match one {
+                Found::Note(path, _) => path,
+                Found::Answer(answer) => answer.count.to_string(),
+                Found::One => "하나".to_owned(),
+                Found::Round { .. } => "모두".to_owned(),
+            })
+            .collect();
+        assert_eq!(order, ["1", "1", "가.md", "나.md", "모두", "나.md", "하나"]);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

@@ -4,6 +4,8 @@ use std::collections::HashMap;
 pub const MAX_INDEX_BYTES: usize = 256 << 20;
 pub const MAX_INDEXED_NOTE_BYTES: u64 = 1 << 20;
 
+pub type Seen<'a> = dyn FnMut(&str, &str, Option<Meta>) -> bool + 'a;
+
 #[derive(Debug)]
 pub struct Watch {
     vault: Vault,
@@ -30,7 +32,11 @@ impl Watch {
         &self.vault
     }
 
-    pub fn look(&mut self, found: &mut dyn FnMut(&str, Option<Meta>) -> bool) -> Result<bool> {
+    pub fn knows(&self, path: &str) -> bool {
+        self.seen.contains_key(path)
+    }
+
+    pub fn look(&mut self, found: &mut Seen<'_>) -> Result<bool> {
         let entries = self.vault.scan()?;
         let changed = entries != self.entries;
         if changed {
@@ -52,20 +58,11 @@ impl Watch {
         Ok(changed)
     }
 
-    pub fn look_at(
-        &mut self,
-        path: &str,
-        found: &mut dyn FnMut(&str, Option<Meta>) -> bool,
-    ) -> bool {
+    pub fn look_at(&mut self, path: &str, found: &mut Seen<'_>) -> bool {
         self.check(path, true, found)
     }
 
-    fn check(
-        &mut self,
-        path: &str,
-        again: bool,
-        found: &mut dyn FnMut(&str, Option<Meta>) -> bool,
-    ) -> bool {
+    fn check(&mut self, path: &str, again: bool, found: &mut Seen<'_>) -> bool {
         let Ok(stamp) = self.vault.stamp(path) else {
             return true;
         };
@@ -78,9 +75,12 @@ impl Watch {
         } else {
             self.vault.read(path)
         };
-        let meta = match text {
-            Ok(text) => Some(Meta::read(path, &text)),
-            Err(Error::NotText | Error::Limit(_)) => None,
+        let (text, meta) = match text {
+            Ok(text) => {
+                let meta = Meta::read(path, &text);
+                (text, Some(meta))
+            }
+            Err(Error::NotText | Error::Limit(_)) => (String::new(), None),
             Err(_) => return true,
         };
         let room = self.room + known.map_or(0, |(_, size)| *size);
@@ -88,6 +88,6 @@ impl Watch {
         let size = meta.as_ref().map_or(0, Meta::size);
         self.room = room - size;
         self.seen.insert(path.to_owned(), (stamp, size));
-        found(path, meta)
+        found(path, &text, meta)
     }
 }

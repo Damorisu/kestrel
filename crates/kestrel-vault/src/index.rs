@@ -64,6 +64,10 @@ impl Index {
         self.entries.iter().filter(|e| e.kind == Kind::Note)
     }
 
+    pub fn exact(&self, path: &str) -> Option<&Entry> {
+        self.placed(path).filter(|entry| entry.path == path)
+    }
+
     pub fn unread(&self) -> impl Iterator<Item = &Entry> {
         self.notes().filter(|e| !self.notes.contains_key(&e.path))
     }

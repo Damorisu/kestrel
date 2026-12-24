@@ -2,7 +2,7 @@ use super::commands::{
     CLOSE_TAB, DISCARD, NEW_NOTE, READ_OR_EDIT, REDO, RELOCATE, RENAME, RESTORE, SAVE_NOTE,
     SWITCH_NOTE, TEMPLATE, TODAY, UNDO, Usable,
 };
-use super::{Palette, START_TAB, START_TITLE, Shell, regions::Area};
+use super::{Palette, SEARCH_TAB, START_TAB, START_TITLE, Shell, regions::Area};
 use super::{context::Goal, flow::Summary};
 use crate::note::{Note, Notes, Pick, Saved, shorten};
 use crate::state;
@@ -99,13 +99,14 @@ impl Shell {
         }
         let writing = self.writing();
         Usable {
-            text: self.palette.is_some() || writing.is_some(),
+            text: self.palette.is_some() || writing.is_some() || self.asking().is_some(),
             undo: writing.is_some_and(|note| note.editor.can_undo()),
             redo: writing.is_some_and(|note| note.editor.can_redo()),
             flow: self.flow.is_some(),
             folder: !self.demo,
             vault: self.notes.is_some(),
             note: self.note().is_some(),
+            tab: self.note().is_some() || self.finder().is_some(),
             edit: self.note().is_some_and(|note| !note.reading),
             entry: self.chosen().is_some(),
         }
@@ -256,6 +257,10 @@ impl Shell {
         if let Some(notes) = &mut self.notes {
             notes.close(id);
         }
+        self.close_tab(id, measure)
+    }
+
+    fn close_tab(&mut self, id: Id, measure: &dyn Measure) -> Outcome<()> {
         self.tabs.close(id)?;
         if self.tabs.selected().is_none() {
             self.tabs.put(START_TAB, START_TITLE)?;
@@ -299,7 +304,10 @@ impl Shell {
             TODAY => self.open_today(measure)?,
             TEMPLATE => self.ask_template(measure)?,
             CLOSE_TAB => {
-                if let Some(id) = self.note().map(|note| note.id) {
+                if self.finder().is_some() {
+                    self.finder = None;
+                    self.close_tab(SEARCH_TAB, measure)?;
+                } else if let Some(id) = self.note().map(|note| note.id) {
                     self.close_note(id, measure)?;
                 }
             }
@@ -491,6 +499,7 @@ impl Shell {
         }
         self.notice = None;
         self.tabs = super::first_tabs(false)?;
+        self.finder = None;
         self.start = true;
         if let Some(home) = &self.home
             && state::remember_vault(home, path).is_none()
@@ -561,6 +570,8 @@ impl Shell {
         if self.notes.as_mut().is_some_and(|n| n.watch(now, active)) {
             self.rescan()?;
         }
+        self.keep_found(now)?;
+        changed |= self.list_found()?;
         Ok(changed || self.version() != version)
     }
 }

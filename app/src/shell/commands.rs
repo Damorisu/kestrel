@@ -9,7 +9,7 @@ pub(super) const GO_TOOLBAR: u16 = 5;
 pub(super) const SHOW_FLOW: u16 = 6;
 pub(super) const NEW_NOTE: u16 = 7;
 pub(super) const SWITCH_NOTE: u16 = 8;
-const SEARCH_NOTES: u16 = 9;
+pub(super) const SEARCH_NOTES: u16 = 9;
 const NEW_AGENT: u16 = 10;
 pub(super) const CLOSE_TAB: u16 = 11;
 pub(super) const SAVE_NOTE: u16 = 12;
@@ -92,10 +92,7 @@ const BINDINGS: [Binding; 31] = [
     key(Binding::CUT, EDIT, "잘라내기", "x"),
     key(Binding::PASTE, EDIT, "붙여넣기", "v"),
     keyless(TEMPLATE, EDIT, "템플릿 넣기…"),
-    Binding {
-        enabled: false,
-        ..shifted(SEARCH_NOTES, EDIT, "검색", "f")
-    },
+    shifted(SEARCH_NOTES, EDIT, "검색", "f"),
     key(OPEN_PALETTE, VIEW, "명령 팔레트", "k"),
     key(READ_OR_EDIT, VIEW, "읽기·편집 전환", "e"),
     key(TOGGLE_SIDEBAR, VIEW, "사이드바 전환", "1"),
@@ -115,6 +112,7 @@ pub(super) struct Usable {
     pub(super) folder: bool,
     pub(super) vault: bool,
     pub(super) note: bool,
+    pub(super) tab: bool,
     pub(super) edit: bool,
     pub(super) entry: bool,
 }
@@ -127,9 +125,10 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             REDO => usable.redo,
             SHOW_FLOW => usable.flow,
             Binding::OPEN_FOLDER => usable.folder,
-            NEW_NOTE | TODAY | SWITCH_NOTE | FIND_TAG | RESTORE => usable.vault,
+            NEW_NOTE | TODAY | SWITCH_NOTE | FIND_TAG | SEARCH_NOTES | RESTORE => usable.vault,
             RENAME | RELOCATE | DISCARD => usable.entry,
-            SAVE_NOTE | CLOSE_TAB | READ_OR_EDIT => usable.note,
+            SAVE_NOTE | READ_OR_EDIT => usable.note,
+            CLOSE_TAB => usable.tab,
             TEMPLATE => usable.edit,
             _ => usable.text || binding.menu != EDIT,
         };

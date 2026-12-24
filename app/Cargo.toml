@@ -10,6 +10,7 @@ kestrel-base = { path = "../crates/kestrel-base" }
 kestrel-edit = { path = "../crates/kestrel-edit" }
 kestrel-macos = { path = "../crates/kestrel-macos" }
 kestrel-md = { path = "../crates/kestrel-md" }
+kestrel-search = { path = "../crates/kestrel-search" }
 kestrel-sys = { path = "../crates/kestrel-sys" }
 kestrel-text = { path = "../crates/kestrel-text" }
 kestrel-ui = { path = "../crates/kestrel-ui" }

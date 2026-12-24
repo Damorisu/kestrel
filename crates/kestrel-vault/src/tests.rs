@@ -265,7 +265,7 @@ fn a_watch_never_reports_more_than_its_room() {
     let mut watch = Watch::with_room(Vault::open(&temp.0).unwrap(), one * 10);
     let mut look = || {
         let mut sizes = Vec::new();
-        let mut found = |path: &str, meta: Option<crate::Meta>| {
+        let mut found = |path: &str, _: &str, meta: Option<crate::Meta>| {
             sizes.push((path.to_owned(), meta.map(|meta| meta.size() / one)));
             true
         };

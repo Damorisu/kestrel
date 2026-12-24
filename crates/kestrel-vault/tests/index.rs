@@ -93,7 +93,7 @@ fn sample() -> (Temp, Index) {
     let vault = folder.vault();
     let mut index = Index::default();
     assert!(index.list(vault.scan().unwrap()));
-    let look = |path: &str, meta| {
+    let look = |path: &str, _: &str, meta| {
         index.put(path, meta);
         true
     };
@@ -350,7 +350,8 @@ fn a_watch_reports_only_what_changed() {
     let mut watch = Watch::new(folder.vault());
     let look = |watch: &mut Watch| {
         let mut found = Vec::new();
-        let changed = watch.look(&mut |path, meta| {
+        let changed = watch.look(&mut |path, text, meta| {
+            assert_eq!(meta.is_none(), text.is_empty(), "{path}");
             found.push((path.to_owned(), meta.map(|meta| meta.links.len())));
             true
         });
@@ -370,6 +371,7 @@ fn a_watch_reports_only_what_changed() {
     assert_eq!(look(&mut watch), (false, vec![one("둘.md", Some(1))]));
     fs::rename(folder.0.join("둘.md"), folder.0.join("셋.md")).unwrap();
     assert_eq!(look(&mut watch), (true, vec![one("셋.md", Some(1))]));
+    assert!(watch.knows("셋.md") && !watch.knows("둘.md"));
     let locked = folder.0.join("잠김.md");
     fs::write(&locked, "[[셋]]").unwrap();
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
@@ -379,7 +381,7 @@ fn a_watch_reports_only_what_changed() {
     let mut fresh = Watch::new(folder.vault());
     let mut seen = 0;
     fresh
-        .look(&mut |_, _| {
+        .look(&mut |_, _, _| {
             seen += 1;
             false
         })
@@ -387,11 +389,11 @@ fn a_watch_reports_only_what_changed() {
     assert_eq!(seen, 1);
     let mut found = Vec::new();
     folder.write("하나.md", "글");
-    assert!(watch.look_at("하나.md", &mut |path, _| {
+    assert!(watch.look_at("하나.md", &mut |path, _, _| {
         found.push(path.to_owned());
         true
     }));
-    assert!(watch.look_at("../하나.md", &mut |path, _| {
+    assert!(watch.look_at("../하나.md", &mut |path, _, _| {
         found.push(path.to_owned());
         true
     }));
@@ -470,14 +472,16 @@ fn ten_thousand_notes_are_indexed_in_time() {
     let mut watch = Watch::new(vault);
     let clock = Instant::now();
     watch
-        .look(&mut |path, meta| {
+        .look(&mut |path, _, meta| {
             index.put(path, meta);
             true
         })
         .unwrap();
     let first = clock.elapsed();
     let clock = Instant::now();
-    watch.look(&mut |_, _| panic!("nothing changed")).unwrap();
+    watch
+        .look(&mut |_, _, _| panic!("nothing changed"))
+        .unwrap();
     let again = clock.elapsed();
     let clock = Instant::now();
     let links = index.links_to("폴더 0/노트 0.md").len();
