@@ -140,12 +140,12 @@ impl Shell {
         if let Some(note) = self.note() {
             let page = area(Area::Page);
             if note.reading {
-                note.lay(&|name| self.knows(name), page, measure)?;
+                self.lay(note, page, measure)?;
             } else {
                 self.editor.set(note.editor.view(page, measure)?);
             }
             note.paint(page, &p.theme, measure, &mut p.out)?;
-            p.widget(&self.outline, area(Area::Records))?;
+            p.widget(&self.context.tree, area(Area::Records))?;
         } else if let Some(view) = self.open_flow() {
             p.widget(&view.flow, area(Area::Page))?;
             p.widget(&view.records, area(Area::Records))?;
@@ -185,7 +185,14 @@ impl Shell {
 
     fn status(&self, p: &mut Painter<'_>, area: Rect) -> Result<()> {
         let font = Font::new(Face::System, FONT_PT - 1.0)?;
-        let notes = self.notes.as_ref().map(|n| format!("노트 {}개", n.count()));
+        let notes = self.notes.as_ref().map(|notes| {
+            let looking = if notes.indexed {
+                ""
+            } else {
+                " · 연결 찾는 중"
+            };
+            format!("노트 {}개{looking}", notes.count())
+        });
         let states = ["데모".to_owned(), "데몬 연결 안 됨".to_owned()];
         let states = states.into_iter().skip(usize::from(!self.demo));
         let mut x = area.x();
@@ -260,7 +267,7 @@ impl Shell {
 
 fn context(p: &mut Painter<'_>, area: Rect) -> Result<()> {
     let inner = inset(area, GAP * 2.0)?;
-    let titles = ["권한 대기", "백링크", "개요", "속성"];
+    let titles = ["권한 대기", "백링크", "개요", "태그", "속성"];
     let mut y = area.y() + GAP;
     for (index, title) in titles.into_iter().enumerate() {
         if area.w() <= 0.0 || y + SECTION > area.bottom() {
@@ -292,7 +299,12 @@ fn context(p: &mut Painter<'_>, area: Rect) -> Result<()> {
 
 pub(super) fn summary_height(summary: &Summary) -> f64 {
     let relations = summary.relations.len() as f64;
-    GAP * 4.0 + LINE * 3.0 + relations * RELATION
+    let caption = if summary.list.is_empty() {
+        1.0
+    } else {
+        GAP * 2.0 + LINE
+    };
+    GAP * 2.0 + LINE * 2.0 + relations * RELATION + caption
 }
 
 fn summary(p: &mut Painter<'_>, area: Rect, summary: &Summary) -> Result<()> {

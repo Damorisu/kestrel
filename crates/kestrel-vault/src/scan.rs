@@ -1,6 +1,6 @@
 use crate::{
     Entry, Error, Kind, Result,
-    path::{is_md, strip_md},
+    path::{is_md, stem},
 };
 use kestrel_sys::fs::{Dir, Kind as FsKind};
 use kestrel_text::hangul::to_nfc;
@@ -97,7 +97,7 @@ fn walk(
         }
         let (kind, stem) = match entry.kind {
             FsKind::Dir if depth < limits.2 => (Kind::Folder, raw.as_str()),
-            FsKind::File if is_md(&raw) => (Kind::Note, strip_md(&raw)),
+            FsKind::File if is_md(&raw) => (Kind::Note, stem(&raw)),
             _ => continue,
         };
         let title = to_nfc(stem).into_owned();

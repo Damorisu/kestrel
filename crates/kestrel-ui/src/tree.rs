@@ -99,6 +99,10 @@ impl Tree {
         self.selected_item().map(|(_, item)| item.id)
     }
 
+    pub fn is_open(&self, id: Id) -> Option<bool> {
+        self.items.iter().find(|item| item.id == id)?.open
+    }
+
     pub fn toggle(&mut self, id: Id) -> Result<()> {
         let (at, open) = self
             .items
@@ -352,10 +356,10 @@ impl Widget for Tree {
                     out,
                 )?;
             }
-            let mut right = row.right();
+            let mut right = row.right() - PADDING;
             if item.detail.len() > 0 {
                 let width = item.detail.width(measure)?.ceil().min(area.w() / 2.0);
-                let start = (right - PADDING - width).max(area.x());
+                let start = (right - width).max(area.x());
                 let place = Rect::new(start, top, width, Self::ROW_HEIGHT)?;
                 let faint = if self.selected == Some(at) {
                     ink

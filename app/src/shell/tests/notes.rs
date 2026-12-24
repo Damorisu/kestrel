@@ -1,6 +1,6 @@
 use super::*;
 use crate::shell::commands::{
-    CLOSE_TAB, NEW_NOTE, OPEN_PALETTE, READ_OR_EDIT, REDO, SAVE_NOTE, SWITCH_NOTE, UNDO,
+    CLOSE_TAB, FIND_TAG, NEW_NOTE, OPEN_PALETTE, READ_OR_EDIT, REDO, SAVE_NOTE, SWITCH_NOTE, UNDO,
 };
 use kestrel_base::rng::Rng;
 use kestrel_macos::CoreMeasure;
@@ -96,7 +96,42 @@ fn shown(shell: &Shell, area: Area) -> String {
 fn wait(shell: &mut Shell, seconds: u64) {
     let now = Instant::now() + Duration::from_secs(seconds);
     shell.on_tick(now).unwrap();
-    shell.list_headings(&Fixed).unwrap();
+    shell.list_context(&Fixed).unwrap();
+}
+
+fn look_around(shell: &mut Shell) {
+    shell.notes.as_mut().unwrap().hurry();
+    let clock = Instant::now();
+    shell.on_tick(clock).unwrap();
+    while shell.wake() == Some(Duration::from_millis(100)) {
+        assert!(clock.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(1));
+        shell.on_tick(Instant::now()).unwrap();
+    }
+    shell.list_context(&Fixed).unwrap();
+}
+
+fn section(shell: &Shell, name: &str) -> String {
+    let all = shown(shell, Area::Records);
+    let words: Vec<_> = all.split('|').collect();
+    let at = words.iter().position(|word| *word == name).unwrap();
+    let names = ["백링크", "개요", "태그", "속성"];
+    let next = words.iter().skip(at + 1).position(|w| names.contains(w));
+    let end = next.map_or(words.len(), |next| at + next);
+    let count = [words[at - 1]];
+    let rows = words.get(at + 1..end).unwrap_or_default();
+    count
+        .iter()
+        .chain(rows)
+        .copied()
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+fn at_top(shell: &Shell, text: &str) -> bool {
+    let window = shell.size.get().unwrap();
+    let page = shell.regions(&shell.panes, window).unwrap();
+    spot(shell, Area::Page, text).y() - page.get(Area::Page).y() < 80.0
 }
 
 fn fills(shell: &Shell, area: Area, wanted: Rgba) -> Vec<Rect> {
@@ -160,11 +195,11 @@ fn the_palette_says_what_it_finds_and_where_it_is() {
 #[test]
 fn a_notice_is_marked_red_only_when_something_failed() {
     let folder = Folder::with_notes();
-    folder.write("회의/첫 모임.md", "[바깥](주소) [[없음]]");
+    folder.write("회의/첫 모임.md", "[바깥](주소) [[그림.png]]");
     let mut shell = meeting(&folder);
     let theme = Theme::new(Mode::Light);
     let (red, blue) = (theme.color(Role::Danger), theme.color(Role::Focus));
-    for (text, marks) in [("바깥", [0, 1]), ("없음", [1, 0])] {
+    for (text, marks) in [("바깥", [0, 1]), ("그림.png", [1, 0])] {
         press_text(&mut shell, Area::Page, text);
         let seen = [red, blue].map(|color| fills(&shell, Area::Status, color).len());
         assert_eq!(seen, marks, "{text}");
@@ -317,7 +352,7 @@ fn a_failed_save_keeps_the_note_open_and_says_why() {
     folder.allow("회의", 0o555);
     command(&mut shell, CLOSE_TAB);
     assert!(shell.note().unwrap().is_unsaved());
-    assert_eq!(shown(&shell, Area::Records), "모임|다음|새 제목");
+    assert_eq!(section(&shell, "개요"), "3|모임|다음|새 제목");
     assert!(shown(&shell, Area::Status).contains("쓸 권한이 없어"));
     assert!(shell.wake().unwrap() > Duration::ZERO);
     folder.allow("회의", 0o755);
@@ -460,8 +495,6 @@ fn links_open_notes_and_checkboxes_change_the_source() {
         folder.read("회의/첫 모임.md"),
         MEETING.replace("[ ]", "[x]")
     );
-    press_text(&mut shell, Area::Page, "빈 이름");
-    assert!(shown(&shell, Area::Status).contains("없는 노트입니다: 빈 이름"));
     press_text(&mut shell, Area::Page, "자료");
     assert_eq!(shown(&shell, Area::Tabs), "첫 모임|자료");
     assert_eq!(shown(&shell, Area::Page), "참고할 글");
@@ -471,7 +504,7 @@ fn links_open_notes_and_checkboxes_change_the_source() {
 fn the_outline_lists_headings_and_moves_the_caret() {
     let folder = Folder::with_notes();
     let mut shell = writing(&folder);
-    assert_eq!(shown(&shell, Area::Records), "모임|다음");
+    assert_eq!(section(&shell, "개요"), "2|모임|다음");
     go(&mut shell, Motion::TextStart);
     typed(&mut shell, "머리말 가\n\n");
     go(&mut shell, Motion::TextEnd);
@@ -485,12 +518,12 @@ fn the_outline_lists_headings_and_moves_the_caret() {
     typed(&mut shell, "\n### 끝");
     wait(&mut shell, 1);
     assert!(folder.read("회의/첫 모임.md").ends_with("끝\n\n### 끝"));
-    assert_eq!(shown(&shell, Area::Records), "모임|다음|끝");
-    assert_eq!(shell.outline.selected(), Some(Id(1)));
+    assert_eq!(section(&shell, "개요"), "3|모임|다음|끝");
+    assert_eq!(shell.context.tree.selected(), Some(Id((2 << 20) + 1)));
     send(&mut shell, Event::Focus(false));
     folder.write("회의/첫 모임.md", "글만 있다\n");
     send(&mut shell, Event::Focus(true));
-    assert_eq!(shown(&shell, Area::Records), "");
+    assert_eq!(section(&shell, "개요"), "없음");
 }
 
 #[test]
@@ -602,7 +635,7 @@ fn the_demo_never_writes_and_cannot_open_a_folder() {
     typed(&mut shell, "연습 ");
     command(&mut shell, SAVE_NOTE);
     assert!(shell.wake().is_none());
-    assert!(shown(&shell, Area::Page).starts_with("연습 # 검토 목록"));
+    assert!(shown(&shell, Area::Page).starts_with("연습 ---|상태: 초안"));
 }
 
 #[test]
@@ -620,6 +653,7 @@ fn unreadable_notes_say_why_and_open_nothing() {
 fn an_open_note_that_became_unreadable_says_so_once() {
     let folder = Folder::with_notes();
     let mut shell = meeting(&folder);
+    look_around(&mut shell);
     fs::write(folder.0.join("회의/첫 모임.md"), b"\xFF\xFE").unwrap();
     assert!(shell.tick(&Fixed).unwrap());
     assert!(show(&shell, 1440.0, 900.0).contains("UTF-8 글이 아니어서"));
@@ -929,4 +963,323 @@ fn a_link_reaches_a_heading_longer_than_its_row() {
     press_text(&mut shell, Area::Page, "가기");
     show(&shell, 1440.0, 900.0);
     assert!(shown(&shell, Area::Page).contains("긴 제목긴 제목"));
+}
+
+#[test]
+fn a_backlink_shows_its_line_and_opens_there() {
+    let folder = Folder::with_notes();
+    let lines = "글\n\n".repeat(100);
+    let text = format!("{lines}여기서 [[자료]]를 본다\n\n{lines}[다시](../자료.md)\n\n{lines}");
+    folder.write("회의/첫 모임.md", &text);
+    let mut shell = vault(&folder);
+    press_text(&mut shell, Area::Tree, "자료");
+    look_around(&mut shell);
+    let links = "1|회의|첫 모임|여기서 [[자료]]를 본다|[다시](../자료.md)";
+    assert_eq!(section(&shell, "백링크"), links);
+    press_text(&mut shell, Area::Records, "여기서 [[자료]]를 본다");
+    assert_eq!(shown(&shell, Area::Tabs), "자료|첫 모임");
+    assert!(at_top(&shell, "여기서 "));
+    press_text(&mut shell, Area::Tabs, "자료");
+    press_text(&mut shell, Area::Records, "[다시](../자료.md)");
+    assert!(at_top(&shell, "다시"));
+    command(&mut shell, READ_OR_EDIT);
+    press_text(&mut shell, Area::Tabs, "자료");
+    press_text(&mut shell, Area::Records, "여기서 [[자료]]를 본다");
+    let editor = &shell.note().unwrap().editor;
+    assert!(editor.text()[editor.selection().start..].starts_with("[[자료]]를"));
+    press_text(&mut shell, Area::Tabs, "자료");
+    press_text(&mut shell, Area::Records, "첫 모임");
+    assert_eq!(
+        shell.tabs.selected(),
+        shell.notes.as_ref().unwrap().find("첫 모임")
+    );
+    fs::remove_file(folder.0.join("회의/첫 모임.md")).unwrap();
+    press_text(&mut shell, Area::Tabs, "자료");
+    look_around(&mut shell);
+    assert_eq!(section(&shell, "백링크"), "없음");
+}
+
+#[test]
+fn links_are_counted_as_soon_as_they_are_saved() {
+    let folder = Folder::with_notes();
+    let mut shell = vault(&folder);
+    assert!(shown(&shell, Area::Status).contains("연결 찾는 중"));
+    press_text(&mut shell, Area::Tree, "자료");
+    assert!(section(&shell, "백링크").starts_with("찾는 중"));
+    look_around(&mut shell);
+    assert!(!shown(&shell, Area::Status).contains("연결 찾는 중"));
+    assert!(section(&shell, "백링크").starts_with("1|회의|첫 모임"));
+    command(&mut shell, NEW_NOTE);
+    typed(&mut shell, "[[자료]] #새것");
+    assert_eq!(section(&shell, "태그"), "없음");
+    command(&mut shell, SAVE_NOTE);
+    show(&shell, 1440.0, 900.0);
+    assert_eq!(section(&shell, "태그"), "1|#새것");
+    press_text(&mut shell, Area::Tabs, "자료");
+    look_around(&mut shell);
+    assert!(section(&shell, "백링크").contains("제목 없음|[[자료]] #새것"));
+    folder.write("바깥.md", "[[자료]] 바깥에서");
+    look_around(&mut shell);
+    assert!(section(&shell, "백링크").contains("바깥|[[자료]] 바깥에서"));
+    assert!(shown(&shell, Area::Tree).contains("바깥"));
+}
+
+#[test]
+fn a_missing_link_makes_a_note_once() {
+    let folder = Folder::with_notes();
+    let text = "[[빈 이름]] [[회의/둘째.md|둘째 모임]] [[없는 곳/글]] [[가:나]] [[../밖]] [[/맨 위]] \
+                [[.숨김]] [[지름길/글]] [[가려진]] [[그림.PNG]] [밖](없다.md)\n\n\
+                [[큰 글자.MD]] [[/회의/앞 빗금]]";
+    folder.write("회의/첫 모임.md", text);
+    let outside = Folder::new();
+    std::os::unix::fs::symlink(&outside.0, folder.0.join("지름길")).unwrap();
+    std::os::unix::fs::symlink("없는 파일", folder.0.join("회의/가려진.md")).unwrap();
+    let mut shell = meeting(&folder);
+    let count = || fs::read_dir(folder.0.join("회의")).unwrap().count();
+    for (link, why) in [
+        ("없는 곳/글", "없는 폴더입니다: 없는 곳/글"),
+        ("가:나", "쓸 수 없는 이름입니다"),
+        ("../밖", "쓸 수 없는 이름입니다"),
+        (".숨김", "쓸 수 없는 이름입니다"),
+        ("지름길/글", "노트를 읽거나 쓰지 못했습니다"),
+        ("가려진", "같은 이름의 파일이 이미 있습니다"),
+        ("그림.PNG", "노트만 열 수 있습니다: 그림.PNG"),
+        ("밖", "없는 노트입니다: 회의/없다.md"),
+    ] {
+        press_text(&mut shell, Area::Page, link);
+        assert!(shown(&shell, Area::Status).contains(why), "{link}");
+        assert_eq!(
+            (count(), shown(&shell, Area::Tabs).as_str()),
+            (2, "첫 모임")
+        );
+    }
+    press_text(&mut shell, Area::Page, "빈 이름");
+    let made = "새 노트를 만들었습니다: 회의/빈 이름.md";
+    assert!(shown(&shell, Area::Status).contains(made));
+    typed(&mut shell, "바로 쓴다");
+    command(&mut shell, CLOSE_TAB);
+    assert_eq!(folder.read("회의/빈 이름.md"), "바로 쓴다");
+    press_text(&mut shell, Area::Page, "빈 이름");
+    assert_eq!(shown(&shell, Area::Page), "바로 쓴다");
+    folder.write("회의/둘째.md", "먼저 있던 글");
+    press_text(&mut shell, Area::Tabs, "첫 모임");
+    press_text(&mut shell, Area::Page, "둘째 모임");
+    assert_eq!(shown(&shell, Area::Page), "먼저 있던 글");
+    assert!(!shown(&shell, Area::Status).contains("새 노트"));
+    assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 0);
+    for (link, path) in [
+        ("/맨 위", "맨 위.md"),
+        ("큰 글자.MD", "회의/큰 글자.md"),
+        ("/회의/앞 빗금", "회의/앞 빗금.md"),
+    ] {
+        for _ in 0..2 {
+            press_text(&mut shell, Area::Tabs, "첫 모임");
+            press_text(&mut shell, Area::Page, link);
+            assert_eq!(shell.note().unwrap().path, path);
+        }
+    }
+    assert_eq!(count(), 6);
+}
+
+#[test]
+fn links_reach_headings_blocks_and_files() {
+    let folder = Folder::with_notes();
+    let lines = "글\n\n".repeat(100);
+    let text = format!("{lines}## 둘째: 할 일\n\n{lines}마지막 줄 ^a1\n\n{lines}");
+    folder.write("회의/긴 글.md", &text);
+    let links = "[[긴 글#둘째 할 일|하나]] [[긴 글#^A1|둘]] [셋](긴%20글.md#둘째:%20할%20일) [[긴 글#없다|넷]] [[#모임|다섯]] [여섯](#모임)\n\n";
+    folder.write(
+        "회의/첫 모임.md",
+        &format!("{links}{lines}# 모임\n\n{lines}"),
+    );
+    let mut shell = meeting(&folder);
+    for (link, place) in [
+        ("하나", "둘째: 할 일"),
+        ("둘", "마지막 줄"),
+        ("셋", "둘째: 할 일"),
+        ("다섯", "모임"),
+        ("여섯", "모임"),
+    ] {
+        press_text(&mut shell, Area::Tabs, "첫 모임");
+        press(&mut shell, NamedKey::Tab, Modifiers::NONE);
+        press(&mut shell, NamedKey::Home, Modifiers::NONE);
+        press_text(&mut shell, Area::Page, link);
+        assert!(at_top(&shell, place), "{link}");
+    }
+    press(&mut shell, NamedKey::Home, Modifiers::NONE);
+    press_text(&mut shell, Area::Page, "넷");
+    assert!(shown(&shell, Area::Status).contains("없는 제목입니다: 없다"));
+}
+
+#[test]
+fn tags_and_properties_lead_to_notes_that_share_them() {
+    let folder = Folder::with_notes();
+    folder.write("회의/첫 모임.md", "---\n상태: 진행\ntags: [계획/올해]\n관련: \"[[자료]]\"\n참석: [가람, 나래]\n---\n#회의 글\n");
+    folder.write("자료.md", "---\n상태: 진행\n---\n#계획 #회의\n");
+    folder.write("셋.md", "---\n참석: 나래\nTags: 하나, 두/셋/\n---\n글\n");
+    let mut shell = meeting(&folder);
+    look_around(&mut shell);
+    assert_eq!(section(&shell, "태그"), "2|#계획/올해|#회의");
+    let properties = "3|진행|상태|[[자료]]|관련|2|참석|가람|나래";
+    assert_eq!(section(&shell, "속성"), properties);
+    press_text(&mut shell, Area::Records, "참석");
+    assert!(section(&shell, "속성").ends_with("2|참석"));
+    press_text(&mut shell, Area::Records, "참석");
+    let finds = |shell: &Shell, found: &str| shown(shell, Area::Results).ends_with(found);
+    let ways: [(Area, &str, &str, &str); 4] = [
+        (Area::Page, "#회의", "#회의 · 노트 2개", "회의|첫 모임|자료"),
+        (
+            Area::Records,
+            "#계획/올해",
+            "#계획/올해 · 노트 1개",
+            "회의|첫 모임",
+        ),
+        (
+            Area::Records,
+            "상태",
+            "상태: 진행 · 노트 2개",
+            "회의|첫 모임|자료",
+        ),
+        (
+            Area::Records,
+            "나래",
+            "참석: 나래 · 노트 2개",
+            "회의|첫 모임|셋",
+        ),
+    ];
+    for (area, text, hint, found) in ways {
+        press_text(&mut shell, area, text);
+        assert!(shown(&shell, Area::Field).ends_with(hint), "{text}");
+        assert!(finds(&shell, found), "{text}");
+        press(&mut shell, NamedKey::Escape, Modifiers::NONE);
+    }
+    command(&mut shell, FIND_TAG);
+    assert!(shown(&shell, Area::Field).ends_with("태그 찾기"));
+    let tags = "2|#계획|1|#계획/올해|1|#두|1|#두/셋|1|#하나|2|#회의";
+    assert!(finds(&shell, tags));
+    typed(&mut shell, "ㅎㅇ");
+    press(&mut shell, NamedKey::Enter, Modifiers::NONE);
+    assert!(finds(&shell, "회의|첫 모임|자료"));
+    typed(&mut shell, "자료");
+    press(&mut shell, NamedKey::Enter, Modifiers::NONE);
+    assert!(shell.palette.is_none());
+    assert_eq!(shown(&shell, Area::Tabs), "첫 모임|자료");
+    press_text(&mut shell, Area::Tree, "셋");
+    press_text(&mut shell, Area::Page, "#두/셋");
+    assert!(shown(&shell, Area::Field).ends_with("#두/셋 · 노트 1개"));
+    press(&mut shell, NamedKey::Escape, Modifiers::NONE);
+    press_text(&mut shell, Area::Tabs, "첫 모임");
+    command(&mut shell, CLOSE_TAB);
+    press_text(&mut shell, Area::Tree, "첫 모임");
+    press_text(&mut shell, Area::Records, "관련");
+    assert_eq!(
+        shell.tabs.selected(),
+        shell.notes.as_ref().unwrap().find("자료")
+    );
+}
+
+#[test]
+fn folded_sections_stay_folded_in_other_notes() {
+    let folder = Folder::with_notes();
+    folder.write("회의/첫 모임.md", "# 하나\n\n#태그 [[자료]]\n");
+    folder.write("자료.md", "# 둘\n\n#태그\n");
+    folder.write("빈 글.md", "글\n");
+    let mut shell = meeting(&folder);
+    press_text(&mut shell, Area::Records, "개요");
+    assert_eq!(section(&shell, "개요"), "1");
+    assert_eq!(section(&shell, "태그"), "1|#태그");
+    for (note, outline) in [("빈 글", "없음"), ("자료", "1")] {
+        press_text(&mut shell, Area::Tree, note);
+        assert_eq!(section(&shell, "개요"), outline, "{note}");
+    }
+    look_around(&mut shell);
+    assert_eq!(section(&shell, "개요"), "1");
+    press_text(&mut shell, Area::Records, "개요");
+    assert_eq!(section(&shell, "개요"), "1|둘");
+}
+
+#[test]
+fn a_crowded_context_says_how_much_is_left_out() {
+    let folder = Folder::with_notes();
+    let many = |unit: &str, count: usize| unit.repeat(count);
+    folder.write("회의/첫 모임.md", &many("[[자료]]\n\n", 14));
+    let items = many("  - 값\n", 700);
+    folder.write(
+        "자료.md",
+        &format!("---\n목록:\n{items}---\n{}", many("# 제목\n", 5000)),
+    );
+    let mut shell = vault(&folder);
+    press_text(&mut shell, Area::Tree, "자료");
+    look_around(&mut shell);
+    assert!(section(&shell, "백링크").ends_with("[[자료]]|외 4개"));
+    press_text(&mut shell, Area::Records, "개요");
+    assert_eq!(section(&shell, "개요"), "4000");
+    folder.write(
+        "자료.md",
+        &many(&format!("# {}\n", many("\u{1}", 239)), 4000),
+    );
+    wait(&mut shell, 0);
+    press_text(&mut shell, Area::Records, "개요");
+    assert!(section(&shell, "개요").starts_with("4000|<U+0001>"));
+}
+
+#[test]
+fn any_click_while_reading_is_safe() {
+    let parts = [
+        "[[글]] ",
+        "[[글#곳]] ",
+        "[[#^가]] ",
+        "![[그림.png]] ",
+        "[[폴더/글]] ",
+        "[[가:나]] ",
+        "[[\u{202E}]] ",
+        "[[ ]] ",
+        "[글](글.md) ",
+        "[글](/) ",
+        "[글](%) ",
+        "[글](..%2F..%2F글.md#%23) ",
+        "#태그 ",
+        "#a/b ",
+        "- [ ] 글\n",
+        "|[[글]]|#표|\n|-|-|\n",
+        "# 곳\n",
+        "글 ^가\n",
+        "\n\n",
+        "> ",
+    ];
+    let front = [
+        "tags: [가, 나]\n",
+        "tag: 가 나\n",
+        "관련: \"[[글]]\"\n",
+        "목록:\n  - [[글]]\n  - 둘\n",
+        "글\n",
+        "빈:\n",
+        "수: 1\n",
+        ": 값\n",
+    ];
+    let measure = CoreMeasure::new().unwrap();
+    for seed in 0..60 {
+        let mut rng = Rng::from_seed(seed);
+        let mut pick = |parts: &[&str], most: u64| -> String {
+            let count = rng.below(most);
+            (0..count).map(|_| *rng.pick(parts).unwrap()).collect()
+        };
+        let text = format!("---\n{}---\n{}", pick(&front, 6), pick(&parts, 30));
+        let mut shell = example(&measure);
+        rewrite(&mut shell, &text, &measure);
+        let note = shell.tabs.selected().unwrap();
+        shell.command(READ_OR_EDIT, &measure).unwrap();
+        for _ in 0..30 {
+            let x = 250.0 + rng.below(1190) as f64;
+            let at = Point::new(x, 80.0 + rng.below(700) as f64).unwrap();
+            for kind in [PointerKind::Down, PointerKind::Up] {
+                let press = PointerEvent::new(kind, at, Some(PointerButton::Left), 1).unwrap();
+                shell.event(Event::Pointer(press), &measure).unwrap();
+                let shown = shell.frame(size(1440.0, 900.0), false, &measure);
+                assert!(shown.is_ok(), "{seed} {text:?} {:?}", shown.err());
+            }
+            shell.show_palette(false, &measure).unwrap();
+            shell.tabs.select(note).unwrap();
+        }
+    }
 }

@@ -336,15 +336,15 @@ fn rows_are_drawn_with_indent_chevron_and_state() {
                 fill 12.000 2.000 188.000 24.000 4.000 #DBEAFEFF\n";
     let rows = "line 16.000 12.000 20.000 16.000 1.500 #0B0B0BFF\n\
                 line 20.000 16.000 24.000 12.000 1.500 #0B0B0BFF\n\
-                clip 30.000 0.000 172.000 28.000\n\
+                clip 30.000 0.000 164.000 28.000\n\
                 text 30.000 18.000 system 13.000 #0B0B0BFF \"행 1\"\n\
                 pop\n\
-                clip 46.000 28.000 156.000 28.000\n\
+                clip 46.000 28.000 148.000 28.000\n\
                 text 46.000 46.000 system 13.000 #474747FF \"행 2\"\n\
                 pop\n\
                 line 34.000 66.000 38.000 70.000 1.500 #0B0B0BFF\n\
                 line 38.000 70.000 34.000 74.000 1.500 #0B0B0BFF\n\
-                clip 46.000 56.000 156.000 28.000\n\
+                clip 46.000 56.000 148.000 28.000\n\
                 text 46.000 74.000 system 13.000 #0B0B0BFF \"행 3\"\n\
                 pop\n\
                 fill 204.000 2.000 4.000 48.000 2.000 #474747C0\n\
@@ -384,7 +384,7 @@ fn a_detail_keeps_its_place_on_the_right_whatever_the_title() {
         (30., 178., text),
         (102., 202., muted),
         (30., 94., text),
-        (30., 210., text),
+        (30., 202., text),
     ];
     assert_eq!(seen, expected);
 }

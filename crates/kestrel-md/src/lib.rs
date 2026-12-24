@@ -6,10 +6,15 @@ mod finalize;
 mod inline;
 mod link;
 mod map;
+mod property;
 mod scan;
 mod stack;
 mod table;
 mod unicode;
+mod visit;
+
+pub use property::{Property, Value};
+pub use visit::Part;
 
 use std::ops::Range;
 

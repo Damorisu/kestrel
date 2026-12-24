@@ -16,6 +16,7 @@ const TINT: u8 = 72;
 pub(crate) enum Pick {
     Note { note: String, place: String },
     Address(String),
+    Tag(String),
     Task(usize),
 }
 
@@ -24,7 +25,7 @@ pub(super) struct Reader {
     items: Vec<Item>,
     hits: Vec<Hit>,
     picks: Vec<Pick>,
-    tops: Vec<f64>,
+    tops: Vec<(usize, f64)>,
     height: f64,
     width: f64,
     pressed: Option<usize>,
@@ -36,7 +37,7 @@ impl Reader {
         &mut self,
         document: &Document,
         source: &str,
-        known: &dyn Fn(&str) -> bool,
+        known: &dyn Fn(&Pick) -> bool,
         area: Rect,
         measure: &dyn Measure,
     ) -> Result<()> {
@@ -46,7 +47,8 @@ impl Reader {
         }
         let mut page = Page::new(known, measure);
         page.document(document, source, column.w())?;
-        (self.items, self.hits, self.picks, self.tops, self.height) = page.into_parts();
+        (self.items, self.hits, self.picks) = (page.items, page.hits, page.picks);
+        (self.tops, self.height) = (page.tops, page.y);
         self.width = column.w();
         self.pressed = None;
         self.fit(area)
@@ -56,12 +58,12 @@ impl Reader {
         self.width = 0.0;
     }
 
-    pub(super) fn show(&mut self, heading: usize) -> Result<()> {
-        if let Some(top) = self.tops.get(heading) {
-            let by = top - self.scroll.position().y();
-            self.scroll.move_by(0.0, by)?;
-        }
-        Ok(())
+    pub(super) fn show(&mut self, at: usize) -> Result<()> {
+        let mut above = self.tops.iter().rev();
+        let top = above.find(|(start, _)| *start <= at);
+        let top = top.map_or(0.0, |(_, top)| *top);
+        let by = top - self.scroll.position().y();
+        self.scroll.move_by(0.0, by).map(drop)
     }
 
     fn fit(&mut self, area: Rect) -> Result<()> {

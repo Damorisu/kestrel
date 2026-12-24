@@ -187,7 +187,7 @@ fn a_label_is_clipped_to_its_area_and_shows_hidden_characters() {
     let narrow = rect(10.4, 20., 60., 17.);
     let expected = "display 1 200.000 100.000\n\
                     clip 10.400 20.000 60.000 17.000\n\
-                    text 10.000 33.000 system 13.000 #0B0B0BFF \"가<U+202E>나다라마바사\"\n\
+                    text 10.000 33.000 system 13.000 #0B0B0BFF \"가<U+20…\"\n\
                     pop\n";
     assert_eq!(snapshot(&long, narrow, Mode::Light), expected);
     let press = pointer(Down, INSIDE, Some(Left));

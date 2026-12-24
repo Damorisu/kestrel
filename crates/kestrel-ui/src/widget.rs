@@ -2,11 +2,13 @@ use crate::{
     Builder, Command, Event, Font, Id, Key, KeyState, Measure, Metrics, NamedKey, Point,
     PointerButton, PointerKind, Rect, Result, Rgba, Role, Theme, visible,
 };
+use kestrel_text::segment::graphemes;
 
 pub(crate) const PADDING: f64 = 8.0;
 pub(crate) const RADIUS: f64 = 6.0;
 pub(crate) const EDGE: f64 = 1.0;
 pub(crate) const FOCUS_EDGE: f64 = 2.0;
+const CUT: &str = "…";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {
@@ -56,6 +58,20 @@ impl Label {
         Ok(measure.metrics(self.font, &self.text)?.width)
     }
 
+    fn cut(&self, room: f64, measure: &dyn Measure) -> Result<Option<String>> {
+        let room = room - measure.metrics(self.font, CUT)?.width;
+        if room <= 0.0 {
+            return Ok(None);
+        }
+        let end = measure.hit(self.font, &self.text, room)?;
+        let mut kept = self.text.get(..end).unwrap_or_default();
+        if measure.x(self.font, &self.text, end)? > room {
+            let last = graphemes(kept).last().map_or(0, str::len);
+            kept = kept.get(..end - last).unwrap_or_default();
+        }
+        Ok(Some(format!("{}{CUT}", kept.trim_end())))
+    }
+
     pub fn draw(
         &self,
         area: Rect,
@@ -65,6 +81,11 @@ impl Label {
         out: &mut Builder,
     ) -> Result<()> {
         let metrics = measure.metrics(self.font, &self.text)?;
+        let cut = if metrics.width > area.w() {
+            self.cut(area.w(), measure)?
+        } else {
+            None
+        };
         let slack = if centered {
             ((area.w() - metrics.width) / 2.0).max(0.0)
         } else {
@@ -76,7 +97,7 @@ impl Label {
             origin,
             font: self.font,
             color,
-            text: self.text.clone(),
+            text: cut.unwrap_or_else(|| self.text.clone()),
         })?;
         out.push(Command::PopClip)
     }

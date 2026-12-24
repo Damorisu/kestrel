@@ -1,4 +1,5 @@
 mod commands;
+mod context;
 mod flow;
 mod notes;
 mod paint;
@@ -9,8 +10,10 @@ mod tests;
 use crate::args::View;
 use crate::note::Notes;
 use commands::{
-    GO_BODY, GO_TOOLBAR, OPEN_PALETTE, SHOW_FLOW, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR,
+    FIND_TAG, GO_BODY, GO_TOOLBAR, OPEN_PALETTE, SHOW_FLOW, SWITCH_NOTE, TOGGLE_CONTEXT,
+    TOGGLE_SIDEBAR,
 };
+use context::{Context, Goal};
 use flow::FlowView;
 use kestrel_macos::{Binding, Client, EditorSnapshot, Error, Result};
 use kestrel_ui::{
@@ -83,9 +86,8 @@ pub(crate) struct Shell {
     start: bool,
     flow: Option<FlowView>,
     notes: Option<Notes>,
-    outline: Tree,
-    outlined: Option<(Id, u64)>,
-    pending: Option<String>,
+    context: Context,
+    pending: Option<Goal>,
     page: Rect,
     home: Option<PathBuf>,
     vault: Option<PathBuf>,
@@ -141,8 +143,7 @@ impl Shell {
             start: true,
             flow,
             notes,
-            outline: Tree::new(&[])?,
-            outlined: None,
+            context: Context::new()?,
             pending: None,
             page: Rect::ZERO,
             home: None,
@@ -192,7 +193,7 @@ impl Shell {
                 if view == View::Edit {
                     self.run(commands::READ_OR_EDIT, measure)?;
                 }
-                self.list_headings(measure)
+                self.list_context(measure)
             }
         }
     }
@@ -220,7 +221,7 @@ impl Shell {
             }
             Area::Page => &mut self.flow.as_mut()?.flow,
             Area::ContextBar => &mut self.panes.context,
-            Area::Records if self.note().is_some() => &mut self.outline,
+            Area::Records if self.note().is_some() => &mut self.context.tree,
             Area::Records => &mut self.flow.as_mut()?.records,
             Area::Field => &mut self.palette.as_mut()?.field,
             Area::Results => &mut self.palette.as_mut()?.results,
@@ -319,7 +320,7 @@ impl Shell {
     }
 
     fn run(&mut self, command: u16, measure: &dyn Measure) -> kestrel_ui::Result<()> {
-        if !matches!(command, OPEN_PALETTE | SWITCH_NOTE) {
+        if !matches!(command, OPEN_PALETTE | SWITCH_NOTE | FIND_TAG) {
             self.show_palette(false, measure)?;
         }
         match command {
@@ -338,6 +339,7 @@ impl Shell {
                 self.move_focus(Area::Page, measure)?;
             }
             GO_TOOLBAR => self.move_focus(Area::SidebarButton, measure)?,
+            FIND_TAG => self.show_tags(measure)?,
             _ => self.note_command(command, measure)?,
         }
         Ok(())
@@ -371,13 +373,7 @@ impl Shell {
             Action::Activate(id) if is(id, Area::OpenButton) => {
                 self.run(Binding::OPEN_FOLDER, measure)
             }
-            Action::Activate(Id(chosen)) if self.palette.is_some() => {
-                self.show_palette(false, measure)?;
-                match u16::try_from(chosen) {
-                    Ok(command) => self.run(command, measure),
-                    Err(_) => self.open_note(Id(chosen), measure).map(drop),
-                }
-            }
+            Action::Activate(id) if self.palette.is_some() => self.choose(id, measure),
             Action::Activate(id) if area == Area::Tree => {
                 if !self.open_note(id, measure)? {
                     self.pick(id)?;
@@ -385,9 +381,8 @@ impl Shell {
                 }
                 Ok(())
             }
-            Action::Activate(Id(at)) if area == Area::Records && self.note().is_some() => {
-                self.go_heading(at as usize, measure)?;
-                self.move_focus(Area::Page, measure)
+            Action::Activate(id) if area == Area::Records && self.note().is_some() => {
+                self.open_spot(id, measure)
             }
             Action::Edit(_) if area == Area::Page => {
                 if let Some(note) = self.note_mut() {
@@ -396,8 +391,8 @@ impl Shell {
                 Ok(())
             }
             Action::Edit(_) => self.palette.as_mut().map_or(Ok(()), Palette::search),
-            Action::Select(Id(at)) if area == Area::Records && self.note().is_some() => {
-                self.go_heading(at as usize, measure)
+            Action::Select(id) if area == Area::Records && self.note().is_some() => {
+                self.show_spot(id, measure)
             }
             Action::Select(id) if area == Area::Tree => self.pick(id),
             Action::Resize(id, width) if width > 0.0 => {
@@ -451,11 +446,12 @@ impl Client for Shell {
             self.signal(active, measure)?;
             if active {
                 self.rescan()?;
+                self.notes.iter_mut().for_each(Notes::hurry);
                 self.on_tick(Instant::now())?;
             } else {
                 self.save_now()?;
             }
-            self.list_headings(measure)?;
+            self.list_context(measure)?;
             return Ok(true);
         }
         let moved = matches!(&event, Event::Pointer(p) if p.kind() == PointerKind::Move);
@@ -567,12 +563,12 @@ impl Client for Shell {
     }
 
     fn wake(&self) -> Option<Duration> {
-        self.notes.as_ref()?.wake(Instant::now())
+        self.notes.as_ref()?.wake(Instant::now(), self.active)
     }
 
     fn tick(&mut self, measure: &dyn Measure) -> Result<bool> {
         let changed = self.on_tick(Instant::now())?;
-        self.list_headings(measure)?;
+        self.list_context(measure)?;
         Ok(changed)
     }
 
