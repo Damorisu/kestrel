@@ -163,7 +163,8 @@ fn the_first_window_asks_for_a_vault_by_mouse_and_by_key() {
         assert_eq!(shell.requested(), Some(Binding::OPEN_FOLDER));
         shell.folder(folder.0.clone(), &Fixed).unwrap();
         assert_eq!(shell.focus, Area::Tabs);
-        let start = "열린 노트가 없습니다|⌘P|빠른 전환|⌘N|새 노트|⌘D|오늘 노트|⌘K|명령 팔레트";
+        let start =
+            "열린 노트가 없습니다|⌘P|빠른 전환|⇧⌘F|검색|⌘N|새 노트|⌘D|오늘 노트|⌘K|명령 팔레트";
         assert_eq!(shown(&shell, Area::Page), start);
         command(&mut shell, SWITCH_NOTE);
         assert!(shell.palette.is_some());

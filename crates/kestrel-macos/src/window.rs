@@ -13,10 +13,11 @@ use std::{
     cell::RefCell,
     path::PathBuf,
     rc::{Rc, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const WINDOW_TITLE: &str = "Kestrel";
+const SAME_TIME: Duration = Duration::from_millis(1);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowOptions {
@@ -331,7 +332,7 @@ type SharedClient = Rc<RefCell<Box<dyn Client>>>;
 struct State<W> {
     launched: bool,
     terminated: bool,
-    armed: bool,
+    due: Option<Instant>,
     window: Option<W>,
     metrics: Option<ViewMetrics>,
     last_good: Option<Rc<DisplayList>>,
@@ -361,33 +362,33 @@ impl<H: Host> Controller<H> {
         Some(client.try_borrow().ok()?.editor())
     }
     fn arm(self: &Rc<Self>, main: &H::Token) {
-        let Some((_, client)) = self.active().filter(|_| !self.state.borrow().armed) else {
+        let Some((_, client)) = self.active() else {
             return;
         };
         let Some(delay) = client.try_borrow().ok().and_then(|c| c.wake()) else {
             return;
         };
-        let mut state = self.state.borrow_mut();
-        if state.terminated || state.armed {
+        let due = Instant::now() + delay;
+        let set = self.state.borrow().due;
+        if set.is_some_and(|set| set <= due + SAME_TIME) {
             return;
         }
-        state.armed = true;
-        drop(state);
+        self.state.borrow_mut().due = Some(due);
         let weak = Rc::downgrade(self);
-        if self
-            .host
-            .later(main, delay, move |main| {
-                if let Some(controller) = weak.upgrade() {
-                    controller.tick(main);
-                }
-            })
-            .is_err()
-        {
-            self.state.borrow_mut().armed = false;
+        let queued = self.host.later(main, delay, move |main| {
+            if let Some(controller) = weak.upgrade() {
+                controller.tick(main, due);
+            }
+        });
+        if queued.is_err() {
+            self.state.borrow_mut().due = None;
         }
     }
-    fn tick(self: &Rc<Self>, main: &H::Token) {
-        self.state.borrow_mut().armed = false;
+    fn tick(self: &Rc<Self>, main: &H::Token, due: Instant) {
+        if self.state.borrow().due != Some(due) {
+            return;
+        }
+        self.state.borrow_mut().due = None;
         let Some((win, client)) = self.active() else {
             return;
         };
@@ -798,7 +799,7 @@ impl<H: Host> Controller<H> {
         let (window, last_good, client, error) = {
             let mut state = self.state.borrow_mut();
             state.terminated = true;
-            state.armed = false;
+            state.due = None;
             (
                 state.window.take(),
                 state.last_good.take(),
@@ -839,7 +840,7 @@ fn run_with<H: Host>(host: H, options: WindowOptions, client: Box<dyn Client>) -
             state: RefCell::new(State {
                 launched: false,
                 terminated: false,
-                armed: false,
+                due: None,
                 window: None,
                 metrics: None,
                 last_good: None,

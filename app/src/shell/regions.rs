@@ -13,6 +13,7 @@ const PALETTE_MARGIN: f64 = 16.0;
 const PALETTE_TOP: f64 = 96.0;
 const PALETTE_ROWS: usize = 8;
 const FIELD_HEIGHT: f64 = 32.0;
+const SEARCH_WIDTH: f64 = 760.0;
 const OPEN_WIDTH: f64 = 160.0;
 pub(super) const OPEN_HEIGHT: f64 = 32.0;
 
@@ -36,6 +37,8 @@ pub(super) enum Area {
     Tabs,
     Page,
     OpenButton,
+    SearchField,
+    Found,
     ContextBar,
     Context,
     Summary,
@@ -52,6 +55,13 @@ impl Area {
     pub(super) const fn id(self) -> Id {
         Id(self as u64)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Body {
+    Start,
+    Page,
+    Search,
 }
 
 pub(super) struct Regions(Vec<(Id, Rect)>);
@@ -206,18 +216,28 @@ pub(super) fn regions(
     panes: &Panes,
     palette: Option<usize>,
     summary: Option<f64>,
-    no_vault: bool,
+    body: Body,
     size: Size,
 ) -> Result<Regions> {
     let whole = Rect::new(0.0, 0.0, size.w(), size.h())?;
     let mut regions = layout(&window(panes, summary), whole)?;
     let page = regions.iter().find(|(id, _)| *id == Area::Page.id());
-    if let Some((_, page)) = page.copied().filter(|_| no_vault) {
+    let page = page.map_or(Rect::ZERO, |(_, page)| *page);
+    let middle = |w: f64| (page.x() + (page.w() - w) / 2.0).floor();
+    if body == Body::Start {
         let w = OPEN_WIDTH.min(page.w());
-        let x = (page.x() + (page.w() - w) / 2.0).floor();
         let y = (page.y() + page.h() / 2.0).floor();
         let h = OPEN_HEIGHT.min(page.bottom() - y);
-        regions.push((Area::OpenButton.id(), Rect::new(x, y, w, h)?));
+        regions.push((Area::OpenButton.id(), Rect::new(middle(w), y, w, h)?));
+    }
+    if body == Body::Search {
+        let w = SEARCH_WIDTH.min((page.w() - PALETTE_MARGIN * 2.0).max(0.0));
+        let top = PALETTE_MARGIN.min(page.h());
+        let field = FIELD_HEIGHT.min(page.h() - top);
+        let list = (top + field + GAP).min(page.h());
+        let row = |y: f64, h: f64| Rect::new(middle(w), page.y() + y, w, h);
+        regions.push((Area::SearchField.id(), row(top, field)?));
+        regions.push((Area::Found.id(), row(list, page.h() - list)?));
     }
     if let Some(rows) = palette {
         let w = PALETTE_WIDTH.min((size.w() - PALETTE_MARGIN * 2.0).max(0.0));

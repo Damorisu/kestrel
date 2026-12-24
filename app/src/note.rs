@@ -1,11 +1,14 @@
 mod daily;
+mod find;
 mod lookout;
 mod page;
 mod reader;
 mod store;
 
+pub(crate) use find::{Answer, MAX_PLACES};
 pub(crate) use reader::Pick;
 
+use find::Finding;
 use kestrel_edit::Editor;
 use kestrel_md::{Document, Inline, Kind as Block, Part, parse, plain};
 use kestrel_ui::{Builder, Event, Id, Measure, Rect, Result as UiResult, Row, Theme, Widget};
@@ -68,9 +71,11 @@ pub(crate) struct Notes {
     next: u64,
     open: Vec<Note>,
     lookout: Option<Lookout>,
+    finding: Finding,
     moving: Option<(String, Receiver<Result<Moved>>)>,
     pub(crate) indexed: bool,
     pub(crate) version: u64,
+    pub(crate) texts: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,9 +285,11 @@ impl Notes {
             next: FIRST_ID,
             open: Vec::new(),
             lookout: None,
+            finding: Finding::default(),
             moving: None,
             indexed: false,
             version: 0,
+            texts: 0,
         };
         notes.scan()?;
         Ok(notes)
@@ -293,6 +300,11 @@ impl Notes {
             return Ok(false);
         }
         self.version += 1;
+        self.texts += 1;
+        let index = &self.index;
+        self.finding
+            .words
+            .retain(|path| index.exact(path).is_some());
         for entry in self.index.entries() {
             if !self.ids.contains_key(&entry.path) {
                 self.ids.insert(entry.path.clone(), Id(self.next));
@@ -314,6 +326,8 @@ impl Notes {
             lookout.ask(Ask::One(path));
         } else if let Ok(text) = self.store.read(&path) {
             let meta = Meta::read(&path, &text);
+            self.finding.words.put(&path, stem(split(&path).1), &text);
+            self.texts += 1;
             self.version += u64::from(self.index.put(&path, Some(meta)));
         }
     }
@@ -335,10 +349,15 @@ impl Notes {
         let (mut changed, mut relisted) = (false, false);
         for one in found {
             match one {
-                Found::Note(path, meta) => changed |= self.index.put(&path, meta),
+                Found::Note(path, meta) => {
+                    self.texts += 1;
+                    changed |= self.index.put(&path, meta);
+                }
+                Found::Answer(answer) => self.answered(answer),
                 Found::One => {}
                 Found::Round { listed, .. } => {
                     relisted |= listed == Some(true);
+                    self.texts += u64::from(listed == Some(true));
                     changed |= listed.is_some() && !std::mem::replace(&mut self.indexed, true);
                 }
             }
@@ -369,6 +388,11 @@ impl Notes {
     fn listed<'a>(&self, entries: impl IntoIterator<Item = &'a Entry>) -> Vec<Row> {
         let row = |entry: &Entry| self.row(entry, 0, folder(&entry.path));
         entries.into_iter().filter_map(row).collect()
+    }
+
+    pub(crate) fn place_row(&self, path: &str) -> Option<Row> {
+        let entry = self.index.exact(path)?;
+        self.row(entry, 0, folder(path))
     }
 
     pub(crate) fn note_rows(&self) -> Vec<Row> {
@@ -577,6 +601,7 @@ impl Notes {
         let path = self.entry(id).ok_or(Error::Missing)?.path.clone();
         self.store.discard(&path)?;
         self.scan()?;
+        self.hurry();
         let gone = Move {
             from: path.clone(),
             to: String::new(),
@@ -690,7 +715,9 @@ impl Notes {
         let lookout = self.lookout.as_ref()?;
         let due = self.open.iter().filter_map(Note::due).min();
         let due = due.map(|due| due.saturating_duration_since(now));
-        let look = (active || !self.open.is_empty()).then(|| lookout.pace());
+        let finding = self.finding.is_busy();
+        let look = active || finding || !self.open.is_empty();
+        let look = look.then(|| lookout.pace(finding));
         due.into_iter().chain(look).min()
     }
 }

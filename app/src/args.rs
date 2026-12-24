@@ -13,6 +13,7 @@ pub(crate) enum View {
     Palette,
     Note,
     Edit,
+    Search,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,6 +185,7 @@ fn parse_view(raw: &OsStr) -> Result<View, Error> {
         "palette" => Ok(View::Palette),
         "note" => Ok(View::Note),
         "edit" => Ok(View::Edit),
+        "search" => Ok(View::Search),
         _ => Err(Error::Usage("view")),
     }
 }

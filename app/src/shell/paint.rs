@@ -1,5 +1,5 @@
 use super::Shell;
-use super::commands::{NEW_NOTE, OPEN_PALETTE, SWITCH_NOTE, TODAY, hint};
+use super::commands::{NEW_NOTE, OPEN_PALETTE, SEARCH_NOTES, SWITCH_NOTE, TODAY, hint};
 use super::flow::Summary;
 use super::regions::{Area, GAP, OPEN_HEIGHT};
 use kestrel_ui::{
@@ -149,6 +149,14 @@ impl Shell {
         } else if let Some(view) = self.open_flow() {
             p.widget(&view.flow, area(Area::Page))?;
             p.widget(&view.records, area(Area::Records))?;
+        } else if let Some(finder) = self.finder() {
+            p.widget(&finder.field, area(Area::SearchField))?;
+            p.widget(&finder.tree, area(Area::Found))?;
+            context(&mut p, area(Area::Context))?;
+            if self.asking().is_some() {
+                let view = finder.field.view(area(Area::SearchField), measure)?;
+                self.editor.set(Some(view));
+            }
         } else {
             self.start_page(&mut p, area(Area::Page))?;
             p.widget(&self.open_button, area(Area::OpenButton))?;
@@ -231,7 +239,7 @@ impl Shell {
 
     fn start_page(&self, p: &mut Painter<'_>, area: Rect) -> Result<()> {
         let (title, below, hints): (_, _, &[u16]) = if self.notes.is_some() {
-            let hints = &[SWITCH_NOTE, NEW_NOTE, TODAY, OPEN_PALETTE];
+            let hints = &[SWITCH_NOTE, SEARCH_NOTES, NEW_NOTE, TODAY, OPEN_PALETTE];
             ("열린 노트가 없습니다", 0.0, hints)
         } else {
             let below = OPEN_HEIGHT + GAP * 2.0;

@@ -10,6 +10,7 @@ dependencies = [
  "kestrel-edit",
  "kestrel-macos",
  "kestrel-md",
+ "kestrel-search",
  "kestrel-sys",
  "kestrel-text",
  "kestrel-ui",
@@ -55,6 +56,14 @@ version = "0.0.0"
 dependencies = [
  "kestrel-base",
  "kestrel-json",
+]
+
+[[package]]
+name = "kestrel-search"
+version = "0.0.0"
+dependencies = [
+ "kestrel-base",
+ "kestrel-text",
 ]
 
 [[package]]
