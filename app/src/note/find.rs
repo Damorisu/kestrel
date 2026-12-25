@@ -1,4 +1,7 @@
-use super::{Notes, lookout::Ask};
+use super::{
+    Notes,
+    lookout::{Ask, Quick},
+};
 use kestrel_search::{Filter, Index, Query};
 use kestrel_vault::{Entry, excerpt, fold};
 use std::collections::HashSet;
@@ -138,7 +141,7 @@ impl Notes {
             return;
         };
         if let Some(lookout) = &mut self.lookout {
-            self.finding.busy = lookout.ask(Ask::Find(request));
+            self.finding.busy = lookout.ask(Ask::Quick(Quick::Find(request)));
             self.finding.wanted = true;
         } else {
             let read = |path: &str| self.store.read(path).ok();

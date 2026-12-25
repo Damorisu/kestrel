@@ -1,7 +1,8 @@
-use super::QUIET;
 use super::find::{Answer, Request, answer};
+use super::{QUIET, Study};
 use kestrel_search::Index;
-use kestrel_vault::{Meta, Moved, Result, Watch, split, stem};
+use kestrel_ui::Id;
+use kestrel_vault::{Entry, Meta, Moved, Result, Watch, split, stem};
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
@@ -13,18 +14,25 @@ const SOON: Duration = Duration::from_millis(100);
 const ANSWER: Duration = Duration::from_millis(4);
 
 pub(super) enum Ask {
-    Round,
+    Round(u64),
     One(String),
     Move(String, String, Sender<Result<Moved>>),
+    Quick(Quick),
+}
+
+pub(super) enum Quick {
     Find(Request),
+    Study(Id, String, String),
 }
 
 pub(super) enum Found {
     Note(String, Option<Meta>),
+    List(u64, Vec<Entry>),
     Answer(Answer),
+    Study(Id, String, Option<Study>),
     One,
     Round {
-        listed: Option<bool>,
+        looked: bool,
         took: Duration,
         quiet: bool,
     },
@@ -38,8 +46,20 @@ pub(super) struct Lookout {
     next: Instant,
 }
 
+impl Quick {
+    fn answer(self, words: &Index, read: &dyn Fn(&str) -> Option<String>) -> Found {
+        match self {
+            Self::Find(request) => Found::Answer(answer(words, read, &request)),
+            Self::Study(id, path, text) => {
+                let study = Study::of(&path, &text).ok();
+                Found::Study(id, text, study)
+            }
+        }
+    }
+}
+
 impl Lookout {
-    pub(super) fn start(watch: Watch) -> std::io::Result<Self> {
+    pub(super) fn start(watch: Watch, scans: u64) -> std::io::Result<Self> {
         let (ask, asked) = channel();
         let (tell, found) = channel();
         let builder = thread::Builder::new().name("vault".to_owned());
@@ -51,7 +71,7 @@ impl Lookout {
             rest: PAUSE,
             next: Instant::now(),
         };
-        lookout.ask(Ask::Round);
+        lookout.ask(Ask::Round(scans));
         Ok(lookout)
     }
 
@@ -65,9 +85,9 @@ impl Lookout {
         self.next = Instant::now();
     }
 
-    pub(super) fn patrol(&mut self, now: Instant) {
+    pub(super) fn patrol(&mut self, now: Instant, scans: u64) {
         if self.waiting == 0 && now >= self.next {
-            self.ask(Ask::Round);
+            self.ask(Ask::Round(scans));
         }
     }
 
@@ -80,7 +100,7 @@ impl Lookout {
                 }
                 self.next = now + self.rest;
             }
-            self.waiting -= usize::from(!matches!(one, Found::Note(..)));
+            self.waiting -= usize::from(!matches!(one, Found::Note(..) | Found::List(..)));
         }
         found
     }
@@ -109,8 +129,8 @@ fn run(mut watch: Watch, asked: &Receiver<Ask>, tell: &Sender<Found>) {
             words.put(path, stem(split(path).1), text);
             for ask in asked.try_iter() {
                 match ask {
-                    Ask::Find(request) => {
-                        let _ = tell.send(Found::Answer(answer(&words, &read, &request)));
+                    Ask::Quick(quick) => {
+                        let _ = tell.send(quick.answer(&words, &read));
                     }
                     ask => later.push_back(ask),
                 }
@@ -118,15 +138,15 @@ fn run(mut watch: Watch, asked: &Receiver<Ask>, tell: &Sender<Found>) {
             tell.send(Found::Note(path.to_owned(), meta)).is_ok()
         };
         let end = match ask {
-            Ask::Round => {
-                let listed = watch.look(&mut found).ok();
-                if listed == Some(true) {
+            Ask::Round(scans) => {
+                let listed = watch.look(&mut found);
+                if matches!(listed, Ok(true)) {
                     words.retain(|path| watch.knows(path));
+                    let _ = tell.send(Found::List(scans, watch.entries().to_vec()));
                 }
-                let took = clock.elapsed();
                 Found::Round {
-                    listed,
-                    took,
+                    looked: listed.is_ok(),
+                    took: clock.elapsed(),
                     quiet,
                 }
             }
@@ -142,7 +162,7 @@ fn run(mut watch: Watch, asked: &Receiver<Ask>, tell: &Sender<Found>) {
                 let _ = done.send(moved);
                 Found::One
             }
-            Ask::Find(request) => Found::Answer(answer(&words, &read, &request)),
+            Ask::Quick(quick) => quick.answer(&words, &read),
         };
         if tell.send(end).is_err() {
             return;
@@ -178,9 +198,9 @@ mod tests {
             (1, true, 5),
         ] {
             let took = Duration::from_millis(took);
-            let listed = Some(false);
+            let looked = true;
             tell.send(Found::Round {
-                listed,
+                looked,
                 took,
                 quiet,
             })
@@ -201,7 +221,7 @@ mod tests {
         let (ask, asked) = channel();
         let (tell, found) = channel();
         for _ in 0..2 {
-            ask.send(Ask::Round).unwrap();
+            ask.send(Ask::Round(0)).unwrap();
         }
         drop(ask);
         run(Watch::new(Vault::open(&folder).unwrap()), &asked, &tell);
@@ -229,10 +249,11 @@ mod tests {
             within: None,
         };
         for ask_one in [
-            Ask::Round,
-            Ask::Find(request()),
+            Ask::Round(7),
+            Ask::Quick(Quick::Find(request())),
             Ask::One("나.md".to_owned()),
-            Ask::Find(request()),
+            Ask::Quick(Quick::Study(Id(3), "다.md".to_owned(), "# 글".to_owned())),
+            Ask::Quick(Quick::Find(request())),
         ] {
             ask.send(ask_one).unwrap();
         }
@@ -243,12 +264,56 @@ mod tests {
             .iter()
             .map(|one| match one {
                 Found::Note(path, _) => path,
+                Found::List(scans, entries) => format!("목록 {scans}: {}", entries.len()),
                 Found::Answer(answer) => answer.count.to_string(),
+                Found::Study(id, text, study) => {
+                    format!("글 {} {text}: {}", id.0, study.unwrap().outline.len())
+                }
                 Found::One => "하나".to_owned(),
                 Found::Round { .. } => "모두".to_owned(),
             })
             .collect();
-        assert_eq!(order, ["1", "1", "가.md", "나.md", "모두", "나.md", "하나"]);
+        let quick = ["1", "글 3 # 글: 1", "1"];
+        let slow = ["가.md", "나.md", "목록 7: 2", "모두", "나.md", "하나"];
+        assert_eq!(order, [quick.as_slice(), &slow].concat());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn what_was_found_before_a_change_is_not_used() {
+        let folder = std::env::temp_dir().join(format!("kestrel-stale-{}", std::process::id()));
+        create_dir(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        std::fs::write(folder.join("가.md"), "# 하나").unwrap();
+        let mut notes = Notes::folder(&folder).unwrap();
+        let (ask, _asked) = channel();
+        let (tell, found) = channel();
+        notes.lookout = Some(Lookout {
+            ask,
+            found,
+            waiting: 9,
+            rest: PAUSE,
+            next: Instant::now(),
+        });
+        let hear = |notes: &mut Notes, found| {
+            tell.send(found).unwrap();
+            notes.watch(Instant::now(), false).unwrap()
+        };
+        let (scans, entries) = (notes.scans, notes.index.entries().to_vec());
+        let id = notes.find("가").unwrap();
+        notes.create(None).unwrap();
+        assert!(!hear(&mut notes, Found::List(scans, entries.clone())));
+        assert_eq!(notes.count(), 2);
+        let scans = notes.scans;
+        assert!(hear(&mut notes, Found::List(scans, entries)));
+        assert_eq!(notes.count(), 1);
+        assert!(notes.open(id).unwrap());
+        let study = || Some(Study::of("가.md", "# 하나\n# 둘").unwrap());
+        for (text, headings) in [("# 둘", 1), ("# 하나", 2)] {
+            hear(&mut notes, Found::Study(id, text.to_owned(), study()));
+            let note = notes.get(Some(id)).unwrap();
+            assert_eq!(note.study.outline.len(), headings);
+        }
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -260,16 +325,16 @@ mod tests {
         let mut notes = Notes::folder(&folder).unwrap();
         let watch = Watch::new(Vault::open(&folder).unwrap());
         set_permissions(&folder, Permissions::from_mode(0o000)).unwrap();
-        notes.lookout = Some(Lookout::start(watch).unwrap());
+        notes.lookout = Some(Lookout::start(watch, 0).unwrap());
         for (mode, indexed) in [(0o000, false), (0o700, true)] {
             set_permissions(&folder, Permissions::from_mode(mode)).unwrap();
             notes.hurry();
-            notes.watch(Instant::now(), true);
+            notes.watch(Instant::now(), true).unwrap();
             let clock = Instant::now();
             while notes.lookout.as_ref().unwrap().waiting > 0 {
                 assert!(clock.elapsed() < Duration::from_secs(10));
                 thread::sleep(Duration::from_millis(1));
-                notes.watch(Instant::now(), false);
+                notes.watch(Instant::now(), false).unwrap();
             }
             assert_eq!(notes.indexed, indexed);
         }

@@ -1,12 +1,14 @@
 use crate::Error;
-use crate::cli::Command;
+use crate::cli::{Command, Task};
 use kestrel_macos::{MAX_PNG_PIXELS, MAX_PNG_SIDE, MIN_PNG_SIDE};
+use kestrel_proto::{Source, clean_branch, clean_command, clean_name, clean_repository};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 
 const DEFAULT_RENDER_WIDTH: u32 = 1440;
 const DEFAULT_RENDER_HEIGHT: u32 = 900;
 const DEFAULT_RENDER_SCALE: u8 = 1;
+const COMMAND: &str = "unknown command or wrong arguments; see kestrel --help";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum View {
@@ -66,7 +68,7 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options, Error> {
         }
     }
     if let Some(command) = parse_command(args) {
-        return Ok(Options::Command(command));
+        return command.map(Options::Command);
     }
 
     let mut render: Option<OsString> = None;
@@ -130,17 +132,91 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options, Error> {
     }
 }
 
-fn parse_command(args: &[OsString]) -> Option<Command> {
+fn parse_command(args: &[OsString]) -> Option<Result<Command, Error>> {
     let (word, rest) = args.split_first()?;
-    Some(match (word.to_str()?, rest) {
-        ("daemon", []) => Command::Daemon,
-        ("status", []) => Command::Status,
-        ("stop", []) => Command::Stop,
-        ("projects", []) => Command::Projects,
-        ("add", [folder]) if !folder.is_empty() => Command::Add(folder.clone()),
-        ("terminal", [id]) => Command::Terminal(id.clone()),
+    let word = word.to_str().filter(|word| !word.starts_with('-'))?;
+    Some(command(word, rest).ok_or(Error::Usage(COMMAND)))
+}
+
+fn command(word: &str, rest: &[OsString]) -> Option<Command> {
+    match (word, rest) {
+        ("daemon", []) => Some(Command::Daemon),
+        ("status", []) => Some(Command::Status),
+        ("stop", []) => Some(Command::Stop),
+        ("terminal", [id]) => Some(Command::Terminal(id.clone())),
+        _ => task(word, rest).map(Command::Task),
+    }
+}
+
+fn task(word: &str, rest: &[OsString]) -> Option<Task> {
+    Some(match word {
+        "projects" if rest.is_empty() => Task::Projects,
+        "add" => Task::Add(rest.first().and(folder(rest))?),
+        "remove" => Task::Remove(rest.first().and(folder(rest))?),
+        "rename" => {
+            let (name, rest) = first(rest)?;
+            Task::Rename(clean_name(name)?.to_owned(), folder(rest)?)
+        }
+        "clone" => {
+            let (repository, rest) = first(rest)?;
+            Task::Clone(clean_repository(repository)?, folder(rest)?)
+        }
+        "branches" => Task::Branches(folder(rest)?),
+        "space" => {
+            let (word, rest) = first(rest)?;
+            match word {
+                "--new" => {
+                    let (name, rest) = first(rest)?;
+                    Task::Space(Source::New(clean_branch(name)?.to_owned()), folder(rest)?)
+                }
+                "--pr" => {
+                    let (pull, rest) = first(rest)?;
+                    Task::Space(Source::Pull(count(pull)?), folder(rest)?)
+                }
+                "--archive" => Task::Archive(folder(rest)?, true),
+                "--restore" => Task::Archive(folder(rest)?, false),
+                name => Task::Space(
+                    Source::Branch(clean_branch(name)?.to_owned()),
+                    folder(rest)?,
+                ),
+            }
+        }
+        "terminals" => Task::Terminals(folder(rest)?),
+        "open" => match rest {
+            [place, command] => {
+                let command = clean_command(command.to_str()?)?;
+                Task::Open(
+                    folder(std::slice::from_ref(place))?,
+                    Some(command.to_owned()),
+                )
+            }
+            _ => Task::Open(folder(rest)?, None),
+        },
+        "show" => {
+            let (number, rest) = first(rest)?;
+            Task::Show(u64::from(count(number)?), folder(rest)?)
+        }
         _ => return None,
     })
+}
+
+fn first(words: &[OsString]) -> Option<(&str, &[OsString])> {
+    let (word, rest) = words.split_first()?;
+    Some((word.to_str()?, rest))
+}
+
+fn folder(words: &[OsString]) -> Option<OsString> {
+    match words {
+        [] => Some(".".into()),
+        [folder] if !folder.is_empty() => Some(folder.clone()),
+        _ => None,
+    }
+}
+
+fn count(text: &str) -> Option<u32> {
+    let plain = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let count = plain.then(|| text.parse().ok())?;
+    count.filter(|count| *count > 0)
 }
 
 fn next_value<'a>(iter: &mut std::slice::Iter<'a, OsString>) -> Result<&'a OsStr, Error> {
@@ -283,9 +359,7 @@ mod tests {
             (&["daemon"][..], Command::Daemon),
             (&["status"][..], Command::Status),
             (&["stop"][..], Command::Stop),
-            (&["projects"][..], Command::Projects),
-            (&["add", "."][..], Command::Add(".".into())),
-            (&["add", "--demo"][..], Command::Add("--demo".into())),
+            (&["terminal", "x"][..], Command::Terminal("x".into())),
         ] {
             assert_eq!(parse(&args(list)), Ok(Options::Command(command)));
         }
@@ -293,13 +367,103 @@ mod tests {
             &["daemon", "status"][..],
             &["status", "--demo"][..],
             &["--demo", "status"][..],
+            &["Status"][..],
+            &["", "a"][..],
+        ] {
+            assert!(matches!(parse(&args(bad)), Err(Error::Usage(_))), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_task_names_what_to_do_and_then_a_folder() {
+        let here = || OsString::from(".");
+        let there = || OsString::from("a b");
+        let new = |name: &str| Source::New(name.to_owned());
+        let old = |name: &str| Source::Branch(name.to_owned());
+        for (list, task) in [
+            (&["projects"][..], Task::Projects),
+            (&["add", "."][..], Task::Add(here())),
+            (&["add", "--demo"][..], Task::Add("--demo".into())),
+            (&["remove", "a b"][..], Task::Remove(there())),
+            (
+                &["rename", " 새 매 "][..],
+                Task::Rename("새 매".to_owned(), here()),
+            ),
+            (
+                &["rename", "매", "a b"][..],
+                Task::Rename("매".to_owned(), there()),
+            ),
+            (
+                &["clone", "o/r"][..],
+                Task::Clone("https://github.com/o/r.git".to_owned(), here()),
+            ),
+            (
+                &["clone", "git@github.com:o/r", "a b"][..],
+                Task::Clone("git@github.com:o/r.git".to_owned(), there()),
+            ),
+            (&["branches"][..], Task::Branches(here())),
+            (&["branches", "a b"][..], Task::Branches(there())),
+            (&["space", "feat/x"][..], Task::Space(old("feat/x"), here())),
+            (&["space", "x", "a b"][..], Task::Space(old("x"), there())),
+            (
+                &["space", "--new", "x", "a b"][..],
+                Task::Space(new("x"), there()),
+            ),
+            (
+                &["space", "--pr", "12"][..],
+                Task::Space(Source::Pull(12), here()),
+            ),
+            (&["space", "--archive"][..], Task::Archive(here(), true)),
+            (
+                &["space", "--restore", "a b"][..],
+                Task::Archive(there(), false),
+            ),
+            (&["terminals"][..], Task::Terminals(here())),
+            (&["open"][..], Task::Open(here(), None)),
+            (&["open", "a b"][..], Task::Open(there(), None)),
+            (
+                &["open", "a b", " ls -l "][..],
+                Task::Open(there(), Some("ls -l".to_owned())),
+            ),
+            (&["show", "3"][..], Task::Show(3, here())),
+            (&["show", "3", "a b"][..], Task::Show(3, there())),
+        ] {
+            let parsed = parse(&args(list));
+            assert_eq!(
+                parsed,
+                Ok(Options::Command(Command::Task(task))),
+                "{list:?}"
+            );
+        }
+        for bad in [
+            &["projects", "."][..],
             &["add"][..],
             &["add", ""][..],
             &["add", "a", "b"][..],
-            &["Status"][..],
-            &["remove", "a"][..],
+            &["remove"][..],
+            &["remove", ""][..],
+            &["rename"][..],
+            &["rename", " "][..],
+            &["rename", "줄\n바꿈"][..],
+            &["clone"][..],
+            &["clone", "https://example.com/o/r"][..],
+            &["clone", "--upload-pack=x"][..],
+            &["branches", "a", "b"][..],
+            &["space"][..],
+            &["space", "--new"][..],
+            &["space", "--new", "a..b"][..],
+            &["space", "-x"][..],
+            &["space", "--pr", "0"][..],
+            &["space", "--pr", "+1"][..],
+            &["space", "--pr", ""][..],
+            &["space", "--pr", "4294967296"][..],
+            &["space", "--archive", "a", "b"][..],
+            &["open", "a", ""][..],
+            &["open", "a", "ls", "-l"][..],
+            &["show"][..],
+            &["show", "x"][..],
         ] {
-            assert!(matches!(parse(&args(bad)), Err(Error::Usage(_))), "{bad:?}");
+            assert_eq!(parse(&args(bad)), Err(Error::Usage(COMMAND)), "{bad:?}");
         }
     }
 

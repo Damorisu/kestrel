@@ -39,7 +39,7 @@
   - `named(name)`은 위키링크의 이름으로 찾는다. 볼트 맨 위부터의 경로가 같은 노트가 먼저이고, 없으면 제목이 같은 노트 가운데 목록에서 먼저 나온 것이다. 그래서 같은 이름이 여럿이면 맨 위의 노트가 이긴다. `placed(path)`는 경로로만 찾는다. 둘 다 맨 앞의 `/`와 끝의 `.md`는 있어도 없어도 된다.
   - `links_to(path)`는 그 노트를 가리키는 노트와 링크를 목록 순서로 준다. 한 줄에 링크가 여럿이면 하나만 준다. 자기 자신의 링크는 뺀다.
   - `tags()`는 태그와 그 태그를 가진 노트 수를 이름 순서로 준다. `가/나`는 `가`에도 센다. `tagged(tag)`는 그 태그와 하위 태그를 가진 노트, `with(name, text)`는 그 속성의 값(목록은 항목 하나)이 같은 노트다. 모두 `fold`로 견준다.
-- `Watch::new(Vault)`: 바뀐 노트만 다시 읽는다. `look(found) -> Result<bool>`은 볼트를 훑어 새로 생기거나 `Stamp`가 달라진 노트마다 `found(path, text, Option<Meta>)`를 부르고, 목록이 달라졌는지 돌려준다. UTF-8이 아니거나 `MAX_INDEXED_NOTE_BYTES`(1 MiB)를 넘는 글은 해석하지 않고 빈 글과 `None`으로 알리고, 열 수 없는 노트는 건너뛰고 다음에 다시 본다. `look_at(path, found) -> bool`은 노트 하나를 무조건 다시 읽는다. `found`가 `false`를 돌려주면 멈춘다. `knows(path)`는 지금 목록에 있고 한 번이라도 읽은 노트인지, `vault()`는 훑는 볼트다.
+- `Watch::new(Vault)`: 바뀐 노트만 다시 읽는다. `look(found) -> Result<bool>`은 볼트를 훑어 새로 생기거나 `Stamp`가 달라진 노트마다 `found(path, text, Option<Meta>)`를 부르고, 목록이 달라졌는지 돌려준다. `entries()`는 마지막으로 훑은 목록이다. UTF-8이 아니거나 `MAX_INDEXED_NOTE_BYTES`(1 MiB)를 넘는 글은 해석하지 않고 빈 글과 `None`으로 알리고, 열 수 없는 노트는 건너뛰고 다음에 다시 본다. `look_at(path, found) -> bool`은 노트 하나를 무조건 다시 읽는다. `found`가 `false`를 돌려주면 멈춘다. `knows(path)`는 지금 목록에 있고 한 번이라도 읽은 노트인지, `vault()`는 훑는 볼트다.
 - 한도: 노트마다 링크 10,000개, 태그 1,000개(하나에 240바이트), 속성과 목록 항목 200개씩이다. `Watch`가 알린 `Meta`의 합은 `MAX_INDEX_BYTES`(256 MiB)를 넘지 않고, 넘기는 노트는 `None`으로 알린다. `tags()`는 `MAX_LISTED_TAGS`(10,000개)까지이고 상위 태그는 8단까지 센다.
 
 ## 저장 순서

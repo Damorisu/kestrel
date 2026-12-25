@@ -10,7 +10,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const USAGE_LINE: &str = "usage: kestrel <daemon | status | stop | projects | add <folder>>\n       kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view shell|palette|note|edit|search] [--theme light|dark]\n";
+const USAGE_LINE: &str = "\
+usage: kestrel <command>\n\
+\x20        daemon | status | stop\n\
+\x20        projects | add <folder> | remove <folder> | rename <name> [folder]\n\
+\x20        clone <owner/name> [folder] | branches [folder]\n\
+\x20        space [--new] <branch> [folder] | space --pr <number> [folder]\n\
+\x20        space --archive [folder] | space --restore [folder]\n\
+\x20        terminals [folder] | open [folder [command]] | show <number> [folder]\n\
+\x20      kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view shell|palette|note|edit|search] [--theme light|dark]\n";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct TempDir(PathBuf);

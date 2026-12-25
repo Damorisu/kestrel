@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, channel};
 
 const SECOND: Duration = Duration::from_secs(1);
 
-fn ghostty() -> (Hand, Receiver<Job>) {
+pub(super) fn ghostty() -> (Hand, Receiver<Job>) {
     let (tell, asked) = channel();
     let mut last = 0;
     let hand = move |job: &Job| {
@@ -26,7 +26,7 @@ fn ghostty() -> (Hand, Receiver<Job>) {
     (Box::new(hand), asked)
 }
 
-fn anyone(mode: Mode) -> Option<Role> {
+pub(super) fn anyone(mode: Mode) -> Option<Role> {
     Some(match mode {
         Mode::Window => Role::App,
         Mode::Command => Role::Client,

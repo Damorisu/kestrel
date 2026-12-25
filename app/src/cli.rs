@@ -1,8 +1,12 @@
 use crate::daemon::now;
 use crate::link::{Caller, Trouble, Wire};
 use crate::{Error, daemon, terminal};
-use kestrel_proto::{Call, Mode, Project, Refusal, Reply, Status, is_path};
-use std::ffi::OsString;
+use kestrel_base::id::Id;
+use kestrel_proto::{
+    Call, Mode, Overview, Project, Refusal, Reply, Source, Space, Stage, Status, Terminal, is_path,
+};
+use std::ffi::{OsStr, OsString};
+use std::fs::canonicalize;
 use std::io::{Write, stdout};
 use std::path::{Path, PathBuf, absolute};
 use std::process::ExitCode;
@@ -12,9 +16,23 @@ pub(crate) enum Command {
     Daemon,
     Status,
     Stop,
-    Projects,
-    Add(OsString),
     Terminal(OsString),
+    Task(Task),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Task {
+    Projects,
+    Terminals(OsString),
+    Add(OsString),
+    Remove(OsString),
+    Rename(String, OsString),
+    Clone(String, OsString),
+    Branches(OsString),
+    Space(Source, OsString),
+    Archive(OsString, bool),
+    Open(OsString, Option<String>),
+    Show(u64, OsString),
 }
 
 fn trouble(trouble: Trouble) -> Error {
@@ -65,9 +83,153 @@ fn list(projects: &[Project]) -> String {
     spaces.collect::<Vec<_>>().join("\n")
 }
 
+fn stage(terminal: &Terminal) -> &'static str {
+    match terminal.stage() {
+        Stage::Opening => "opening",
+        Stage::Running => "running",
+        Stage::Open => "open",
+        Stage::Closed => "closed",
+    }
+}
+
+fn terminals<'a>(
+    seen: &'a Overview,
+    project: &'a Project,
+) -> impl Iterator<Item = (&'a Space, &'a Terminal)> {
+    seen.terminals.iter().filter_map(|terminal| {
+        let mut spaces = project.spaces.iter();
+        let space = spaces.find(|space| space.id == terminal.space)?;
+        Some((space, terminal))
+    })
+}
+
+fn describe_terminals(seen: &Overview, project: &Project) -> String {
+    let lines = terminals(seen, project).map(|(space, terminal)| {
+        let code = match terminal.ended.map(|ending| ending.code) {
+            None => "-".to_owned(),
+            Some(None) => "?".to_owned(),
+            Some(Some(code)) => code.to_string(),
+        };
+        let (number, stage) = (terminal.number, stage(terminal));
+        let command = terminal.command.as_deref().unwrap_or("-");
+        format!("{number}\t{stage}\t{code}\t{}\t{command}", space.name)
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+fn whole(folder: &OsStr) -> Result<PathBuf, Error> {
+    let path = canonicalize(folder).or_else(|_| absolute(folder));
+    path.map_err(|_| Error::Refused(Refusal::Unusable))
+}
+
+fn written(folder: &OsStr) -> Result<String, Error> {
+    let path = absolute(folder).ok();
+    let path = path.and_then(|path| path.into_os_string().into_string().ok());
+    let path = path.filter(|path| is_path(path));
+    path.ok_or(Error::Refused(Refusal::Unusable))
+}
+
+fn place<'a>(
+    seen: &'a Overview,
+    folder: &OsStr,
+    archived: bool,
+) -> Result<(&'a Project, &'a Space), Error> {
+    let folder = whole(folder)?;
+    let spaces = seen.projects.iter().flat_map(|project| {
+        let spaces = project.spaces.iter();
+        spaces.map(move |space| (project, space))
+    });
+    let holding =
+        spaces.filter(|(_, one)| one.archived == archived && folder.starts_with(&one.path));
+    let nearest = holding.max_by_key(|(_, space)| space.path.len());
+    nearest.ok_or(Error::Refused(Refusal::Missing))
+}
+
+fn registered(seen: &Overview, folder: &OsStr) -> Result<Id, Error> {
+    let folder = whole(folder)?;
+    let is_first = |project: &&Project| {
+        let first = project.spaces.first();
+        first.is_some_and(|space| Path::new(&space.path) == folder)
+    };
+    let project = seen.projects.iter().find(is_first);
+    let project = project.ok_or(Error::Refused(Refusal::Missing))?;
+    Ok(project.id)
+}
+
+fn overview(wire: &mut Wire) -> Result<Overview, Error> {
+    match wire.ask(Call::Watch).map_err(trouble)? {
+        Reply::Overview(overview) => Ok(overview),
+        _ => Err(trouble(Trouble::Broken)),
+    }
+}
+
+fn describe_new(seen: &Overview, id: Id) -> String {
+    let mut terminals = seen.terminals.iter();
+    if let Some(terminal) = terminals.find(|terminal| terminal.id == id) {
+        return terminal.number.to_string();
+    }
+    let space = seen.projects.iter().find_map(|project| {
+        let mut spaces = project.spaces.iter();
+        spaces.find(|space| project.id == id || space.id == id)
+    });
+    space.map(|space| space.path.clone()).unwrap_or_default()
+}
+
+pub(crate) fn perform(wire: &mut Wire, task: Task) -> Result<String, Error> {
+    let seen = overview(wire)?;
+    let at = |folder: &OsStr| place(&seen, folder, false);
+    let adds = matches!(task, Task::Add(_));
+    let call = match task {
+        Task::Projects => return Ok(list(&seen.projects)),
+        Task::Terminals(folder) => return Ok(describe_terminals(&seen, at(&folder)?.0)),
+        Task::Add(folder) => Call::Add {
+            path: written(&folder)?,
+        },
+        Task::Remove(folder) => Call::Remove {
+            id: registered(&seen, &folder)?,
+        },
+        Task::Rename(name, folder) => Call::Rename {
+            id: at(&folder)?.0.id,
+            name,
+        },
+        Task::Clone(repository, folder) => Call::Clone {
+            repository,
+            path: written(&folder)?,
+        },
+        Task::Branches(folder) => Call::Branches {
+            project: at(&folder)?.0.id,
+        },
+        Task::Space(source, folder) => Call::Make {
+            project: at(&folder)?.0.id,
+            source,
+        },
+        Task::Archive(folder, archived) => Call::Archive {
+            id: place(&seen, &folder, !archived)?.1.id,
+            archived,
+        },
+        Task::Open(folder, command) => Call::Open {
+            space: at(&folder)?.1.id,
+            command,
+        },
+        Task::Show(number, folder) => {
+            let mut own = terminals(&seen, at(&folder)?.0);
+            let wanted = own.find(|(_, terminal)| terminal.number == number);
+            let (_, wanted) = wanted.ok_or(Error::Refused(Refusal::Missing))?;
+            Call::Show { id: wanted.id }
+        }
+    };
+    let new = match wire.ask_patiently(call) {
+        Ok(Reply::Added(id)) => id,
+        Err(Trouble::Refused(Refusal::Taken(id))) if adds => id,
+        Ok(Reply::Branches(names)) => return Ok(names.join("\n")),
+        Ok(_) => return Ok(String::new()),
+        Err(other) => return Err(trouble(other)),
+    };
+    Ok(describe_new(&overview(wire)?, new))
+}
+
 pub(crate) fn run(command: Command, home: &Path) -> Result<ExitCode, Error> {
     let caller = Caller::new(home.to_owned());
-    let join = || caller.join(Mode::Command).map_err(trouble);
     match command {
         Command::Daemon => daemon::run(home).map_err(Error::Daemon)?,
         Command::Status => match Wire::connect(home, Mode::Command) {
@@ -84,27 +246,16 @@ pub(crate) fn run(command: Command, home: &Path) -> Result<ExitCode, Error> {
             }
         },
         Command::Stop => caller.stop().map_err(trouble)?,
-        Command::Projects => {
-            let reply = join()?.ask(Call::Watch).map_err(trouble)?;
-            if let Reply::Overview(overview) = reply
-                && !overview.projects.is_empty()
-            {
-                print(&list(&overview.projects))?;
-            }
-        }
-        Command::Add(folder) => {
-            let path = absolute(PathBuf::from(folder)).ok();
-            let path = path.and_then(|path| path.into_os_string().into_string().ok());
-            let path = path.filter(|path| is_path(path));
-            let path = path.ok_or(Error::Refused(Refusal::Unusable))?;
-            match join()?.ask(Call::Add { path }) {
-                Ok(_) | Err(Trouble::Refused(Refusal::Taken(_))) => {}
-                Err(other) => return Err(trouble(other)),
-            }
-        }
         Command::Terminal(id) => {
             let _ = terminal::run(home, &id);
             return Err(Error::Daemon("cannot start a shell"));
+        }
+        Command::Task(task) => {
+            let mut wire = caller.join(Mode::Command).map_err(trouble)?;
+            let told = perform(&mut wire, task)?;
+            if !told.is_empty() {
+                print(&told)?;
+            }
         }
     }
     Ok(ExitCode::SUCCESS)

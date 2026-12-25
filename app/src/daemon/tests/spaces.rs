@@ -27,7 +27,7 @@ fn infers_orphans(place: &Place, folder: &str) -> bool {
     (parts.next().unwrap(), parts.next().unwrap()) >= (2, 42)
 }
 
-fn github(place: &Place) -> String {
+pub(super) fn github(place: &Place) -> String {
     let above = place.folder("github/o/r.git");
     git(place, &above, &["init", "-q", "-b", "main", "."]);
     fs::write(Path::new(&above).join("글.txt"), "하나\n").unwrap();
