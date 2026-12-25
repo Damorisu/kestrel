@@ -20,6 +20,13 @@ fn git(place: &Place, folder: &str, args: &[&str]) -> String {
     String::from_utf8(done.stdout).unwrap().trim().to_owned()
 }
 
+fn infers_orphans(place: &Place, folder: &str) -> bool {
+    let version = git(place, folder, &["--version"]);
+    let version = version.trim_start_matches("git version ");
+    let mut parts = version.split('.').map(|part| part.parse::<u32>().unwrap());
+    (parts.next().unwrap(), parts.next().unwrap()) >= (2, 42)
+}
+
 fn github(place: &Place) -> String {
     let above = place.folder("github/o/r.git");
     git(place, &above, &["init", "-q", "-b", "main", "."]);
@@ -220,9 +227,17 @@ fn what_git_cannot_do_leaves_nothing_behind() {
     }
     let bare = place.folder("커밋 없음");
     git(&place, &bare, &["init", "-q", "."]);
+    let infers = infers_orphans(&place, &bare);
     let bare = add(&mut wire, &bare).unwrap();
-    let id = make(&mut wire, bare, fresh("a")).unwrap();
-    assert_eq!(space(&mut wire, id).branch.as_deref(), Some("a"));
+    let made = make(&mut wire, bare, fresh("a"));
+    if infers {
+        let branch = space(&mut wire, made.unwrap()).branch;
+        assert_eq!(branch.as_deref(), Some("a"));
+    } else {
+        assert_eq!(made, Err(Refusal::Failed));
+        let kept = fs::read_dir(place.0.join(".kestrel/worktrees/커밋 없음")).unwrap();
+        assert_eq!(kept.count(), 0);
+    }
     let gone = make(&mut wire, Id::new().unwrap(), fresh("a"));
     assert_eq!(gone, Err(Refusal::Missing));
     fs::rename(&folder, format!("{folder}-moved")).unwrap();
