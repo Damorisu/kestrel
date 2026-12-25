@@ -119,13 +119,14 @@ impl Tree {
         Ok(())
     }
 
-    pub fn update(&mut self, rows: &[Row], fresh: bool) -> Result<()> {
+    pub fn update(&mut self, rows: &[Row], opens: impl Fn(Id) -> bool) -> Result<()> {
         let mut next = Self::new(rows)?;
         let known: HashMap<Id, Option<bool>> =
             self.items.iter().map(|item| (item.id, item.open)).collect();
         for item in &mut next.items {
             if let Some(open) = &mut item.open {
-                *open = known.get(&item.id).copied().flatten().unwrap_or(fresh);
+                let before = known.get(&item.id).copied().flatten();
+                *open = before.unwrap_or_else(|| opens(item.id));
             }
         }
         next.unfold();

@@ -138,6 +138,7 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
         ("stop", []) => Command::Stop,
         ("projects", []) => Command::Projects,
         ("add", [folder]) if !folder.is_empty() => Command::Add(folder.clone()),
+        ("terminal", [id]) => Command::Terminal(id.clone()),
         _ => return None,
     })
 }

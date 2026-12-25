@@ -7,6 +7,7 @@ mod note;
 mod output;
 mod shell;
 mod state;
+mod terminal;
 
 use args::{Options, RenderSpec, Theme, View, WindowSpec};
 use kestrel_macos::{Client, CoreMeasure, Renderer, WindowOptions};

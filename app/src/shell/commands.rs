@@ -24,6 +24,9 @@ pub(super) const RESTORE: u16 = 20;
 pub(super) const TODAY: u16 = 21;
 pub(super) const TEMPLATE: u16 = 22;
 pub(super) const DROP_PROJECT: u16 = 23;
+pub(super) const OPEN_TERMINAL: u16 = 24;
+pub(super) const RUN_COMMAND: u16 = 25;
+pub(super) const SHOW_TERMINAL: u16 = 26;
 
 const OWN_IDS: u16 = 1000;
 
@@ -31,6 +34,7 @@ const APP: &str = "Kestrel";
 const FILE: &str = "파일";
 const EDIT: &str = "편집";
 const VIEW: &str = "보기";
+const TERMINAL: &str = "터미널";
 const WINDOW: &str = "윈도우";
 
 const fn key(id: u16, menu: &'static str, title: &'static str, key: &'static str) -> Binding {
@@ -70,7 +74,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 33] = [
+const BINDINGS: [Binding; 36] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -103,6 +107,9 @@ const BINDINGS: [Binding; 33] = [
     key(SHOW_FLOW, VIEW, "흐름 보기", "3"),
     keyless(GO_BODY, VIEW, "본문으로 이동"),
     keyless(GO_TOOLBAR, VIEW, "도구 막대로 이동"),
+    shifted(OPEN_TERMINAL, TERMINAL, "터미널 열기", "t"),
+    key(RUN_COMMAND, TERMINAL, "명령 실행…", "r"),
+    keyless(SHOW_TERMINAL, TERMINAL, "Ghostty에서 보기"),
     key(Binding::MINIMIZE, WINDOW, "최소화", "m"),
 ];
 
@@ -121,6 +128,8 @@ pub(super) struct Usable {
     pub(super) name: bool,
     pub(super) link: bool,
     pub(super) project: bool,
+    pub(super) space: bool,
+    pub(super) terminal: bool,
 }
 
 pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
@@ -136,6 +145,8 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             RELOCATE | DISCARD => usable.entry,
             Binding::OPEN_PROJECT => usable.link,
             DROP_PROJECT => usable.project,
+            OPEN_TERMINAL | RUN_COMMAND => usable.space,
+            SHOW_TERMINAL => usable.terminal,
             SAVE_NOTE | READ_OR_EDIT => usable.note,
             CLOSE_TAB => usable.tab,
             TEMPLATE => usable.edit,

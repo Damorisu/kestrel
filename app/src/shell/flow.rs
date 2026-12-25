@@ -1,7 +1,7 @@
 use kestrel_ui::{Flow, FlowLink, FlowNode, Id, Pick, Result, Role, Row, Tree};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Order,
     Reply,
     Question,
@@ -10,6 +10,8 @@ enum Kind {
     Output,
     Save,
     Submit,
+    Open,
+    Outcome,
 }
 
 impl Kind {
@@ -23,35 +25,43 @@ impl Kind {
             Self::Output => "출력",
             Self::Save => "저장",
             Self::Submit => "제출",
+            Self::Open => "열기",
+            Self::Outcome => "결과",
         }
     }
 
     const fn asks_for_work(self) -> bool {
-        matches!(self, Self::Order | Self::Run | Self::Save | Self::Submit)
+        matches!(
+            self,
+            Self::Order | Self::Run | Self::Save | Self::Submit | Self::Open
+        )
     }
 }
 
-struct Part {
-    id: u64,
-    column: usize,
-    title: &'static str,
-    kind: &'static str,
-    state: &'static str,
-    tone: Role,
+#[derive(PartialEq, Eq)]
+pub(super) struct Part {
+    pub(super) id: u64,
+    pub(super) column: usize,
+    pub(super) title: String,
+    pub(super) kind: String,
+    pub(super) state: String,
+    pub(super) tone: Role,
 }
 
-struct Record {
-    at: &'static str,
-    from: u64,
-    to: u64,
-    kind: Kind,
-    text: &'static str,
-    tone: Role,
+#[derive(PartialEq, Eq)]
+pub(super) struct Record {
+    pub(super) at: String,
+    pub(super) from: u64,
+    pub(super) to: u64,
+    pub(super) kind: Kind,
+    pub(super) text: String,
+    pub(super) tone: Role,
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct Log {
-    parts: &'static [Part],
-    records: &'static [Record],
+    pub(super) parts: Vec<Part>,
+    pub(super) records: Vec<Record>,
 }
 
 #[derive(Clone)]
@@ -63,44 +73,31 @@ pub(super) struct Summary {
 }
 
 pub(super) struct FlowView {
-    log: &'static Log,
+    log: Log,
     pub(super) flow: Flow,
     pub(super) records: Tree,
     pub(super) summary: Summary,
     shown: Option<Pick>,
 }
 
-const fn part(
-    id: u64,
-    column: usize,
-    title: &'static str,
-    kind: &'static str,
-    state: &'static str,
-    tone: Role,
-) -> Part {
+fn part(id: u64, column: usize, title: &str, kind: &str, state: &str, tone: Role) -> Part {
     Part {
         id,
         column,
-        title,
-        kind,
-        state,
+        title: title.to_owned(),
+        kind: kind.to_owned(),
+        state: state.to_owned(),
         tone,
     }
 }
 
-const fn record(
-    at: &'static str,
-    (from, to): (u64, u64),
-    kind: Kind,
-    text: &'static str,
-    tone: Role,
-) -> Record {
+fn record(at: &str, (from, to): (u64, u64), kind: Kind, text: &str, tone: Role) -> Record {
     Record {
-        at,
+        at: at.to_owned(),
         from,
         to,
         kind,
-        text,
+        text: text.to_owned(),
         tone,
     }
 }
@@ -117,10 +114,12 @@ const NOTE: u64 = 108;
 pub(super) const DEMO_NOTE: &str = "입력 사건 순서";
 const AGENT: &str = "에이전트";
 const HELPER: &str = "하위 에이전트";
-const TERMINAL: &str = "Ghostty · 백그라운드";
+pub(super) const TERMINAL: &str = "Ghostty · 백그라운드";
+const HINT: &str = "노드나 칸을 고르면 관계를 보인다";
+const EMPTY: &str = "⇧⌘T 터미널 열기 · ⌘R 명령 실행";
 
-pub(super) static DEMO: Log = Log {
-    parts: &[
+pub(super) fn demo() -> Log {
+    let parts = vec![
         part(
             SPACE,
             0,
@@ -143,8 +142,8 @@ pub(super) static DEMO: Log = Log {
             Role::Muted,
         ),
         part(NOTE, 3, "조사 노트", "결과 · 노트", "초안", Role::Muted),
-    ],
-    records: &[
+    ];
+    let records = vec![
         record(
             "10:02",
             (SPACE, DESIGN),
@@ -258,13 +257,14 @@ pub(super) static DEMO: Log = Log {
             "cargo test marked",
             Role::Focus,
         ),
-    ],
-};
+    ];
+    Log { parts, records }
+}
 
 impl Log {
-    fn title(&self, id: u64) -> &'static str {
+    fn title(&self, id: u64) -> &str {
         let found = self.parts.iter().find(|part| part.id == id);
-        found.map_or("", |part| part.title)
+        found.map_or("", |part| &part.title)
     }
 
     fn nodes(&self) -> Vec<FlowNode> {
@@ -275,10 +275,10 @@ impl Log {
         let node = |part: &Part| FlowNode {
             id: Id(part.id),
             column: part.column,
-            title: part.title.to_owned(),
-            kind: part.kind.to_owned(),
-            state: part.state.to_owned(),
-            detail: latest(part.id).map_or("", |record| record.text).to_owned(),
+            title: part.title.clone(),
+            kind: part.kind.clone(),
+            state: part.state.clone(),
+            detail: latest(part.id).map_or_else(String::new, |record| record.text.clone()),
             tone: part.tone,
         };
         self.parts.iter().map(node).collect()
@@ -286,7 +286,7 @@ impl Log {
 
     fn links(&self) -> Vec<FlowLink> {
         let mut links: Vec<FlowLink> = Vec::new();
-        for record in self.records {
+        for record in &self.records {
             let (from, to, kind) = (Id(record.from), Id(record.to), record.kind.name());
             let same =
                 |link: &&mut FlowLink| link.from == from && link.to == to && link.kind == kind;
@@ -306,8 +306,8 @@ impl Log {
         links
     }
 
-    fn picked(&self, pick: Option<Pick>) -> Vec<&'static Record> {
-        let touches = |record: &&Record| {
+    fn picked(&self, pick: Option<Pick>) -> Vec<(u64, &Record)> {
+        let touches = |(_, record): &(u64, &Record)| {
             let ends = (Id(record.from), Id(record.to));
             match pick {
                 None => true,
@@ -315,11 +315,13 @@ impl Log {
                 Some(Pick::Pair { from, to }) => ends == (from, to),
             }
         };
-        self.records.iter().rev().filter(touches).collect()
+        let mut picked: Vec<_> = (0..).zip(&self.records).filter(touches).collect();
+        picked.reverse();
+        picked
     }
 
-    fn rows(&self, records: &[&Record]) -> Vec<Row> {
-        let row = |(id, record): (u64, &&Record)| {
+    fn rows(&self, records: &[(u64, &Record)]) -> Vec<Row> {
+        let row = |(id, record): &(u64, &Record)| {
             let (from, to) = (self.title(record.from), self.title(record.to));
             let row = |id: u64, depth: usize, title: String| Row {
                 id: Id(id),
@@ -337,15 +339,15 @@ impl Log {
                 ),
             ]
         };
-        (0..).zip(records).flat_map(row).collect()
+        records.iter().flat_map(row).collect()
     }
 
     fn summary(&self, pick: Option<Pick>, records: usize) -> Summary {
         let (title, note) = match pick {
-            None => (
-                "모든 명령".to_owned(),
-                "노드나 칸을 고르면 관계를 보인다".to_owned(),
-            ),
+            None => {
+                let hint = if self.records.is_empty() { EMPTY } else { HINT };
+                ("모든 명령".to_owned(), hint.to_owned())
+            }
             Some(Pick::Node(Id(id))) => {
                 let part = self.parts.iter().find(|part| part.id == id);
                 let note = part.map(|part| format!("{} · {}", part.kind, part.state));
@@ -383,15 +385,34 @@ impl Log {
 }
 
 impl FlowView {
-    pub(super) fn new(log: &'static Log) -> Result<Self> {
+    pub(super) fn new(log: Log) -> Result<Self> {
         let records = log.picked(None);
         Ok(Self {
-            log,
             flow: Flow::new(&log.nodes(), &log.links(), "보낸 쪽 → 받은 쪽", "합계")?,
             records: Tree::new(&log.rows(&records))?,
             summary: log.summary(None, records.len()),
             shown: None,
+            log,
         })
+    }
+
+    pub(super) fn update(&mut self, log: Log) -> Result<()> {
+        if self.log == log {
+            return Ok(());
+        }
+        self.flow.update(&log.nodes(), &log.links())?;
+        self.log = log;
+        let pick = self.flow.picked();
+        let records = self.log.picked(pick);
+        let rows = self.log.rows(&records);
+        if pick == self.shown {
+            self.records.update(&rows, |_| true)?;
+        } else {
+            self.records = Tree::new(&rows)?;
+        }
+        self.summary = self.log.summary(pick, records.len());
+        self.shown = pick;
+        Ok(())
     }
 
     pub(super) fn pick(&mut self, id: Id) -> Result<bool> {
@@ -399,6 +420,13 @@ impl FlowView {
         self.flow.pick(known.then_some(Pick::Node(id)))?;
         self.follow()?;
         Ok(known)
+    }
+
+    pub(super) fn node(&self) -> Option<Id> {
+        match self.flow.picked()? {
+            Pick::Node(id) => Some(id),
+            Pick::Pair { .. } => None,
+        }
     }
 
     pub(super) fn follow(&mut self) -> Result<()> {
@@ -414,7 +442,8 @@ impl FlowView {
 }
 
 pub(super) fn sidebar_rows() -> Vec<Row> {
-    let part = |id: u64, depth: usize| (id, depth, DEMO.title(id), true);
+    let demo = demo();
+    let part = |id: u64, depth: usize| (id, depth, demo.title(id), true);
     let rows = [
         (1, 0, "프로젝트", false),
         (2, 0, "솔개", true),

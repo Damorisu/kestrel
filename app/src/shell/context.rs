@@ -188,7 +188,7 @@ impl Context {
             *closed = self.tree.is_open(id).map_or(*closed, |open| !open);
         }
         if same {
-            self.tree.update(&rows.rows, true)?;
+            self.tree.update(&rows.rows, |_| true)?;
         } else {
             self.tree = Tree::new(&rows.rows)?;
         }

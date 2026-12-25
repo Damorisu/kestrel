@@ -1,9 +1,14 @@
 mod project;
+mod terminal;
 mod wire;
 
 pub use project::{
-    MAX_PROJECTS, MAX_SPACES, Project, Space, clean_name, decode_projects, encode_projects,
-    is_branch, is_path,
+    MAX_FAMILY, MAX_PROJECTS, MAX_SPACES, Project, Space, clean_name, decode_projects,
+    encode_projects, is_branch, is_path,
+};
+pub use terminal::{
+    Ending, MAX_COMMAND, MAX_TERMINALS, Stage, Terminal, clean_command, decode_terminals,
+    encode_terminals,
 };
 pub use wire::{
     Incoming, MAX_REPLY, MAX_REQUEST, answer, notice, read_incoming, read_request, request,
@@ -36,6 +41,10 @@ pub enum Call {
     Add { path: String },
     Rename { id: Id, name: String },
     Remove { id: Id },
+    Open { space: Id, command: Option<String> },
+    Show { id: Id },
+    Begin { id: Id },
+    Finish { id: Id, code: u8 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,18 +55,28 @@ pub struct Status {
     pub projects: u64,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Overview {
+    pub projects: Vec<Project>,
+    pub terminals: Vec<Terminal>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
     Done,
     Welcome(Role),
     Status(Status),
-    Overview(Vec<Project>),
+    Overview(Overview),
     Added(Id),
+    Begun {
+        folder: String,
+        command: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
-    Overview(Vec<Project>),
+    Overview(Overview),
     Stopping,
 }
 
@@ -70,6 +89,10 @@ pub enum Refusal {
     Full,
     Unsaved,
     Stranger,
+    Absent,
+    Barred,
+    Disabled,
+    Unopened,
     Unknown,
     Invalid,
 }
@@ -80,13 +103,17 @@ const ROLES: [(Role, &str); 3] = [
     (Role::Client, "client"),
     (Role::Tool, "tool"),
 ];
-const PLAIN_REFUSALS: [Refusal; 8] = [
+const PLAIN_REFUSALS: [Refusal; 12] = [
     Refusal::Denied,
     Refusal::Missing,
     Refusal::Unusable,
     Refusal::Full,
     Refusal::Unsaved,
     Refusal::Stranger,
+    Refusal::Absent,
+    Refusal::Barred,
+    Refusal::Disabled,
+    Refusal::Unopened,
     Refusal::Unknown,
     Refusal::Invalid,
 ];
@@ -99,6 +126,15 @@ fn object<const N: usize>(members: [(&str, Value); N]) -> Value {
         object.insert(key.into(), value);
     }
     Value::Object(object)
+}
+
+fn with_command(key: &str, value: String, command: Option<&String>) -> Value {
+    let mut members = Object::new();
+    members.insert(key.into(), text(value));
+    if let Some(command) = command {
+        members.insert("command".into(), text(command));
+    }
+    Value::Object(members)
 }
 
 fn text(value: impl Into<String>) -> Value {
@@ -153,6 +189,10 @@ impl Call {
             Self::Add { .. } => "project.add",
             Self::Rename { .. } => "project.rename",
             Self::Remove { .. } => "project.remove",
+            Self::Open { .. } => "terminal.open",
+            Self::Show { .. } => "terminal.show",
+            Self::Begin { .. } => "terminal.begin",
+            Self::Finish { .. } => "terminal.finish",
         }
     }
 
@@ -168,7 +208,16 @@ impl Call {
             Self::Rename { id, name } => {
                 object([("id", text(id.to_string())), ("name", text(name))])
             }
-            Self::Remove { id } => object([("id", text(id.to_string()))]),
+            Self::Remove { id } | Self::Show { id } | Self::Begin { id } => {
+                object([("id", text(id.to_string()))])
+            }
+            Self::Open { space, command } => {
+                with_command("space", space.to_string(), command.as_ref())
+            }
+            Self::Finish { id, code } => object([
+                ("id", text(id.to_string())),
+                ("code", number(u64::from(*code))),
+            ]),
         })
     }
 
@@ -191,7 +240,39 @@ impl Call {
             "project.remove" => Self::Remove {
                 id: read_id(params, "id")?,
             },
+            "terminal.open" => Self::Open {
+                space: read_id(params, "space")?,
+                command: terminal::read_command(params)?,
+            },
+            "terminal.show" => Self::Show {
+                id: read_id(params, "id")?,
+            },
+            "terminal.begin" => Self::Begin {
+                id: read_id(params, "id")?,
+            },
+            "terminal.finish" => Self::Finish {
+                id: read_id(params, "id")?,
+                code: terminal::read_code(params)?,
+            },
             _ => return Err(Refusal::Unknown),
+        })
+    }
+}
+
+impl Overview {
+    fn encode(&self) -> Value {
+        object([
+            ("projects", encode_projects(&self.projects)),
+            ("terminals", encode_terminals(&self.terminals)),
+        ])
+    }
+
+    fn decode(value: &Value) -> Read<Self> {
+        let projects = value.get("projects").and_then(decode_projects);
+        let terminals = value.get("terminals").and_then(decode_terminals);
+        Ok(Self {
+            projects: projects.ok_or(Refusal::Invalid)?,
+            terminals: terminals.ok_or(Refusal::Invalid)?,
         })
     }
 }
@@ -207,8 +288,11 @@ impl Reply {
                 ("windows", number(status.windows)),
                 ("projects", number(status.projects)),
             ]),
-            Self::Overview(projects) => object([("projects", encode_projects(projects))]),
+            Self::Overview(overview) => overview.encode(),
             Self::Added(id) => object([("id", text(id.to_string()))]),
+            Self::Begun { folder, command } => {
+                with_command("path", folder.clone(), command.as_ref())
+            }
         }
     }
 
@@ -221,9 +305,18 @@ impl Reply {
                 windows: read_number(value, "windows")?,
                 projects: read_number(value, "projects")?,
             }),
-            Call::Watch => Self::Overview(project::read_projects(value)?),
-            Call::Add { .. } => Self::Added(read_id(value, "id")?),
-            Call::Stop | Call::Look | Call::Rename { .. } | Call::Remove { .. } => Self::Done,
+            Call::Watch => Self::Overview(Overview::decode(value)?),
+            Call::Add { .. } | Call::Open { .. } => Self::Added(read_id(value, "id")?),
+            Call::Begin { .. } => Self::Begun {
+                folder: project::read_path(value)?,
+                command: terminal::read_command(value)?,
+            },
+            Call::Stop
+            | Call::Look
+            | Call::Rename { .. }
+            | Call::Remove { .. }
+            | Call::Show { .. }
+            | Call::Finish { .. } => Self::Done,
         })
     }
 }
@@ -238,6 +331,10 @@ impl Refusal {
             Self::Full => 5,
             Self::Unsaved => 6,
             Self::Stranger => 7,
+            Self::Absent => 8,
+            Self::Barred => 9,
+            Self::Disabled => 10,
+            Self::Unopened => 11,
             Self::Unknown => rpc::METHOD_NOT_FOUND,
             Self::Invalid => rpc::INVALID_PARAMS,
         }
@@ -272,11 +369,15 @@ impl fmt::Display for Refusal {
         f.write_str(match self {
             Self::Stranger => "a different build of kestrel is running",
             Self::Denied => "not allowed from an agent or an unknown terminal",
-            Self::Missing => "no such project",
+            Self::Missing => "no such project or terminal",
             Self::Taken(_) => "already a project",
             Self::Unusable => "not a folder that can be opened",
-            Self::Full => "too many projects",
+            Self::Full => "too many projects or terminals",
             Self::Unsaved => "the project list cannot be saved",
+            Self::Absent => "Ghostty is not installed",
+            Self::Barred => "macOS does not let kestrel control Ghostty",
+            Self::Disabled => "Ghostty is set not to be controlled",
+            Self::Unopened => "Ghostty did not open the terminal",
             Self::Unknown => "unknown request",
             Self::Invalid => "invalid request",
         })

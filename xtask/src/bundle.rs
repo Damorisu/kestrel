@@ -5,6 +5,7 @@ use std::process::Command;
 
 const NAME: &str = "Kestrel.app";
 const CODESIGN: &str = "/usr/bin/codesign";
+const AUTOMATION: &str = "com.apple.security.automation.apple-events";
 const PARTS: [&str; 7] = [
     "Contents",
     "Contents/Info.plist",
@@ -58,15 +59,24 @@ fn plist() -> String {
         ("CFBundleVersion", "1"),
         ("LSMinimumSystemVersion", "14.2"),
         ("NSPrincipalClass", "NSApplication"),
+        (
+            "NSAppleEventsUsageDescription",
+            "프로젝트의 터미널을 Ghostty에서 열고 앞으로 가져옵니다.",
+        ),
     ];
     let texts = texts.map(|(key, text)| format!("<key>{key}</key><string>{text}</string>\n"));
+    dictionary(&format!(
+        "{}<key>NSHighResolutionCapable</key><true/>\n",
+        texts.concat()
+    ))
+}
+
+fn dictionary(members: &str) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
          \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-         <plist version=\"1.0\"><dict>\n{}\
-         <key>NSHighResolutionCapable</key><true/>\n</dict></plist>\n",
-        texts.concat()
+         <plist version=\"1.0\"><dict>\n{members}</dict></plist>\n"
     )
 }
 
@@ -127,7 +137,12 @@ fn is_ours(app: &Path) -> Result<bool> {
 }
 
 fn sign(app: &Path) -> Result<()> {
-    codesign(&["--force", "--sign", "-", "--options", "runtime"], app)?;
+    let rights = app.with_extension("entitlements");
+    let allowed = dictionary(&format!("<key>{AUTOMATION}</key><true/>\n"));
+    fs::write(&rights, allowed).map_err(|error| format!("entitlements: {error}"))?;
+    let rights = rights.to_str().ok_or("entitlements: path")?;
+    let runtime = ["--force", "--sign", "-", "--options", "runtime"];
+    codesign(&[&runtime[..], &["--entitlements", rights]].concat(), app)?;
     verify(app)
 }
 
@@ -194,6 +209,13 @@ mod tests {
                 .arg(app.join("Contents/Info.plist"))
                 .status();
             assert!(lint.unwrap().success());
+            let rights = Command::new(CODESIGN)
+                .args(["--display", "--entitlements", "-", "--xml"])
+                .arg(&app)
+                .output();
+            let rights = String::from_utf8(rights.unwrap().stdout).unwrap();
+            assert!(rights.contains(&format!("<key>{AUTOMATION}</key><true/>")));
+            assert_eq!(rights.matches("<key>").count(), 1);
             assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 1);
         }
     }

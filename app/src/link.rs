@@ -5,7 +5,7 @@ use kestrel_json::{
     rpc::{Id, Pending},
 };
 use kestrel_proto::{
-    Call, Incoming, MAX_REPLY, Mode, News, Project, Refusal, Reply, Role, read_incoming, request,
+    Call, Incoming, MAX_REPLY, Mode, News, Overview, Refusal, Reply, Role, read_incoming, request,
 };
 use kestrel_sys::{
     peer::{Peer, identity},
@@ -162,7 +162,7 @@ pub(crate) enum Tie {
 pub(crate) enum Happening {
     Tie(Tie),
     Unreached,
-    Overview(Vec<Project>),
+    Overview(Overview),
     Answer(Call, Result<Reply, Refusal>),
 }
 
@@ -305,8 +305,8 @@ impl Worker {
             return;
         };
         let (id, result) = match incoming {
-            Incoming::News(News::Overview(projects)) => {
-                return self.say(Happening::Overview(projects));
+            Incoming::News(News::Overview(overview)) => {
+                return self.say(Happening::Overview(overview));
             }
             Incoming::News(News::Stopping) => {
                 joined.parting = true;
@@ -318,7 +318,7 @@ impl Worker {
         if let Some(call) = id.and_then(|id| joined.pending.take(&id)) {
             let result = result.and_then(|value| Reply::decode(&call, &value));
             self.say(match result {
-                Ok(Reply::Overview(projects)) => Happening::Overview(projects),
+                Ok(Reply::Overview(overview)) => Happening::Overview(overview),
                 Ok(Reply::Done) if call == Call::Look => return,
                 result => Happening::Answer(call, result),
             });

@@ -217,6 +217,10 @@
   6. 자기와 접속한 시험 프로세스의 `code`가 `own_code`와 같고, 다른 프로그램은 다르다. 같은 파일을 hardened runtime으로 서명해 띄우면 `hardened`가 참이다.
   7. ⑪로 띄운 프로세스의 `program`과 `arguments`가 띄울 때 준 것과 같다. `new_session`으로 띄운 자식의 그룹 번호는 자기 pid이고 제어 단말이 없다. 인자 버퍼의 끊김·넘침·빈 인자는 합성 바이트로 확인한다.
 
+### ⑭ 터미널
+
+- `terminal::take_terminal(BorrowedFd<'_>) -> Result<()>`은 호출 스레드에서 SIGTTOU를 막고 `tcsetpgrp`로 자기 프로세스 그룹을 단말의 앞에 둔다. 실패해도 이전 신호 마스크를 복원해 본다.
+
 ## 3. Apple 프레임워크 (M2)
 
 `apple` 모듈의 안전한 API다. 이 장의 번호는 M2다. 1장의 lint·대장·C 탐침 규칙을 잇는다. `Result<T>`는 기존 Error를 쓰고 프레임워크 호출 실패에 `Framework(&'static str)`을 더한다. 잘못된 값·스레드·상태는 Invalid, 크기·개수 초과는 Limit이다. 선택적인 부재만 None이다.

@@ -71,6 +71,16 @@ impl Tabs {
         Ok(())
     }
 
+    pub fn put_first(&mut self, id: Id, title: &str) -> Result<()> {
+        let selected = self.selected();
+        self.put(id, title)?;
+        let at = self.position(id)?;
+        if let Some(tabs) = self.tabs.get_mut(..=at) {
+            tabs.rotate_right(1);
+        }
+        selected.map_or(Ok(()), |selected| self.select(selected))
+    }
+
     pub fn close(&mut self, id: Id) -> Result<Option<Id>> {
         let at = self.position(id)?;
         self.tabs.remove(at);

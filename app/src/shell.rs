@@ -8,14 +8,15 @@ mod paint;
 mod places;
 mod projects;
 mod regions;
+mod terminals;
 #[cfg(test)]
 mod tests;
 
 use crate::args::View;
 use crate::note::Notes;
 use commands::{
-    DROP_PROJECT, FIND_TAG, GO_BODY, GO_TOOLBAR, OPEN_PALETTE, SEARCH_NOTES, SHOW_FLOW,
-    SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR,
+    DROP_PROJECT, FIND_TAG, GO_BODY, GO_TOOLBAR, OPEN_PALETTE, OPEN_TERMINAL, RUN_COMMAND,
+    SEARCH_NOTES, SHOW_FLOW, SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR,
 };
 use context::{Context, Goal};
 use find::Finder;
@@ -43,11 +44,12 @@ const START_TITLE: &str = "시작";
 const DEMO_QUERY: &str = "조합";
 const MAX_FOUND: usize = 200;
 const LONGEST_MOVE: Duration = Duration::from_secs(60);
-const FOCUS_ORDER: [Area; 12] = [
+const FOCUS_ORDER: [Area; 13] = [
     Area::SidebarButton,
     Area::PaletteButton,
     Area::ContextButton,
     Area::Tree,
+    Area::TerminalButton,
     Area::SidebarBar,
     Area::Tabs,
     Area::OpenButton,
@@ -103,10 +105,12 @@ pub(crate) struct Shell {
     palette_button: Button,
     context_button: Button,
     open_button: Button,
+    terminal_button: Button,
     tree: Tree,
     tabs: Tabs,
     start: bool,
     flow: Option<FlowView>,
+    shown: Option<kestrel_base::id::Id>,
     notes: Option<Notes>,
     context: Context,
     finder: Option<Finder>,
@@ -139,8 +143,11 @@ impl Shell {
         let button = |area: Area, text: &str| -> kestrel_ui::Result<Button> {
             Ok(Button::new(area.id(), Label::new(text, font)?, true))
         };
-        let (key, open) = commands::hint(Binding::OPEN_FOLDER).unwrap_or_default();
-        let flow = demo.then(|| FlowView::new(&flow::DEMO)).transpose()?;
+        let wide = |area: Area, command: u16| {
+            let (key, title) = commands::hint(command).unwrap_or_default();
+            button(area, &format!("{title}  {key}"))
+        };
+        let flow = demo.then(|| FlowView::new(flow::demo())).transpose()?;
         let notes = demo.then(Notes::demo).transpose();
         let notes = notes.map_err(|_| kestrel_ui::Error::Invalid("demo notes"))?;
         let mut shell = Self {
@@ -149,12 +156,14 @@ impl Shell {
             sidebar_button: button(Area::SidebarButton, "사이드바")?,
             palette_button: button(Area::PaletteButton, "명령 팔레트")?,
             context_button: button(Area::ContextButton, "맥락")?,
-            open_button: button(Area::OpenButton, &format!("{open}  {key}"))?,
+            open_button: wide(Area::OpenButton, Binding::OPEN_FOLDER)?,
+            terminal_button: wide(Area::TerminalButton, OPEN_TERMINAL)?,
             focus: Area::Tabs,
             tree: Tree::new(&[])?,
             tabs: first_tabs(demo)?,
             start: true,
             flow,
+            shown: None,
             notes,
             context: Context::new()?,
             finder: None,
@@ -240,6 +249,7 @@ impl Shell {
             Area::PaletteButton => &mut self.palette_button,
             Area::ContextButton => &mut self.context_button,
             Area::OpenButton => &mut self.open_button,
+            Area::TerminalButton => &mut self.terminal_button,
             Area::Tree => &mut self.tree,
             Area::SidebarBar => &mut self.panes.sidebar,
             Area::Tabs => &mut self.tabs,
@@ -269,11 +279,11 @@ impl Shell {
         let rows = self.palette.as_ref().map(|palette| palette.rows);
         let summary = self.about().as_ref().map(paint::summary_height);
         let body = match self.notes {
-            None => Body::Start,
-            Some(_) if self.finder().is_some() => Body::Search,
-            Some(_) => Body::Page,
+            None if self.open_flow().is_none() => Body::Start,
+            _ if self.finder().is_some() => Body::Search,
+            _ => Body::Page,
         };
-        regions(panes, rows, summary, body, size)
+        regions(panes, rows, summary, self.can_open(), body, size)
     }
 
     fn warn(&mut self, notice: impl Into<String>) {
@@ -291,7 +301,7 @@ impl Shell {
         let regions = self.regions(&self.panes, size)?;
         let closed = self.focus == Area::Page && !self.has_page();
         if closed || !regions.shows(self.focus) {
-            self.move_focus(Area::Tabs, measure)?;
+            self.place_focus(Area::Tabs, measure)?;
         }
         Ok(regions)
     }
@@ -329,6 +339,14 @@ impl Shell {
 
     fn move_focus(&mut self, to: Area, measure: &dyn Measure) -> kestrel_ui::Result<()> {
         self.show_palette(false, measure)?;
+        self.place_focus(to, measure)
+    }
+
+    fn place_focus(&mut self, to: Area, measure: &dyn Measure) -> kestrel_ui::Result<()> {
+        if self.palette.is_some() {
+            self.focus = to;
+            return Ok(());
+        }
         self.signal(false, measure)?;
         self.focus = to;
         self.signal(self.active, measure)
@@ -362,6 +380,13 @@ impl Shell {
         match command {
             Binding::OPEN_FOLDER | Binding::OPEN_PROJECT => self.requested = Some(command),
             DROP_PROJECT => self.drop_project(),
+            OPEN_TERMINAL => self.start_terminal(None),
+            RUN_COMMAND => self.ask_command(measure)?,
+            SHOW_TERMINAL => {
+                if let Some(id) = self.chosen_terminal() {
+                    self.show_terminal(id);
+                }
+            }
             OPEN_PALETTE => self.show_palette(self.palette.is_none(), measure)?,
             TOGGLE_SIDEBAR => {
                 self.panes.sidebar.toggle();
@@ -385,8 +410,9 @@ impl Shell {
 
     fn pick(&mut self, id: Id) -> kestrel_ui::Result<()> {
         self.projects.choose(id);
+        self.show_project()?;
         if let Some(view) = &mut self.flow
-            && view.pick(id)?
+            && (view.pick(id)? || self.projects.holds(id))
         {
             self.tabs.select(FLOW_TAB)?;
         }
@@ -412,7 +438,14 @@ impl Shell {
             Action::Activate(id) if is(id, Area::OpenButton) => {
                 self.run(Binding::OPEN_FOLDER, measure)
             }
+            Action::Activate(id) if is(id, Area::TerminalButton) => {
+                self.run(OPEN_TERMINAL, measure)
+            }
             Action::Activate(id) if self.palette.is_some() => self.choose(id, measure),
+            Action::Activate(id) if area == Area::Page => {
+                self.show_terminal(id);
+                Ok(())
+            }
             Action::Activate(id) if area == Area::Tree => {
                 if !self.open_note(id, measure)? {
                     self.pick(id)?;
@@ -545,7 +578,15 @@ impl Client for Shell {
             }
         };
         if let Some(action) = action {
+            let once = matches!(&event, Event::Pointer(pointer) if pointer.clicks() < 2);
+            let opened = match action {
+                Action::Activate(id) if area == Area::Tree && !once => Some(id),
+                _ => None,
+            };
             self.act(area, action, &regions, measure)?;
+            if let Some(id) = opened {
+                self.show_terminal(id);
+            }
         }
         if let Some(view) = self.flow.as_mut().filter(|_| area == Area::Page) {
             view.follow()?;

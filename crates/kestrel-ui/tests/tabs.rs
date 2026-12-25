@@ -169,3 +169,14 @@ fn the_selected_tab_is_marked_and_the_focus_is_ringed() {
     t.event(&Event::Focus(true), area(300.), &Fixed).unwrap();
     assert_eq!(paint(&t, 300.).snapshot(), [head, ring, rest].concat());
 }
+
+#[test]
+fn a_tab_put_first_leaves_the_chosen_one() {
+    let mut tabs = tabs(2);
+    let chosen = tabs.selected();
+    tabs.put_first(Id(9), "흐름").unwrap();
+    assert_eq!(tabs.selected(), chosen);
+    assert_eq!(titles(&tabs, 900.0)[0], "흐름");
+    tabs.put_first(Id(9), "다시").unwrap();
+    assert_eq!(titles(&tabs, 900.0).len(), 3);
+}

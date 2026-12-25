@@ -1,6 +1,6 @@
 use crate::daemon::now;
 use crate::link::{Caller, Trouble, Wire};
-use crate::{Error, daemon};
+use crate::{Error, daemon, terminal};
 use kestrel_proto::{Call, Mode, Project, Refusal, Reply, Status, is_path};
 use std::ffi::OsString;
 use std::io::{Write, stdout};
@@ -14,6 +14,7 @@ pub(crate) enum Command {
     Stop,
     Projects,
     Add(OsString),
+    Terminal(OsString),
 }
 
 fn trouble(trouble: Trouble) -> Error {
@@ -84,10 +85,10 @@ pub(crate) fn run(command: Command, home: &Path) -> Result<ExitCode, Error> {
         Command::Stop => caller.stop().map_err(trouble)?,
         Command::Projects => {
             let reply = join()?.ask(Call::Watch).map_err(trouble)?;
-            if let Reply::Overview(projects) = reply
-                && !projects.is_empty()
+            if let Reply::Overview(overview) = reply
+                && !overview.projects.is_empty()
             {
-                print(&list(&projects))?;
+                print(&list(&overview.projects))?;
             }
         }
         Command::Add(folder) => {
@@ -99,6 +100,10 @@ pub(crate) fn run(command: Command, home: &Path) -> Result<ExitCode, Error> {
                 Ok(_) | Err(Trouble::Refused(Refusal::Taken(_))) => {}
                 Err(other) => return Err(trouble(other)),
             }
+        }
+        Command::Terminal(id) => {
+            let _ = terminal::run(home, &id);
+            return Err(Error::Daemon("cannot start a shell"));
         }
     }
     Ok(ExitCode::SUCCESS)

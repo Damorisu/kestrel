@@ -12,6 +12,8 @@
 | crates/kestrel-sys/src/time.rs | - | 1 | arm64 Darwin의 time_t는 i64이며 tm과 timespec 출력 크기와 정렬은 C 탐침과 대조한다. |
 | crates/kestrel-sys/src/time.rs | local_offset | 1 | 호출 동안 정렬된 i64와 별개의 독점 56바이트 8정렬 출력을 유지하며 공유 zone 포인터는 읽지 않는다. |
 | crates/kestrel-sys/src/time.rs | monotonic_raw | 1 | 호출 동안 이 스레드만 쓰는 8정렬 16바이트 timespec을 넘긴다. |
+| crates/kestrel-sys/src/terminal.rs | - | 1 | Darwin arm64의 sigset_t는 u32다. getpgrp와 tcsetpgrp는 정수만 주고받으며 호출자 메모리 주소를 받지 않는다. |
+| crates/kestrel-sys/src/terminal.rs | mask | 1 | 호출 동안 서로 다른 정렬된 지역 u32 둘을 읽기와 쓰기로 넘긴다. 호출 스레드의 마스크만 바뀐다. |
 | crates/kestrel-sys/src/random.rs | - | 1 | Darwin getentropy는 size_t 길이만큼만 쓰고 포인터를 보관하지 않는다. |
 | crates/kestrel-sys/src/random.rs | fill | 1 | 호출 내내 독점한 1~256바이트 가변 조각의 시작과 정확한 길이를 넘긴다. |
 | crates/kestrel-sys/src/tests.rs | - | 1 | umask는 정수 mode_t만 받아 커널의 생성 마스크를 변경하며 사용자 메모리에 접근하지 않는다. 전용 자식에서만 부른다. |

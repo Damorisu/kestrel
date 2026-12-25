@@ -6,7 +6,7 @@ use kestrel_proto::*;
 
 const ID: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Y";
 const OTHER: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Z";
-const CALLS: [&str; 8] = [
+const CALLS: [&str; 12] = [
     r#""hello","params":{"mode":"window"}"#,
     r#""status""#,
     r#""stop""#,
@@ -15,6 +15,10 @@ const CALLS: [&str; 8] = [
     r#""project.add","params":{"path":"/a b"}"#,
     r#""project.rename","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","name":"새 이름"}"#,
     r#""project.remove","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""terminal.open","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","command":"echo \"가\""}"#,
+    r#""terminal.show","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""terminal.begin","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""terminal.finish","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","code":130}"#,
 ];
 
 fn id(text: &str) -> Id {
@@ -50,6 +54,37 @@ fn projects() -> Vec<Project> {
     ]
 }
 
+fn terminal(command: Option<&str>) -> Terminal {
+    Terminal {
+        id: Id::new().unwrap(),
+        space: id(OTHER),
+        number: 1,
+        command: command.map(str::to_owned),
+        opened: 1_800_000_000_000,
+        began: None,
+        ended: None,
+        closed: false,
+    }
+}
+
+fn terminals() -> Vec<Terminal> {
+    let ended = |code| Some(Ending { at: 9, code });
+    let mut all = [Some("make \"가\""), None, Some("a"), Some("b"), None].map(terminal);
+    for (n, terminal) in (1..).zip(&mut all).skip(1) {
+        (terminal.number, terminal.began) = (n, Some(n));
+    }
+    (all[2].ended, all[3].ended) = (ended(Some(0)), ended(None));
+    all[4].closed = true;
+    all.into()
+}
+
+fn overview() -> Overview {
+    Overview {
+        projects: projects(),
+        terminals: terminals(),
+    }
+}
+
 fn read_call(rest: &str) -> Result<Call, Refusal> {
     let line = format!(r#"{{"jsonrpc":"2.0","id":7,"method":{rest}}}"#);
     let (back, call) = read_request(line.as_bytes()).unwrap();
@@ -83,13 +118,26 @@ fn every_result_survives_the_wire() {
         projects: 2,
     });
     let add = Call::Add { path: "/a".into() };
+    let open = Call::Open {
+        space: id(ID),
+        command: None,
+    };
+    let begin = Call::Begin { id: id(ID) };
+    let begun = |command: Option<&str>| Reply::Begun {
+        folder: "/작업/a \"b\"".into(),
+        command: command.map(str::to_owned),
+    };
     for (call, reply) in [
+        (&open, Reply::Added(id(OTHER))),
+        (&begin, begun(None)),
+        (&begin, begun(Some("echo 'a'"))),
+        (&Call::Show { id: id(ID) }, Reply::Done),
         (&hello, Reply::Welcome(Role::App)),
         (&hello, Reply::Welcome(Role::Client)),
         (&hello, Reply::Welcome(Role::Tool)),
         (&Call::Status, status),
-        (&Call::Watch, Reply::Overview(projects())),
-        (&Call::Watch, Reply::Overview(Vec::new())),
+        (&Call::Watch, Reply::Overview(overview())),
+        (&Call::Watch, Reply::Overview(Overview::default())),
         (&add, Reply::Added(id(ID))),
         (&Call::Stop, Reply::Done),
         (&Call::Look, Reply::Done),
@@ -114,6 +162,10 @@ fn every_refusal_and_notice_survives_the_wire() {
         Refusal::Full,
         Refusal::Unsaved,
         Refusal::Stranger,
+        Refusal::Absent,
+        Refusal::Barred,
+        Refusal::Disabled,
+        Refusal::Unopened,
         Refusal::Unknown,
         Refusal::Invalid,
     ] {
@@ -125,7 +177,10 @@ fn every_refusal_and_notice_survives_the_wire() {
         told.push(refusal.to_string());
     }
     assert!(told.iter().all(|text| !text.is_empty()));
-    for news in [News::Overview(projects()), News::Stopping] {
+    told.sort_unstable();
+    told.dedup();
+    assert_eq!(told.len(), 13);
+    for news in [News::Overview(overview()), News::Stopping] {
         let read = read_incoming(notice(&news).as_bytes());
         assert_eq!(read, Some(Incoming::News(news)));
     }
@@ -144,7 +199,24 @@ fn wrong_members_are_refused_and_extra_ones_ignored() {
         "a".repeat(1_024)
     );
     let name = |name: &str| format!(r#""project.rename","params":{{"id":"{ID}","name":"{name}"}}"#);
+    let run = |command: &str| {
+        format!(r#""terminal.open","params":{{"space":"{ID}","command":{command}}}"#)
+    };
+    let finish = |code: &str| format!(r#""terminal.finish","params":{{"id":"{ID}"{code}}}"#);
     for rest in [
+        r#""terminal.open","params":{}"#,
+        r#""terminal.show","params":{"id":"a"}"#,
+        &run("1"),
+        &run("null"),
+        &run(r#"" ""#),
+        &run(r#""a\nb""#),
+        &run(r#""a\u001bb""#),
+        &run("\"a\u{202e}b\""),
+        &run(&format!("\"{}\"", "a".repeat(MAX_COMMAND + 1))),
+        &finish(""),
+        &finish(r#","code":256"#),
+        &finish(r#","code":-1"#),
+        &finish(r#","code":"0""#),
         r#""hello""#,
         r#""hello","params":{"mode":1}"#,
         r#""hello","params":{"mode":"Window"}"#,
@@ -235,7 +307,43 @@ fn a_list_that_breaks_a_limit_is_refused() {
     };
     assert_eq!(grown(MAX_PROJECTS, 5), Some(MAX_PROJECTS));
     assert_eq!(grown(MAX_PROJECTS + 1, 1), None);
-    assert_eq!(grown(1, MAX_SPACES + 1), None);
+    assert_eq!(grown(MAX_SPACES / MAX_FAMILY, MAX_FAMILY), Some(5));
+    assert_eq!(grown(MAX_SPACES / MAX_FAMILY + 1, MAX_FAMILY), None);
+    assert_eq!(grown(1, MAX_FAMILY + 1), None);
+}
+
+#[test]
+fn a_terminal_tells_how_far_it_has_come() {
+    use Stage::*;
+    let stages: Vec<_> = terminals().iter().map(Terminal::stage).collect();
+    assert_eq!(stages, [Opening, Open, Open, Open, Closed]);
+    let mut running = terminal(Some("make"));
+    running.began = Some(1);
+    assert_eq!(running.stage(), Running);
+}
+
+#[test]
+fn terminals_that_break_a_limit_are_refused() {
+    let whole = terminals();
+    assert_eq!(decode_terminals(&encode_terminals(&whole)), Some(whole));
+    let twice = vec![terminal(None); 2];
+    assert_eq!(decode_terminals(&encode_terminals(&twice)), None);
+    let many = |count| -> Vec<_> { (0..count).map(|_| terminal(None)).collect() };
+    let read = |count| decode_terminals(&encode_terminals(&many(count))).map(|all| all.len());
+    assert_eq!(read(MAX_TERMINALS), Some(MAX_TERMINALS));
+    assert_eq!(read(MAX_TERMINALS + 1), None);
+    let good = format!(r#"{{"id":"{ID}","space":"{OTHER}","number":1,"opened":2}}"#);
+    let read = |text: &str| decode_terminals(&parse(format!("[{text}]").as_bytes()).unwrap());
+    assert!(read(&good).is_some());
+    for (from, to) in [
+        ("\"number\":1", "\"number\":-1"),
+        ("\"opened\":2", "\"opened\":2,\"closed\":1"),
+        ("\"opened\":2", "\"opened\":2,\"ended\":3,\"code\":999"),
+        ("\"opened\":2", "\"opened\":2,\"command\":\"a\\nb\""),
+        ("\"opened\":2", "\"began\":3"),
+    ] {
+        assert_eq!(read(&good.replace(from, to)), None, "{to}");
+    }
 }
 
 #[test]
@@ -252,7 +360,21 @@ fn the_longest_list_fits_in_one_line() {
         name: "\"".repeat(100),
         spaces: (0..MAX_SPACES / MAX_PROJECTS).map(|_| space()).collect(),
     };
-    let news = News::Overview((0..MAX_PROJECTS).map(|_| project()).collect());
+    let mut last = terminal(Some(&"\"".repeat(MAX_COMMAND)));
+    (last.began, last.closed) = (Some(u64::MAX), true);
+    (last.number, last.opened) = (u64::MAX, u64::MAX);
+    last.ended = Some(Ending {
+        at: u64::MAX,
+        code: Some(255),
+    });
+    let fresh = |_| Terminal {
+        id: Id::new().unwrap(),
+        ..last.clone()
+    };
+    let news = News::Overview(Overview {
+        projects: (0..MAX_PROJECTS).map(|_| project()).collect(),
+        terminals: (0..MAX_TERMINALS).map(fresh).collect(),
+    });
     let line = notice(&news);
     assert!(line.len() <= MAX_REPLY, "{}", line.len());
     assert_eq!(read_incoming(line.as_bytes()), Some(Incoming::News(news)));
@@ -269,9 +391,9 @@ fn fuzz_messages() {
         .iter()
         .map(|rest| format!(r#"{{"jsonrpc":"2.0","id":7,"method":{rest}}}"#))
         .chain([
-            answer(Some(key(1)), &Ok(Reply::Overview(projects()))),
+            answer(Some(key(1)), &Ok(Reply::Overview(overview()))),
             answer(None, &Err(Refusal::Taken(id(ID)))),
-            notice(&News::Overview(projects())),
+            notice(&News::Overview(overview())),
         ])
         .collect();
     let seeds: Vec<_> = samples.iter().map(|line| line.trim().as_bytes()).collect();
@@ -307,6 +429,11 @@ fn fuzz_messages() {
             && let Some(list) = decode_projects(&value)
         {
             assert_eq!(decode_projects(&encode_projects(&list)), Some(list));
+        }
+        if let Ok(value) = parse(bytes)
+            && let Some(list) = decode_terminals(&value)
+        {
+            assert_eq!(decode_terminals(&encode_terminals(&list)), Some(list));
         }
         Ok(())
     })
