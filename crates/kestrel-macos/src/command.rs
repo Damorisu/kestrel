@@ -24,6 +24,7 @@ impl Binding {
     pub const PASTE: u16 = u16::MAX - 7;
     pub const OPEN_FOLDER: u16 = u16::MAX - 8;
     pub const OPEN_PROJECT: u16 = u16::MAX - 9;
+    pub const CLONE_INTO: u16 = u16::MAX - 10;
 
     const fn action(&self) -> MenuAction {
         match self.id {

@@ -27,6 +27,9 @@ pub(super) const DROP_PROJECT: u16 = 23;
 pub(super) const OPEN_TERMINAL: u16 = 24;
 pub(super) const RUN_COMMAND: u16 = 25;
 pub(super) const SHOW_TERMINAL: u16 = 26;
+pub(super) const MAKE_SPACE: u16 = 27;
+pub(super) const ARCHIVE_SPACE: u16 = 28;
+pub(super) const RESTORE_SPACE: u16 = 29;
 
 const OWN_IDS: u16 = 1000;
 
@@ -34,6 +37,7 @@ const APP: &str = "Kestrel";
 const FILE: &str = "파일";
 const EDIT: &str = "편집";
 const VIEW: &str = "보기";
+const SPACE: &str = "작업 공간";
 const TERMINAL: &str = "터미널";
 const WINDOW: &str = "윈도우";
 
@@ -74,13 +78,14 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 36] = [
+const BINDINGS: [Binding; 40] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
     key(TODAY, FILE, "오늘 노트", "d"),
     key(Binding::OPEN_FOLDER, FILE, "볼트 열기…", "o"),
     shifted(Binding::OPEN_PROJECT, FILE, "프로젝트 열기…", "o"),
+    keyless(Binding::CLONE_INTO, FILE, "저장소 복제…"),
     keyless(DROP_PROJECT, FILE, "프로젝트 빼기"),
     key(SWITCH_NOTE, FILE, "빠른 전환", "p"),
     keyless(FIND_TAG, FILE, "태그로 찾기"),
@@ -107,6 +112,9 @@ const BINDINGS: [Binding; 36] = [
     key(SHOW_FLOW, VIEW, "흐름 보기", "3"),
     keyless(GO_BODY, VIEW, "본문으로 이동"),
     keyless(GO_TOOLBAR, VIEW, "도구 막대로 이동"),
+    shifted(MAKE_SPACE, SPACE, "작업 공간 만들기…", "n"),
+    keyless(ARCHIVE_SPACE, SPACE, "작업 공간 보관"),
+    keyless(RESTORE_SPACE, SPACE, "보관한 작업 공간 되살리기…"),
     shifted(OPEN_TERMINAL, TERMINAL, "터미널 열기", "t"),
     key(RUN_COMMAND, TERMINAL, "명령 실행…", "r"),
     keyless(SHOW_TERMINAL, TERMINAL, "Ghostty에서 보기"),
@@ -130,6 +138,9 @@ pub(super) struct Usable {
     pub(super) project: bool,
     pub(super) space: bool,
     pub(super) terminal: bool,
+    pub(super) versioned: bool,
+    pub(super) extra: bool,
+    pub(super) archived: bool,
 }
 
 pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
@@ -143,10 +154,13 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             NEW_NOTE | TODAY | SWITCH_NOTE | FIND_TAG | SEARCH_NOTES | RESTORE => usable.vault,
             RENAME => usable.name,
             RELOCATE | DISCARD => usable.entry,
-            Binding::OPEN_PROJECT => usable.link,
+            Binding::OPEN_PROJECT | Binding::CLONE_INTO => usable.link,
             DROP_PROJECT => usable.project,
             OPEN_TERMINAL | RUN_COMMAND => usable.space,
             SHOW_TERMINAL => usable.terminal,
+            MAKE_SPACE => usable.versioned,
+            ARCHIVE_SPACE => usable.extra,
+            RESTORE_SPACE => usable.archived,
             SAVE_NOTE | READ_OR_EDIT => usable.note,
             CLOSE_TAB => usable.tab,
             TEMPLATE => usable.edit,
@@ -178,7 +192,7 @@ pub(super) fn hint(id: u16) -> Option<(String, &'static str)> {
 pub(super) fn palette_rows(usable: Usable) -> Vec<Row> {
     let listed = |b: &&Binding| match b.id {
         UNDO | REDO | OPEN_PALETTE => false,
-        Binding::OPEN_FOLDER | Binding::OPEN_PROJECT => true,
+        Binding::OPEN_FOLDER | Binding::OPEN_PROJECT | Binding::CLONE_INTO => true,
         id => id < OWN_IDS,
     };
     let row = |b: &Binding| Row {

@@ -1,7 +1,8 @@
 use super::notes::{Outcome, reason};
-use super::{Palette, Shell, regions::Area, terminals};
+use super::{Palette, Shell, regions::Area, spaces, terminals};
 use crate::note::{Notes, is_entry, shorten};
-use kestrel_proto::clean_name;
+use kestrel_base::id::Id as Key;
+use kestrel_proto::{Source, clean_name, clean_repository};
 use kestrel_ui::{Edit, EditState, Field, Id, Measure, Result, Role, Row};
 use kestrel_vault::{Entry, Error, Kind, Moved, clean_title, join, split};
 use std::time::Duration;
@@ -20,6 +21,9 @@ pub(super) enum Purpose {
     Restore(Vec<Entry>),
     Template,
     Command(Vec<String>),
+    Branch(Key, Option<Vec<String>>),
+    Clone(String),
+    Archived,
 }
 
 pub(super) enum Place {
@@ -28,6 +32,9 @@ pub(super) enum Place {
     Back(Entry),
     Filled(Id),
     Run(String),
+    Space(Key, Source),
+    Clone(String, String),
+    Archived(Id),
 }
 
 pub(super) fn row(id: Id, title: impl Into<String>, enabled: bool) -> Row {
@@ -63,6 +70,20 @@ impl Palette {
                 let recent = recent.find(|(_, id)| Id(*id) == chosen);
                 recent.map(|(command, _)| Place::Run(command))
             }
+            Purpose::Branch(project, names) => {
+                let mut names = names.into_iter().flatten().zip(FIRST..);
+                let name = names.find(|(_, id)| Id(*id) == chosen);
+                let source = match name {
+                    Some((name, _)) => Some(Source::Branch(name)),
+                    None => spaces::source(&written),
+                };
+                source.map(|source| Place::Space(project, source))
+            }
+            Purpose::Clone(folder) => {
+                let repository = clean_repository(&written);
+                repository.map(|repository| Place::Clone(repository, folder))
+            }
+            Purpose::Archived => Some(Place::Archived(chosen)),
         }
     }
 }
@@ -118,7 +139,15 @@ impl Shell {
                 let typed = terminals::typed(&palette.written(), !recent.is_empty());
                 rows.splice(0..0, typed);
             }
-            Purpose::Open | Purpose::Restore(_) | Purpose::Template => {}
+            Purpose::Branch(_, ref known) => {
+                let base = self.projects.base().unwrap_or_default();
+                let typed = spaces::typed_branch(&palette.written(), known.as_deref(), base);
+                rows.splice(0..0, typed);
+            }
+            Purpose::Clone(ref folder) => {
+                rows = vec![spaces::typed_repository(&palette.written(), folder)];
+            }
+            Purpose::Open | Purpose::Restore(_) | Purpose::Template | Purpose::Archived => {}
         }
         self.palette.as_mut().map_or(Ok(()), |p| p.list(rows))
     }
@@ -226,6 +255,18 @@ impl Shell {
             Place::Filled(template) => self.insert(template, measure),
             Place::Run(command) => {
                 self.start_terminal(Some(command));
+                Ok(())
+            }
+            Place::Space(project, source) => {
+                self.make_space(project, source);
+                Ok(())
+            }
+            Place::Clone(repository, folder) => {
+                self.clone_repository(repository, folder);
+                Ok(())
+            }
+            Place::Archived(id) => {
+                self.restore_space(id);
                 Ok(())
             }
         };

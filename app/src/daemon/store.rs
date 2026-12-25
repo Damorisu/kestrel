@@ -1,9 +1,10 @@
+use super::git::{Branch, WORKTREES};
 use crate::state::ROOT;
 use kestrel_base::{atomic, id::Id};
 use kestrel_json::{Limits, Number, Object, Value, parse_with, to_string_pretty};
 use kestrel_proto::{
-    MAX_PROJECTS, MAX_SPACES, Project, Refusal, Space, clean_name, decode_projects,
-    encode_projects, is_branch, is_path,
+    MAX_BRANCHES, MAX_FAMILY, MAX_PROJECTS, MAX_SPACES, Project, Refusal, Space, clean_name,
+    decode_projects, encode_projects, is_branch, is_path,
 };
 use kestrel_sys::fs::{Dir, Kind};
 use kestrel_text::hangul::to_nfc;
@@ -105,6 +106,24 @@ fn branch(folder: &Path, dir: &Dir) -> Option<String> {
     is_branch(name).then(|| name.to_owned())
 }
 
+fn name_from(text: &str) -> String {
+    let name: String = text.chars().take(MAX_NAME).collect();
+    clean_name(&name).unwrap_or("?").to_owned()
+}
+
+fn space(name: String, path: String) -> Result<Space, Refusal> {
+    let mut space = Space {
+        id: Id::new().map_err(|_| Refusal::Unsaved)?,
+        name,
+        path,
+        branch: None,
+        missing: false,
+        archived: false,
+    };
+    look(&mut space);
+    Ok(space)
+}
+
 fn look(space: &mut Space) {
     let folder = Path::new(&space.path);
     let dir = Dir::open(folder);
@@ -145,46 +164,123 @@ impl Store {
         Ok(())
     }
 
-    fn usable(&self, path: &str) -> Option<String> {
+    fn usable(&self, path: &str, within: Option<&str>) -> Option<String> {
         let path = canonicalize(path).ok()?;
         let own = self.own.as_ref()?;
-        let refused = path == Path::new("/") || path.starts_with(own);
+        let kept = within.is_some_and(|within| path.starts_with(own.join(within)));
+        let refused = path == Path::new("/") || path.starts_with(own) && !kept;
         let text = path.to_str().filter(|text| !refused && is_path(text))?;
         Dir::open(&path).ok()?;
         Some(text.to_owned())
     }
 
-    pub(super) fn add(&mut self, path: &str) -> Result<Id, Refusal> {
-        let path = self.usable(path).ok_or(Refusal::Unusable)?;
-        let mut spaces = 0;
-        for project in self.projects() {
-            if project.spaces.iter().any(|space| space.path == path) {
-                return Err(Refusal::Taken(project.id));
-            }
-            spaces += project.spaces.len();
-        }
-        if self.projects().len() >= MAX_PROJECTS || spaces >= MAX_SPACES {
-            return Err(Refusal::Full);
-        }
-        let folder = to_nfc(path.rsplit('/').next().unwrap_or_default());
-        let name: String = folder.chars().take(MAX_NAME).collect();
-        let new_id = || Id::new().map_err(|_| Refusal::Unsaved);
-        let id = new_id()?;
-        let mut space = Space {
-            id: new_id()?,
-            name: FIRST_SPACE.to_owned(),
-            path,
-            branch: None,
-            missing: false,
+    fn owner(&self, path: &str) -> Option<(Id, Id)> {
+        self.projects().iter().find_map(|project| {
+            let space = project.spaces.iter().find(|space| space.path == path)?;
+            Some((project.id, space.id))
+        })
+    }
+
+    pub(super) fn room(&self, within: Option<Id>) -> Result<(), Refusal> {
+        let projects = self.projects();
+        let spaces: usize = projects.iter().map(|project| project.spaces.len()).sum();
+        let family = match within {
+            Some(id) => self.project(id)?.spaces.len(),
+            None => 0,
         };
-        look(&mut space);
+        let full = spaces >= MAX_SPACES
+            || family >= MAX_FAMILY
+            || within.is_none() && projects.len() >= MAX_PROJECTS;
+        if full { Err(Refusal::Full) } else { Ok(()) }
+    }
+
+    pub(super) fn add(&mut self, path: &str) -> Result<Id, Refusal> {
+        let path = self.usable(path, None).ok_or(Refusal::Unusable)?;
+        if let Some((project, _)) = self.owner(&path) {
+            return Err(Refusal::Taken(project));
+        }
+        self.room(None)?;
+        let id = Id::new().map_err(|_| Refusal::Unsaved)?;
         let project = Project {
             id,
-            name: clean_name(&name).unwrap_or("?").to_owned(),
-            spaces: vec![space],
+            name: name_from(&to_nfc(path.rsplit('/').next().unwrap_or_default())),
+            spaces: vec![space(FIRST_SPACE.to_owned(), path)?],
         };
         self.change(|projects| projects.push(project))?;
         Ok(id)
+    }
+
+    pub(super) fn folder(&self, project: Id) -> Result<String, Refusal> {
+        let first = self.project(project)?.spaces.first();
+        let path = &first.ok_or(Refusal::Missing)?.path;
+        Dir::open(Path::new(path)).map_err(|_| Refusal::Unusable)?;
+        Ok(path.clone())
+    }
+
+    pub(super) fn join(&mut self, project: Id, name: &str, path: &str) -> Result<Id, Refusal> {
+        let path = self.usable(path, Some(WORKTREES));
+        let path = path.ok_or(Refusal::Unusable)?;
+        match self.owner(&path) {
+            Some((owner, _)) if owner != project => return Err(Refusal::Taken(owner)),
+            Some((_, id)) => {
+                self.set_archived(id, false)?;
+                return Ok(id);
+            }
+            None => {}
+        }
+        self.room(Some(project))?;
+        let at = self.at(project)?;
+        let space = space(name_from(name), path)?;
+        let id = space.id;
+        self.change(|projects| {
+            if let Some(project) = projects.get_mut(at) {
+                project.spaces.push(space);
+            }
+        })?;
+        Ok(id)
+    }
+
+    pub(super) fn archive(&mut self, id: Id, archived: bool) -> Result<(), Refusal> {
+        let extra = |project: &Project| project.spaces.iter().skip(1).any(|space| space.id == id);
+        if !self.projects().iter().any(extra) {
+            return Err(Refusal::Missing);
+        }
+        self.set_archived(id, archived)
+    }
+
+    fn set_archived(&mut self, id: Id, archived: bool) -> Result<(), Refusal> {
+        self.change(|projects| {
+            let mut spaces = projects.iter_mut().flat_map(|project| &mut project.spaces);
+            if let Some(space) = spaces.find(|space| space.id == id) {
+                space.archived = archived;
+            }
+        })
+    }
+
+    pub(super) fn unopened(
+        &self,
+        project: Id,
+        branches: Vec<Branch>,
+    ) -> Result<Vec<String>, Refusal> {
+        let spaces = &self.project(project)?.spaces;
+        let is_open = |path: &String| {
+            let path = canonicalize(path).ok();
+            let open =
+                |space: &Space| !space.archived && Some(Path::new(&space.path)) == path.as_deref();
+            spaces.iter().any(open)
+        };
+        let unopened = branches.into_iter();
+        let unopened = unopened.filter(|branch| !branch.held.as_ref().is_some_and(is_open));
+        Ok(unopened
+            .take(MAX_BRANCHES)
+            .map(|branch| branch.name)
+            .collect())
+    }
+
+    fn project(&self, id: Id) -> Result<&Project, Refusal> {
+        let mut projects = self.projects().iter();
+        let project = projects.find(|project| project.id == id);
+        project.ok_or(Refusal::Missing)
     }
 
     fn at(&self, id: Id) -> Result<usize, Refusal> {

@@ -280,6 +280,7 @@ fn space() -> Space {
         path: "/tmp".to_owned(),
         branch: None,
         missing: false,
+        archived: false,
     }
 }
 

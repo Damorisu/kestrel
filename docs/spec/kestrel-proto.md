@@ -24,16 +24,22 @@
 | `Add` | `project.add` | path | `Added(Id)` | App·Client |
 | `Rename` | `project.rename` | id, name | 없음 | App·Client |
 | `Remove` | `project.remove` | id | 없음 | App·Client |
+| `Clone` | `project.clone` | repository, path | `Added(Id)` | App·Client |
+| `Branches` | `space.branches` | project | `Branches(Vec<String>)` | App·Client |
+| `Make` | `space.make` | project와, new·branch·pull 가운데 하나 | `Added(Id)` | App·Client |
+| `Archive` | `space.archive` | id, archived | 없음 | App·Client |
 | `Open` | `terminal.open` | space, command(선택) | `Added(Id)` | App·Client |
 | `Show` | `terminal.show` | id | 없음 | App·Client |
 | `Begin` | `terminal.begin` | id | path, command(있을 때만 원문) | App·Client |
 | `Finish` | `terminal.finish` | id, code(0~255) | 없음 | App·Client |
 
 - `watch`의 답과 `overview`의 `terminals`는 터미널 목록이다. 각 항목은 id·space·number·opened와, 있으면 command(가린 글)·began·ended·code를 담는다. 닫혔으면 closed가 참이다. 시각은 유닉스 밀리초다. id가 겹치면 목록을 받지 않는다.
-- `Project { id, name, spaces: Vec<Space> }`, `Space { id, name, path, branch: Option<String>, missing: bool }`. 번호는 base의 `Id`다. `branch`가 없거나 `missing`이 거짓이면 그 멤버를 쓰지 않는다. 번호가 겹치거나 작업 공간이 없는 프로젝트가 있으면 목록 전체를 받지 않는다.
-- `Refusal`: `Denied`(1)·`Missing`(2)·`Taken(Id)`(3)·`Unusable`(4)·`Full`(5)·`Unsaved`(6)·`Stranger`(7)·`Absent`(8, Ghostty 없음)·`Barred`(9, 자동화 거절)·`Disabled`(10, 제어 꺼짐)·`Unopened`(11, 열기 실패)·`Unknown`(−32601)·`Invalid`(−32602). 괄호 안은 JSON-RPC 오류 번호이고, 글은 고정된 영어 문장이다. `Taken`만 `data`에 이미 있는 번호를 담는다. 모르는 번호는 `Invalid`로 읽는다.
+- `Project { id, name, spaces: Vec<Space> }`, `Space { id, name, path, branch: Option<String>, missing: bool, archived: bool }`. 번호는 base의 `Id`다. `branch`가 없거나 `missing`·`archived`가 거짓이면 그 멤버를 쓰지 않는다. 번호가 겹치거나 작업 공간이 없는 프로젝트가 있으면 목록 전체를 받지 않는다.
+- `Source`: `New(String)`·`Branch(String)`·`Pull(u32)`. 작업 공간을 무엇에서 만드는지다. PR 번호는 1부터다.
+- `clean_branch(&str) -> Option<&str>`는 앞뒤 공백을 빼고 git이 받는 브랜치 이름만 돌려준다. `-`로 시작하는 이름과 `HEAD`는 받지 않는다. `clean_repository(&str) -> Option<String>`은 `owner/repo`, `https://github.com/…`, `git@github.com:…`만 받아 `.git`으로 끝나는 주소 하나로 맞춘다. 읽을 때는 이미 맞춰진 이름과 주소만 받는다. `repository_name`은 주소의 저장소 이름이다.
+- `Refusal`: `Denied`(1)·`Missing`(2)·`Taken(Id)`(3)·`Unusable`(4)·`Full`(5)·`Unsaved`(6)·`Stranger`(7)·`Absent`(8, Ghostty 없음)·`Barred`(9, 자동화 거절)·`Disabled`(10, 제어 꺼짐)·`Unopened`(11, 열기 실패)·`Exists`(12, 같은 이름의 브랜치나 폴더)·`Unversioned`(13, git 저장소의 맨 위가 아님)·`Unsafe`(14, 위험한 저장소 설정)·`Offline`(15)·`Unseen`(16, 없거나 권한 없음)·`Gitless`(17, git 없음)·`Failed`(18, 그 밖의 git 실패)·`Unknown`(−32601)·`Invalid`(−32602). 괄호 안은 JSON-RPC 오류 번호이고, 글은 고정된 영어 문장이다. `Taken`만 `data`에 이미 있는 번호를 담는다. 모르는 번호는 `Invalid`로 읽는다.
 - `request`·`answer`·`notice`가 줄을 만들고 `read_request`·`read_incoming`이 읽는다. 만든 것을 읽으면 같다. 모르는 멤버는 무시하고, 빠졌거나 형이 다르거나 한도를 넘는 멤버는 `Invalid`다.
-- 한도: 이름은 앞뒤 공백을 뺀 1~100자다. 경로는 1~1,024바이트의 절대 경로다. 브랜치 이름은 1~255바이트다. 명령은 앞뒤 공백을 뺀 1~1,000바이트다. 넷 모두 제어 문자·줄 구분자·방향 제어 문자가 없어야 한다. 프로젝트는 200개, 작업 공간은 프로젝트마다 1~200개, 모두 합쳐 1,000개다. 터미널은 모두 200개다.
+- 한도: 이름은 앞뒤 공백을 뺀 1~100자다. 경로는 1~1,024바이트의 절대 경로다. 브랜치 이름은 1~255바이트이고 목록은 500개까지다. 명령은 앞뒤 공백을 뺀 1~1,000바이트다. 넷 모두 제어 문자·줄 구분자·방향 제어 문자가 없어야 한다. 프로젝트는 200개, 작업 공간은 프로젝트마다 1~200개, 모두 합쳐 1,000개다. 터미널은 모두 200개다.
 
 ## 완료 조건
 

@@ -1,4 +1,4 @@
-use crate::{Read, Refusal, object, read_id, read_text, text};
+use crate::{Read, Refusal, object, read_flag, read_id, read_text, text};
 use kestrel_base::id::Id;
 use kestrel_json::{Object, Value};
 use std::collections::HashSet;
@@ -24,6 +24,7 @@ pub struct Space {
     pub path: String,
     pub branch: Option<String>,
     pub missing: bool,
+    pub archived: bool,
 }
 
 fn is_hidden(c: char) -> bool {
@@ -75,6 +76,9 @@ impl Space {
         if self.missing {
             members.insert("missing".into(), Value::Bool(true));
         }
+        if self.archived {
+            members.insert("archived".into(), Value::Bool(true));
+        }
         Value::Object(members)
     }
 
@@ -84,13 +88,13 @@ impl Space {
             Some(Value::String(branch)) if is_branch(branch) => Some(branch.clone()),
             Some(_) => return Err(Refusal::Invalid),
         };
-        let missing = value.get("missing").map(Value::as_bool);
         Ok(Self {
             id: read_id(value, "id")?,
             name: read_name(value)?,
             path: read_path(value)?,
             branch,
-            missing: missing.unwrap_or(Some(false)).ok_or(Refusal::Invalid)?,
+            missing: read_flag(value, "missing")?.unwrap_or(false),
+            archived: read_flag(value, "archived")?.unwrap_or(false),
         })
     }
 }

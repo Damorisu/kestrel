@@ -103,6 +103,7 @@ fn a_terminal_is_opened_in_the_chosen_space() {
         path: "/실험".to_owned(),
         branch: Some("try".to_owned()),
         missing: false,
+        archived: false,
     });
     let spaces = [hawk.spaces[0].id, hawk.spaces[1].id];
     let mut tied = Tied::new(std::slice::from_ref(&hawk));

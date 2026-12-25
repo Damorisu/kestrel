@@ -114,6 +114,9 @@ impl Shell {
             project: self.projects.current().is_some(),
             space: self.can_open(),
             terminal: self.chosen_terminal().is_some(),
+            versioned: self.projects.is_versioned(),
+            extra: self.extra_space().is_some(),
+            archived: !self.projects.archived().is_empty(),
         }
     }
 

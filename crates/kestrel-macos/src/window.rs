@@ -573,6 +573,7 @@ impl<H: Host> Controller<H> {
         let panel = match id {
             Binding::OPEN_FOLDER => Some("볼트 열기"),
             Binding::OPEN_PROJECT => Some("프로젝트 열기"),
+            Binding::CLONE_INTO => Some("여기에 복제"),
             _ => None,
         };
         if let Some(prompt) = panel {

@@ -16,6 +16,7 @@ const SHARED_HOMES: &[&[u8]] = &[b"shared", b"runner", b"user", b"me", b"example
 const MACHINE_ROOT: &[u8] = b"var/folders/";
 const MACHINE_DIR_LEN: usize = 2;
 const ALLOWED_LOCALS: &[&[u8]] = &[b"noreply", b"no-reply"];
+const GITHUB_SSH: (&[u8], &[u8]) = (b"git", b"github.com");
 const ALLOWED_DOMAINS: &[&[u8]] = &[
     b"example.com",
     b"example.org",
@@ -340,7 +341,8 @@ fn valid_domain(domain: &[u8]) -> bool {
 fn allowed_email(local: &[u8], domain: &[u8]) -> bool {
     let local = local.to_ascii_lowercase();
     let domain = domain.to_ascii_lowercase();
-    ALLOWED_LOCALS.contains(&local.as_slice())
+    (local.as_slice(), domain.as_slice()) == GITHUB_SSH
+        || ALLOWED_LOCALS.contains(&local.as_slice())
         || ALLOWED_DOMAINS.contains(&domain.as_slice())
         || ALLOWED_SUFFIXES
             .iter()
@@ -506,8 +508,17 @@ mod tests {
             "a@x.test",
             "a@x.localhost",
             "1+name@users.noreply.github.com",
+            "git@github.com:o/r.git",
         ] {
             assert!(kinds(allowed).is_empty(), "{allowed}");
+        }
+        for (local, domain) in [
+            ("a.git", "github.com"),
+            ("git", "github.com.io"),
+            ("git", "a.github.com"),
+            ("name", "github.com"),
+        ] {
+            assert_eq!(kinds(&[local, "@", domain].concat()), ["email"]);
         }
         for not_email in [
             "a@b", "x @ y.io", "a@b.c1", "@user", "$@", "a@.io", "a@b..io",

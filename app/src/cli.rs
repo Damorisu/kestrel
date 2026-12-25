@@ -52,7 +52,8 @@ fn describe(status: Status, role: &str) -> String {
 
 fn list(projects: &[Project]) -> String {
     let spaces = projects.iter().flat_map(|project| {
-        project.spaces.iter().map(|space| {
+        let open = project.spaces.iter().filter(|space| !space.archived);
+        open.map(|space| {
             let branch = match &space.branch {
                 _ if space.missing => "missing",
                 Some(branch) => branch,
@@ -137,6 +138,7 @@ mod tests {
             path: path.to_owned(),
             branch: branch.map(str::to_owned),
             missing,
+            archived: false,
         };
         let project = Project {
             id: Id::new().unwrap(),
@@ -145,6 +147,10 @@ mod tests {
                 space("/a b", Some("main"), false),
                 space("/c", None, false),
                 space("/d", None, true),
+                Space {
+                    archived: true,
+                    ..space("/e", Some("old"), false)
+                },
             ],
         };
         let expected = "새 매\tmain\t/a b\n새 매\t-\t/c\n새 매\tmissing\t/d";

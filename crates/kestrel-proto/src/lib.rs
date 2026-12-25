@@ -1,4 +1,5 @@
 mod project;
+mod source;
 mod terminal;
 mod wire;
 
@@ -6,6 +7,7 @@ pub use project::{
     MAX_FAMILY, MAX_PROJECTS, MAX_SPACES, Project, Space, clean_name, decode_projects,
     encode_projects, is_branch, is_path,
 };
+pub use source::{MAX_BRANCHES, Source, clean_branch, clean_repository, repository_name};
 pub use terminal::{
     Ending, MAX_COMMAND, MAX_TERMINALS, Stage, Terminal, clean_command, decode_terminals,
     encode_terminals,
@@ -41,6 +43,10 @@ pub enum Call {
     Add { path: String },
     Rename { id: Id, name: String },
     Remove { id: Id },
+    Clone { repository: String, path: String },
+    Branches { project: Id },
+    Make { project: Id, source: Source },
+    Archive { id: Id, archived: bool },
     Open { space: Id, command: Option<String> },
     Show { id: Id },
     Begin { id: Id },
@@ -68,6 +74,7 @@ pub enum Reply {
     Status(Status),
     Overview(Overview),
     Added(Id),
+    Branches(Vec<String>),
     Begun {
         folder: String,
         command: Option<String>,
@@ -93,6 +100,13 @@ pub enum Refusal {
     Barred,
     Disabled,
     Unopened,
+    Exists,
+    Unversioned,
+    Unsafe,
+    Offline,
+    Unseen,
+    Gitless,
+    Failed,
     Unknown,
     Invalid,
 }
@@ -103,7 +117,7 @@ const ROLES: [(Role, &str); 3] = [
     (Role::Client, "client"),
     (Role::Tool, "tool"),
 ];
-const PLAIN_REFUSALS: [Refusal; 12] = [
+const PLAIN_REFUSALS: [Refusal; 19] = [
     Refusal::Denied,
     Refusal::Missing,
     Refusal::Unusable,
@@ -114,6 +128,13 @@ const PLAIN_REFUSALS: [Refusal; 12] = [
     Refusal::Barred,
     Refusal::Disabled,
     Refusal::Unopened,
+    Refusal::Exists,
+    Refusal::Unversioned,
+    Refusal::Unsafe,
+    Refusal::Offline,
+    Refusal::Unseen,
+    Refusal::Gitless,
+    Refusal::Failed,
     Refusal::Unknown,
     Refusal::Invalid,
 ];
@@ -168,6 +189,12 @@ fn read_number(value: &Value, key: &str) -> Read<u64> {
     number.as_u64().ok_or(Refusal::Invalid)
 }
 
+fn read_flag(value: &Value, key: &str) -> Read<Option<bool>> {
+    let flag = value.get(key);
+    let flag = flag.map(|flag| flag.as_bool().ok_or(Refusal::Invalid));
+    flag.transpose()
+}
+
 fn read_id(value: &Value, key: &str) -> Read<Id> {
     Id::parse(read_text(value, key)?).map_err(|_| Refusal::Invalid)
 }
@@ -189,6 +216,10 @@ impl Call {
             Self::Add { .. } => "project.add",
             Self::Rename { .. } => "project.rename",
             Self::Remove { .. } => "project.remove",
+            Self::Clone { .. } => "project.clone",
+            Self::Branches { .. } => "space.branches",
+            Self::Make { .. } => "space.make",
+            Self::Archive { .. } => "space.archive",
             Self::Open { .. } => "terminal.open",
             Self::Show { .. } => "terminal.show",
             Self::Begin { .. } => "terminal.begin",
@@ -211,6 +242,17 @@ impl Call {
             Self::Remove { id } | Self::Show { id } | Self::Begin { id } => {
                 object([("id", text(id.to_string()))])
             }
+            Self::Clone { repository, path } => {
+                object([("repository", text(repository)), ("path", text(path))])
+            }
+            Self::Branches { project } => object([("project", text(project.to_string()))]),
+            Self::Make { project, source } => {
+                object([("project", text(project.to_string())), source.encode()])
+            }
+            Self::Archive { id, archived } => object([
+                ("id", text(id.to_string())),
+                ("archived", Value::Bool(*archived)),
+            ]),
             Self::Open { space, command } => {
                 with_command("space", space.to_string(), command.as_ref())
             }
@@ -239,6 +281,21 @@ impl Call {
             },
             "project.remove" => Self::Remove {
                 id: read_id(params, "id")?,
+            },
+            "project.clone" => Self::Clone {
+                repository: source::read_repository(params)?,
+                path: project::read_path(params)?,
+            },
+            "space.branches" => Self::Branches {
+                project: read_id(params, "project")?,
+            },
+            "space.make" => Self::Make {
+                project: read_id(params, "project")?,
+                source: Source::decode(params)?,
+            },
+            "space.archive" => Self::Archive {
+                id: read_id(params, "id")?,
+                archived: read_flag(params, "archived")?.ok_or(Refusal::Invalid)?,
             },
             "terminal.open" => Self::Open {
                 space: read_id(params, "space")?,
@@ -290,6 +347,7 @@ impl Reply {
             ]),
             Self::Overview(overview) => overview.encode(),
             Self::Added(id) => object([("id", text(id.to_string()))]),
+            Self::Branches(branches) => object([("branches", source::encode_branches(branches))]),
             Self::Begun { folder, command } => {
                 with_command("path", folder.clone(), command.as_ref())
             }
@@ -306,7 +364,10 @@ impl Reply {
                 projects: read_number(value, "projects")?,
             }),
             Call::Watch => Self::Overview(Overview::decode(value)?),
-            Call::Add { .. } | Call::Open { .. } => Self::Added(read_id(value, "id")?),
+            Call::Add { .. } | Call::Clone { .. } | Call::Make { .. } | Call::Open { .. } => {
+                Self::Added(read_id(value, "id")?)
+            }
+            Call::Branches { .. } => Self::Branches(source::read_branches(value)?),
             Call::Begin { .. } => Self::Begun {
                 folder: project::read_path(value)?,
                 command: terminal::read_command(value)?,
@@ -315,6 +376,7 @@ impl Reply {
             | Call::Look
             | Call::Rename { .. }
             | Call::Remove { .. }
+            | Call::Archive { .. }
             | Call::Show { .. }
             | Call::Finish { .. } => Self::Done,
         })
@@ -335,6 +397,13 @@ impl Refusal {
             Self::Barred => 9,
             Self::Disabled => 10,
             Self::Unopened => 11,
+            Self::Exists => 12,
+            Self::Unversioned => 13,
+            Self::Unsafe => 14,
+            Self::Offline => 15,
+            Self::Unseen => 16,
+            Self::Gitless => 17,
+            Self::Failed => 18,
             Self::Unknown => rpc::METHOD_NOT_FOUND,
             Self::Invalid => rpc::INVALID_PARAMS,
         }
@@ -369,15 +438,22 @@ impl fmt::Display for Refusal {
         f.write_str(match self {
             Self::Stranger => "a different build of kestrel is running",
             Self::Denied => "not allowed from an agent or an unknown terminal",
-            Self::Missing => "no such project or terminal",
+            Self::Missing => "no such project, workspace or terminal",
             Self::Taken(_) => "already a project",
             Self::Unusable => "not a folder that can be opened",
-            Self::Full => "too many projects or terminals",
+            Self::Full => "too many projects, workspaces or terminals",
             Self::Unsaved => "the project list cannot be saved",
             Self::Absent => "Ghostty is not installed",
             Self::Barred => "macOS does not let kestrel control Ghostty",
             Self::Disabled => "Ghostty is set not to be controlled",
             Self::Unopened => "Ghostty did not open the terminal",
+            Self::Exists => "a branch or folder with that name exists",
+            Self::Unversioned => "not the top folder of a git repository",
+            Self::Unsafe => "the settings of the repository run programs or change connections",
+            Self::Offline => "GitHub cannot be reached",
+            Self::Unseen => "no such repository, branch or pull request, or no access to it",
+            Self::Gitless => "git is not set up on this Mac",
+            Self::Failed => "git could not do it",
             Self::Unknown => "unknown request",
             Self::Invalid => "invalid request",
         })

@@ -127,7 +127,7 @@ impl Shell {
                 ("sample", Face::Mono, Role::Muted),
             ]
         } else if let Some(project) = self.projects.current() {
-            let branch = project.spaces.first().and_then(|one| one.branch.as_deref());
+            let branch = self.here().and_then(|space| space.branch.as_deref());
             let name = (&*project.name, Face::Emphasis, Role::Text);
             let branch = branch.map(|branch| (branch, Face::Mono, Role::Muted));
             [name].into_iter().chain(branch).collect()
