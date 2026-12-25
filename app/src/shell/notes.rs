@@ -135,7 +135,7 @@ impl Shell {
             note: shorten(&note.path),
             relations: vec![
                 format!("{mode} · {state}"),
-                format!("글자 {}자", note.letters),
+                format!("글자 {}자", note.study.letters),
             ],
             list: String::new(),
         })
@@ -547,10 +547,14 @@ impl Shell {
     }
 
     pub(super) fn rescan(&mut self) -> kestrel_ui::Result<()> {
-        let changed = self.notes.as_mut().map(Notes::scan).transpose();
-        match changed {
-            Ok(Some(true)) => self.list(),
-            Ok(_) => Ok(()),
+        let listed = self.notes.as_mut().map_or(Ok(false), Notes::scan);
+        self.relist(listed)
+    }
+
+    fn relist(&mut self, listed: Result<bool, Error>) -> kestrel_ui::Result<()> {
+        match listed {
+            Ok(true) => self.list(),
+            Ok(false) => Ok(()),
             Err(error) => self.tell(Err(error.into())),
         }
     }
@@ -582,9 +586,9 @@ impl Shell {
                 }
             }
         }
-        if self.notes.as_mut().is_some_and(|n| n.watch(now, active)) {
-            self.rescan()?;
-        }
+        let notes = self.notes.as_mut();
+        let listed = notes.map_or(Ok(false), |notes| notes.watch(now, active));
+        self.relist(listed)?;
         self.keep_found(now)?;
         changed |= self.list_found()?;
         Ok(changed || self.version() != version)

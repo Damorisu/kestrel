@@ -32,6 +32,10 @@ impl Watch {
         &self.vault
     }
 
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
     pub fn knows(&self, path: &str) -> bool {
         self.seen.contains_key(path)
     }

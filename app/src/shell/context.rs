@@ -130,7 +130,7 @@ impl Rows {
     }
 
     fn properties(&mut self, note: &Note) {
-        let properties = &note.meta.properties;
+        let properties = &note.study.meta.properties;
         self.section(PROPERTIES, "속성", properties.len(), "없음");
         let mut room = MAX_VALUES;
         for property in properties {
@@ -220,8 +220,8 @@ impl Shell {
         };
         if let Some((notes, note)) = shown {
             rows.backlinks(notes, note);
-            rows.outline(&note.outline);
-            rows.tags(&note.meta.tags);
+            rows.outline(&note.study.outline);
+            rows.tags(&note.study.meta.tags);
             rows.properties(note);
         }
         let id = |shape: Option<(Id, u64, u64)>| shape.map(|(id, ..)| id);

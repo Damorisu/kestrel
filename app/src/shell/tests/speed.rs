@@ -162,6 +162,28 @@ fn speed_a_flow_of_five_hundred_cards_moves_smoothly() {
 
 #[test]
 #[ignore = "speed"]
+fn speed_the_longest_note_is_saved_between_two_frames() {
+    let folder = Folder::new();
+    let line = "- 합성 문장을 적은 항목 하나와 [[링크]]와 #태그\n";
+    let text = line.repeat((4 << 20) / line.len() - 1);
+    folder.write("긴 글.md", &text);
+    let mut shell = vault(&folder);
+    press_text(&mut shell, Area::Tree, "긴 글");
+    look_around(&mut shell);
+    command(&mut shell, READ_OR_EDIT);
+    let saving = (0..8).map(|_| {
+        typed(&mut shell, "a");
+        let later = Instant::now() + Duration::from_secs(1);
+        let clock = Instant::now();
+        shell.on_tick(later).unwrap();
+        clock.elapsed()
+    });
+    assert!(is_within("saving 4 MiB", saving.min().unwrap(), REPLY));
+    assert!(folder.read("긴 글.md").contains("aaaaaaaa"));
+}
+
+#[test]
+#[ignore = "speed"]
 fn speed_ten_thousand_notes_are_found_soon() {
     let folder = Folder::new();
     for group in 0..100 {
@@ -180,4 +202,10 @@ fn speed_ten_thousand_notes_are_found_soon() {
         clock.elapsed(),
         Duration::from_secs(3)
     ));
+    let listing = (0..5).map(|at| {
+        folder.write(&format!("바깥 {at}.md"), "# 바깥에서 온 노트\n");
+        look_around(&mut shell)
+    });
+    assert!(is_within("listing a note", listing.min().unwrap(), REPLY));
+    assert_eq!(shell.notes.as_ref().unwrap().count(), 10_005);
 }

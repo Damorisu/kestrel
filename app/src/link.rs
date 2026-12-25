@@ -64,6 +64,12 @@ impl Wire {
         Ok(wire)
     }
 
+    pub(crate) fn ask_patiently(&mut self, call: Call) -> Result<Reply, Trouble> {
+        let unlimited = self.stream.set_read_timeout(None);
+        unlimited.map_err(|_| Trouble::Broken)?;
+        self.ask(call)
+    }
+
     pub(crate) fn ask(&mut self, call: Call) -> Result<Reply, Trouble> {
         let asked = send(&self.stream, &mut self.pending, call)?;
         loop {

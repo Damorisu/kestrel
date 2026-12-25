@@ -16,7 +16,7 @@ use kestrel_vault::{
     Entry, Error, Index, Kind, Link, Meta, Move, Moved, Result, Stamp, Vault, Watch, clean_title,
     fold, join, local, split, stem, title_from,
 };
-use lookout::{Ask, Found, Lookout};
+use lookout::{Ask, Found, Lookout, Quick};
 use reader::Reader;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,6 +31,7 @@ const FIRST_ID: u64 = 1 << 32;
 const TITLE_BYTES: usize = 240;
 const MAX_OPEN: usize = 100;
 const MAX_HEADINGS: usize = 4_000;
+const STUDIED_AT_ONCE: usize = 64 << 10;
 const NEW_TITLE: &str = "제목 없음";
 const MOVING: Duration = Duration::from_millis(100);
 
@@ -46,6 +47,14 @@ pub(crate) struct Heading {
     at: usize,
 }
 
+#[derive(Default)]
+pub(crate) struct Study {
+    document: Document,
+    pub(crate) letters: usize,
+    pub(crate) outline: Vec<Heading>,
+    pub(crate) meta: Meta,
+}
+
 pub(crate) struct Note {
     pub(crate) id: Id,
     pub(crate) path: String,
@@ -56,11 +65,8 @@ pub(crate) struct Note {
     stamp: Option<Stamp>,
     unsaved: Option<Unsaved>,
     moved: Option<&'static str>,
-    document: Document,
-    parsed: u64,
-    pub(crate) letters: usize,
-    pub(crate) outline: Vec<Heading>,
-    pub(crate) meta: Meta,
+    pub(crate) study: Study,
+    studied: u64,
     reader: RefCell<Reader>,
 }
 
@@ -73,6 +79,7 @@ pub(crate) struct Notes {
     lookout: Option<Lookout>,
     finding: Finding,
     moving: Option<(String, Receiver<Result<Moved>>)>,
+    scans: u64,
     pub(crate) indexed: bool,
     pub(crate) version: u64,
     pub(crate) texts: u64,
@@ -94,6 +101,27 @@ fn words(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+impl Study {
+    fn of(path: &str, text: &str) -> Result<Self> {
+        let document = parse(text).map_err(|_| Error::Limit("note bytes"))?;
+        let heading = |block: &kestrel_md::Block| match &block.kind {
+            Block::Heading { level, text } => Some(Heading {
+                level: usize::from(*level),
+                title: title_of(text),
+                at: block.source.start,
+            }),
+            _ => None,
+        };
+        let headings = document.blocks.iter().filter_map(heading);
+        Ok(Self {
+            letters: text.chars().filter(|c| !c.is_whitespace()).count(),
+            outline: headings.take(MAX_HEADINGS).collect(),
+            meta: Meta::of(path, text, &document),
+            document,
+        })
+    }
+}
+
 impl Note {
     fn read(id: Id, entry: &Entry, store: &Store) -> Result<Self> {
         let stamp = store.stamp(&entry.path)?;
@@ -109,11 +137,8 @@ impl Note {
             stamp,
             unsaved: None,
             moved: None,
-            document: Document::default(),
-            parsed: u64::MAX,
-            letters: 0,
-            outline: Vec::new(),
-            meta: Meta::default(),
+            study: Study::default(),
+            studied: u64::MAX,
             reader: RefCell::default(),
         };
         note.parse()?;
@@ -121,30 +146,21 @@ impl Note {
     }
 
     fn parse(&mut self) -> Result<()> {
-        let text = self.editor.text();
-        if self.parsed == self.editor.version() {
-            return Ok(());
+        if self.studied != self.editor.version() {
+            let study = Study::of(&self.path, self.editor.text())?;
+            self.learn(study);
         }
-        self.document = parse(text).map_err(|_| Error::Limit("note bytes"))?;
-        self.letters = text.chars().filter(|c| !c.is_whitespace()).count();
-        let heading = |block: &kestrel_md::Block| match &block.kind {
-            Block::Heading { level, text } => Some(Heading {
-                level: usize::from(*level),
-                title: title_of(text),
-                at: block.source.start,
-            }),
-            _ => None,
-        };
-        let headings = self.document.blocks.iter().filter_map(heading);
-        self.outline = headings.take(MAX_HEADINGS).collect();
-        self.meta = Meta::of(&self.path, text, &self.document);
-        self.parsed = self.editor.version();
-        self.reader.get_mut().stale();
         Ok(())
     }
 
+    fn learn(&mut self, study: Study) {
+        self.study = study;
+        self.studied = self.editor.version();
+        self.reader.get_mut().stale();
+    }
+
     pub(crate) const fn shape(&self) -> (Id, u64) {
-        (self.id, self.parsed)
+        (self.id, self.studied)
     }
 
     pub(crate) fn touch(&mut self) {
@@ -171,7 +187,8 @@ impl Note {
     pub(crate) fn heading(&mut self, heading: usize) -> UiResult<Option<usize>> {
         self.parse()
             .map_err(|_| kestrel_ui::Error::Invalid("note"))?;
-        Ok(self.outline.get(heading).map(|heading| heading.at))
+        let heading = self.study.outline.get(heading);
+        Ok(heading.map(|heading| heading.at))
     }
 
     pub(crate) fn place(&mut self, place: &str) -> Option<usize> {
@@ -180,10 +197,11 @@ impl Note {
         let Some(anchor) = place.strip_prefix('^').map(fold) else {
             let wanted = words(&place);
             let same = |h: &&Heading| h.title == place || words(&h.title) == wanted;
-            return self.outline.iter().find(same).map(|heading| heading.at);
+            let mut outline = self.study.outline.iter();
+            return outline.find(same).map(|heading| heading.at);
         };
         let mut found = None;
-        self.document.visit(&mut |part| {
+        self.study.document.visit(&mut |part| {
             if let Part::Block(block) = part
                 && found.is_none()
                 && block.anchor.as_deref().map(fold).as_ref() == Some(&anchor)
@@ -209,7 +227,8 @@ impl Note {
         measure: &dyn Measure,
     ) -> UiResult<()> {
         let mut reader = self.reader.borrow_mut();
-        reader.lay(&self.document, self.editor.text(), known, area, measure)
+        let (document, text) = (&self.study.document, self.editor.text());
+        reader.lay(document, text, known, area, measure)
     }
 
     pub(crate) fn event(&mut self, event: &Event, area: Rect) -> UiResult<Option<Pick>> {
@@ -263,7 +282,8 @@ impl Notes {
         let watch = Watch::new(vault.try_clone()?);
         let mut notes = Self::new(Store::Folder(vault))?;
         let failed = |err| Error::File(kestrel_base::Error::Io(err));
-        notes.lookout = Some(Lookout::start(watch).map_err(failed)?);
+        let lookout = Lookout::start(watch, notes.scans).map_err(failed)?;
+        notes.lookout = Some(lookout);
         Ok(notes)
     }
 
@@ -287,6 +307,7 @@ impl Notes {
             lookout: None,
             finding: Finding::default(),
             moving: None,
+            scans: 0,
             indexed: false,
             version: 0,
             texts: 0,
@@ -296,8 +317,14 @@ impl Notes {
     }
 
     pub(crate) fn scan(&mut self) -> Result<bool> {
-        if !self.index.list(self.store.scan()?) {
-            return Ok(false);
+        self.scans += 1;
+        let entries = self.store.scan()?;
+        Ok(self.list(entries))
+    }
+
+    fn list(&mut self, entries: Vec<Entry>) -> bool {
+        if !self.index.list(entries) {
+            return false;
         }
         self.version += 1;
         self.texts += 1;
@@ -318,7 +345,7 @@ impl Notes {
             let unread: Vec<_> = self.index.unread().map(|e| e.path.clone()).collect();
             unread.into_iter().for_each(|path| self.remember(path));
         }
-        Ok(true)
+        true
     }
 
     fn remember(&mut self, path: String) {
@@ -338,32 +365,47 @@ impl Notes {
         }
     }
 
-    pub(crate) fn watch(&mut self, now: Instant, active: bool) -> bool {
+    pub(crate) fn watch(&mut self, now: Instant, active: bool) -> Result<bool> {
         let Some(lookout) = &mut self.lookout else {
-            return false;
+            return Ok(false);
         };
         let found = lookout.collect(now);
         if active {
-            lookout.patrol(now);
+            lookout.patrol(now, self.scans);
         }
-        let (mut changed, mut relisted) = (false, false);
+        let (mut changed, mut relisted) = (false, None);
         for one in found {
             match one {
                 Found::Note(path, meta) => {
                     self.texts += 1;
                     changed |= self.index.put(&path, meta);
                 }
+                Found::List(scans, entries) => {
+                    self.texts += 1;
+                    relisted = Some((scans, entries));
+                }
                 Found::Answer(answer) => self.answered(answer),
+                Found::Study(id, text, study) => {
+                    let mut open = self.open.iter_mut();
+                    let note = open.find(|note| note.id == id);
+                    let note = note.filter(|note| note.editor.text() == text);
+                    if let Some((note, study)) = note.zip(study) {
+                        note.learn(study);
+                        changed = true;
+                    }
+                }
                 Found::One => {}
-                Found::Round { listed, .. } => {
-                    relisted |= listed == Some(true);
-                    self.texts += u64::from(listed == Some(true));
-                    changed |= listed.is_some() && !std::mem::replace(&mut self.indexed, true);
+                Found::Round { looked, .. } => {
+                    changed |= looked && !std::mem::replace(&mut self.indexed, true);
                 }
             }
         }
         self.version += u64::from(changed);
-        relisted
+        match relisted {
+            Some((scans, entries)) if scans == self.scans => Ok(self.list(entries)),
+            Some(_) => self.scan(),
+            None => Ok(false),
+        }
     }
 
     pub(crate) fn name(&self) -> String {
@@ -577,9 +619,9 @@ impl Notes {
         self.ids.extend(inside.into_iter().filter_map(placed));
         for note in &mut self.open {
             note.path = step.place(&note.path).unwrap_or(note.path.clone());
-            note.parsed = u64::MAX;
+            note.studied = u64::MAX;
         }
-        self.watch(Instant::now(), false);
+        self.watch(Instant::now(), false)?;
         self.scan()?;
         for id in self.open.iter().map(|note| note.id).collect::<Vec<_>>() {
             let looked = self.look(id);
@@ -637,8 +679,17 @@ impl Notes {
             first: now,
             last: now + LONGEST,
         });
-        let parsed = note.parse();
         let text = note.editor.text().to_owned();
+        let is_new = note.studied != note.editor.version();
+        let is_long = text.len() > STUDIED_AT_ONCE && is_new;
+        let parsed = match self.lookout.as_mut().filter(|_| is_long) {
+            Some(lookout) => {
+                let study = Quick::Study(id, note.path.clone(), text.clone());
+                lookout.ask(Ask::Quick(study));
+                Ok(())
+            }
+            None => note.parse(),
+        };
         let kept = if text == note.seen {
             Ok(())
         } else {

@@ -101,16 +101,21 @@ fn wait(shell: &mut Shell, seconds: u64) {
     shell.list_context(&Fixed).unwrap();
 }
 
-pub(super) fn look_around(shell: &mut Shell) {
+pub(super) fn look_around(shell: &mut Shell) -> Duration {
     shell.notes.as_mut().unwrap().hurry();
-    let clock = Instant::now();
-    shell.on_tick(clock).unwrap();
-    while shell.wake() == Some(Duration::from_millis(100)) {
+    let (clock, mut longest) = (Instant::now(), Duration::ZERO);
+    loop {
+        let tick = Instant::now();
+        shell.on_tick(tick).unwrap();
+        longest = longest.max(tick.elapsed());
+        if shell.wake() != Some(Duration::from_millis(100)) {
+            break;
+        }
         assert!(clock.elapsed() < Duration::from_secs(20));
         std::thread::sleep(Duration::from_millis(1));
-        shell.on_tick(Instant::now()).unwrap();
     }
     shell.list_context(&Fixed).unwrap();
+    longest
 }
 
 pub(super) fn section(shell: &Shell, name: &str) -> String {
@@ -530,6 +535,24 @@ fn the_outline_lists_headings_and_moves_the_caret() {
     folder.write("회의/첫 모임.md", "글만 있다\n");
     send(&mut shell, Event::Focus(true));
     assert_eq!(section(&shell, "개요"), "없음");
+}
+
+#[test]
+fn a_long_note_is_counted_again_after_it_is_saved() {
+    let folder = Folder::with_notes();
+    folder.write("긴 글.md", &"가나다라마바사\n\n".repeat(4_000));
+    let mut shell = vault(&folder);
+    press_text(&mut shell, Area::Tree, "긴 글");
+    look_around(&mut shell);
+    assert!(shown(&shell, Area::Summary).contains("글자 28000자"));
+    command(&mut shell, READ_OR_EDIT);
+    typed(&mut shell, "# 새 제목 #새것\n\n");
+    wait(&mut shell, 1);
+    assert!(folder.read("긴 글.md").starts_with("# 새 제목"));
+    look_around(&mut shell);
+    assert_eq!(section(&shell, "개요"), "1|새 제목 #새것");
+    assert_eq!(section(&shell, "태그"), "1|#새것");
+    assert!(shown(&shell, Area::Summary).contains("글자 28007자"));
 }
 
 #[test]

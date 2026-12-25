@@ -71,7 +71,7 @@ impl Note {
     fn insert(&mut self, template: &str) -> Result<bool> {
         self.parse()?;
         let text = self.editor.text();
-        let start = body_start(text, &self.document);
+        let start = body_start(text, &self.study.document);
         let mut place = self.editor.selection();
         if place.end < start {
             place = start..start;
