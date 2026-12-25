@@ -139,6 +139,7 @@ impl Shell {
         p.widget(&self.palette_button, area(Area::PaletteButton))?;
         p.widget(&self.context_button, area(Area::ContextButton))?;
         p.widget(&self.tree, area(Area::Tree))?;
+        p.widget(&self.terminal_button, area(Area::TerminalButton))?;
         p.widget(&panes.sidebar, area(Area::SidebarBar))?;
         p.widget(&panes.context, area(Area::ContextBar))?;
         p.widget(&self.tabs, area(Area::Tabs))?;

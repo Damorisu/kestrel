@@ -360,3 +360,55 @@ fn any_size_draws() {
         }
     }
 }
+
+#[test]
+fn a_graph_that_changes_keeps_the_view() {
+    let mut flow = sample();
+    let (x, y) = (card(&flow, 3).x(), card(&flow, 3).y());
+    point(&mut flow, PointerKind::Down, x, y);
+    point(&mut flow, PointerKind::Drag, x + 30., y + 40.);
+    point(&mut flow, PointerKind::Up, x + 30., y + 40.);
+    wheel(&mut flow, (500., 600.), -20., -30.);
+    let before = [1, 2, 3, 4].map(|id| card(&flow, id));
+    let nodes = [node(1, 0), node(2, 1), node(3, 1), node(4, 2), node(5, 1)];
+    flow.update(&nodes, &[link(1, 5, "지시", 1)]).unwrap();
+    assert_eq!([1, 2, 3, 4].map(|id| card(&flow, id)), before);
+    assert_eq!(flow.picked(), Some(Pick::Node(Id(3))));
+    let fresh = card(&flow, 5);
+    assert_eq!(fresh.x(), before[1].x());
+    assert!(before.iter().all(|at| *at != fresh));
+    flow.update(&nodes[..2], &[]).unwrap();
+    assert_eq!(flow.picked(), None);
+    assert_eq!([1, 2].map(|id| card(&flow, id)), [before[0], before[1]]);
+    let twice = [node(1, 0), node(1, 1)];
+    assert!(flow.update(&twice, &[]).is_err());
+    assert_eq!(card(&flow, 1), before[0]);
+}
+
+#[test]
+fn a_card_is_opened_by_a_double_click_or_enter() {
+    let mut flow = sample();
+    let at = card(&flow, 2);
+    let mut twice = |clicks| {
+        let kinds = [PointerKind::Down, PointerKind::Up];
+        kinds.map(|kind| {
+            let event = PointerEvent::new(kind, at, Some(PointerButton::Left), clicks);
+            let event = Event::Pointer(event.unwrap());
+            flow.event(&event, area(), &Fixed).unwrap()
+        })
+    };
+    let opened = Some(kestrel_ui::Action::Activate(Id(2)));
+    assert_eq!(twice(1), [None, None]);
+    assert!(twice(2).contains(&opened));
+    let key = KeyEvent::new(
+        Key::Named(NamedKey::Enter),
+        KeyState::Down,
+        false,
+        Modifiers::NONE,
+    );
+    let key = Event::Key(key.unwrap());
+    assert_eq!(flow.event(&key, area(), &Fixed).unwrap(), opened);
+    send(&mut flow, Event::Focus(true));
+    press(&mut flow, Escape, Modifiers::NONE);
+    assert_eq!(flow.event(&key, area(), &Fixed).unwrap(), None);
+}

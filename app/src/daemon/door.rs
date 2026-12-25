@@ -87,6 +87,7 @@ fn visit(id: u64, mut stream: UnixStream, judge: &Judge, tell: &SyncSender<Event
     let (outbox, waiting) = sync_channel(QUEUE);
     start("write", move || write(stream, &waiting)).ok()?;
     let member = Member {
+        pid: peer.pid,
         mode,
         role,
         watching: false,

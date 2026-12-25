@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 pub const MAX_PROJECTS: usize = 200;
 pub const MAX_SPACES: usize = 1_000;
+pub const MAX_FAMILY: usize = 200;
 const MAX_NAME: usize = 100;
 const MAX_PATH: usize = 1_024;
 const MAX_BRANCH: usize = 255;
@@ -33,7 +34,7 @@ fn is_hidden(c: char) -> bool {
     turns || matches!(c, '\u{2066}'..='\u{2069}') || c.is_control()
 }
 
-fn is_plain(text: &str) -> bool {
+pub(crate) fn is_plain(text: &str) -> bool {
     !text.is_empty() && !text.contains(is_hidden)
 }
 
@@ -132,15 +133,11 @@ pub fn decode_projects(value: &Value) -> Option<Vec<Project>> {
     let spaces = || projects.iter().flat_map(|project| &project.spaces);
     let ids = projects.iter().map(|project| project.id);
     let mut seen = HashSet::new();
-    let whole = projects.iter().all(|project| !project.spaces.is_empty())
+    let mut families = projects.iter().map(|project| project.spaces.len());
+    let whole = families.all(|spaces| (1..=MAX_FAMILY).contains(&spaces))
         && spaces().count() <= MAX_SPACES
         && ids
             .chain(spaces().map(|space| space.id))
             .all(|id| seen.insert(id));
     whole.then_some(projects)
-}
-
-pub(crate) fn read_projects(value: &Value) -> Read<Vec<Project>> {
-    let projects = value.get("projects").and_then(decode_projects);
-    projects.ok_or(Refusal::Invalid)
 }

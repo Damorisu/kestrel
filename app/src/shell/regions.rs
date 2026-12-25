@@ -31,7 +31,9 @@ pub(super) enum Area {
     ContextButton,
     Middle,
     Sidebar,
+    SidebarRows,
     Tree,
+    TerminalButton,
     SidebarBar,
     Body,
     Tabs,
@@ -184,11 +186,17 @@ fn toolbar() -> Node {
     )
 }
 
-fn window(panes: &Panes, summary: Option<f64>) -> Node {
+fn window(panes: &Panes, summary: Option<f64>, terminal: bool) -> Node {
     let mut middle = Vec::new();
     if panes.shown.0 {
-        let tree = padded(Area::Sidebar, GAP, GAP, leaf(Area::Tree));
-        middle.push(fixed(panes.sidebar.width(), tree));
+        let button = fixed(OPEN_HEIGHT, leaf(Area::TerminalButton));
+        let rows = [leaf(Area::Tree)].into_iter();
+        let rows = rows.chain(terminal.then_some(button)).collect();
+        let rows = stack(Area::SidebarRows, Axis::Column, GAP, rows);
+        middle.push(fixed(
+            panes.sidebar.width(),
+            padded(Area::Sidebar, GAP, GAP, rows),
+        ));
         middle.push(fixed(BAR_WIDTH, leaf(Area::SidebarBar)));
     }
     let body = vec![fixed(TAB_HEIGHT, leaf(Area::Tabs)), leaf(Area::Page)];
@@ -216,11 +224,12 @@ pub(super) fn regions(
     panes: &Panes,
     palette: Option<usize>,
     summary: Option<f64>,
+    terminal: bool,
     body: Body,
     size: Size,
 ) -> Result<Regions> {
     let whole = Rect::new(0.0, 0.0, size.w(), size.h())?;
-    let mut regions = layout(&window(panes, summary), whole)?;
+    let mut regions = layout(&window(panes, summary, terminal), whole)?;
     let page = regions.iter().find(|(id, _)| *id == Area::Page.id());
     let page = page.map_or(Rect::ZERO, |(_, page)| *page);
     let middle = |w: f64| (page.x() + (page.w() - w) / 2.0).floor();

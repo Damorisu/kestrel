@@ -130,12 +130,13 @@ pub enum Node {
 - Row의 필드는 `id`·`depth`·`title`·`detail`·`enabled`다. 처음에는 모두 펼치고 첫 활성 행을 고른다. 활성 행이 없으면 고른 행도 없다. 제목은 ⑧의 `visible`을 거친 길이로 센다.
 - 행은 28pt(`Tree::ROW_HEIGHT`), 글은 시스템 13pt다. 들여쓰기는 단마다 16pt이고 폭의 절반에서 멈춘다. 자식이 있는 행은 제목 앞 20pt에 접힘 화살표를 선으로 그린다. 고른 행은 선택 배경이고 초점이 있으면 2pt 초점선을 두른다. 비활성 글은 보조색이다. 보조 글은 오른쪽 끝에 보조색으로, 고른 행에서는 본문색으로 쓴다. 폭의 절반까지 쓰고 제목은 그 앞에서 자른다.
 - 활성 행을 누르면 고르고 같은 행에서 놓으면 활성화한다. 화살표를 누르면 고르지 않고 접거나 펼친다. Enter·Space는 고른 행을 한 번 활성화한다. 위아래는 끝에서 멈추고 반복 키를 받는다. 수정 키가 있으면 받지 않는다.
-- `update(&mut self, &[Row], fresh: bool) -> Result<()>`는 행을 바꾸되 같은 Id의 펼침·선택·누름과 초점·스크롤을 유지한다. 자식이 새로 생긴 행은 `fresh`면 펼치고 아니면 접는다. 고른 행이 사라지거나 접힌 행 안에 들면 뒤쪽으로 가장 가까운 보이는 행을, 없으면 앞쪽 행을 고른다. 그런 행도 없으면 첫 활성 행이다. `show(&mut self, Id) -> Result<()>`는 조상을 펼치고 그 행을 고른다. 없는 행이나 비활성 행은 Invalid다.
+- `Tree::update(&mut self, &[Row], opens: impl Fn(Id) -> bool) -> Result<()>`는 행을 바꾸되 같은 Id의 펼침·선택·누름과 초점·스크롤을 유지한다. 자식이 새로 생긴 행은 `opens(id)`가 참이면 펼치고 아니면 접는다. 고른 행이 사라지거나 접힌 행 안에 들면 뒤쪽으로 가장 가까운 보이는 행을, 없으면 앞쪽 행을 고른다. 그런 행도 없으면 첫 활성 행이다. `show(&mut self, Id) -> Result<()>`는 조상을 펼치고 그 행을 고른다. 없는 행이나 비활성 행은 Invalid다.
 - 경계: `toggle`은 자식이 있는 활성 행만 받고 그 밖은 Invalid다. 왼쪽 키의 부모는 가장 가까운 활성 조상이다. 접었다 펴도 안쪽의 접힘은 그대로다. 깊이 도약과 중복 Id는 Invalid, 단·행·제목 합 초과는 Limit다.
 - `Scroll::reveal(&mut self, Rect) -> Result<Point>`은 영역이 보일 만큼만 움직이고, 영역이 창보다 크면 시작점에 맞춘다.
 
 ## ㉑ 탭
 
+- `Tabs::put_first(&mut self, Id, &str) -> Result<()>`는 탭을 더하거나 제목을 고쳐 맨 앞에 두고 기존 선택을 유지한다.
 - `Tabs::new(&[(Id, String)]) -> Result<Self>`, `select(&mut self, Id) -> Result<()>`, `close(&mut self, Id) -> Result<Option<Id>>`. 256개, 제목당 256바이트다. 처음은 첫 탭, 빈 경우 None이다.
 - 완료 조건은 좌우 순환과 클릭의 동일 선택, 선택 탭 닫기 뒤 오른쪽 우선·없으면 왼쪽, 마지막 닫기 뒤 빈 본문, 알 수 없는 Id 거부다.
 - `selected(&self) -> Option<Id>`. `close`는 닫은 뒤 고른 탭을 돌려준다. 고르지 않은 탭을 닫으면 선택은 그대로다. `put(&mut self, Id, &str) -> Result<()>`는 그 Id의 제목을 바꾸고, 없으면 끝에 더한다. 고른 탭은 그대로다.
@@ -177,6 +178,8 @@ pub enum Node {
 
 ## ㉙ 노드·행렬
 
+- `Flow::update(&mut self, &[FlowNode], &[FlowLink]) -> Result<()>`는 노드와 관계를 바꾼다. 같은 Id로 옮겨 둔 카드의 자리와 선택·끌기, 화면과 행렬의 이동량·초점을 유지한다. 고른 노드가 사라지면 선택을 푼다.
+- 카드를 두 번 누르거나 노드를 고르고 Enter를 누르면 `Action::Activate(id)`를 보낸다.
 - `Flow::new(&[FlowNode], &[FlowLink], corner: &str, total: &str) -> Result<Self>`, `pick(&mut self, Option<Pick>) -> Result<()>`, `picked(&self) -> Option<Pick>`. FlowNode는 Id·열·제목·종류·상태·끝줄·색, FlowLink는 보낸 쪽·받은 쪽·종류·횟수·색이다. Pick은 노드 하나 또는 보낸 쪽과 받은 쪽의 쌍이다.
 - 위는 노드 화면, 아래는 보낸 쪽을 행으로 받은 쪽을 열로 둔 행렬이다. 두 곳은 고른 것을 함께 쓴다. 행렬 높이는 (노드 수 + 2) × 24pt이고 영역의 절반까지이며 넘치면 스크롤한다.
 - 카드 폭은 168pt, 열 간격은 64pt, 카드 간격은 20pt이고 열마다 세로 가운데에 쌓는다. 포트는 연결선에서 만들며 같은 쪽·방향·종류는 하나로 모은다. 나가는 포트는 채운 점, 들어오는 포트는 빈 점이다.

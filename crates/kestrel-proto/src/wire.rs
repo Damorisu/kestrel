@@ -1,4 +1,4 @@
-use crate::{Call, News, Read, Refusal, Reply, encode_projects, object, project};
+use crate::{Call, News, Overview, Read, Refusal, Reply};
 use kestrel_json::{
     Limits, Value, parse_with,
     rpc::{self, Id, Message},
@@ -61,10 +61,7 @@ pub fn answer(id: Option<Id>, result: &Read<Reply>) -> String {
 
 pub fn notice(news: &News) -> String {
     let (method, params) = match news {
-        News::Overview(projects) => (
-            "overview",
-            Some(object([("projects", encode_projects(projects))])),
-        ),
+        News::Overview(overview) => ("overview", Some(overview.encode())),
         News::Stopping => ("stopping", None),
     };
     write(&Message::Notification {
@@ -80,7 +77,7 @@ pub fn read_incoming(line: &[u8]) -> Option<Incoming> {
         Message::ErrorResponse { id, error } => Incoming::Refused(id, Refusal::decode(&error)),
         Message::Notification { method, params } => Incoming::News(match method.as_str() {
             "stopping" => News::Stopping,
-            "overview" => News::Overview(project::read_projects(&params?).ok()?),
+            "overview" => News::Overview(Overview::decode(&params?).ok()?),
             _ => return None,
         }),
     })

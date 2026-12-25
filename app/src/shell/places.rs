@@ -1,5 +1,5 @@
 use super::notes::{Outcome, reason};
-use super::{Palette, Shell, regions::Area};
+use super::{Palette, Shell, regions::Area, terminals};
 use crate::note::{Notes, is_entry, shorten};
 use kestrel_proto::clean_name;
 use kestrel_ui::{Edit, EditState, Field, Id, Measure, Result, Role, Row};
@@ -8,7 +8,8 @@ use std::time::Duration;
 
 const QUICK: Duration = Duration::from_millis(150);
 const TOP: Id = Id(1);
-const NEW: Id = Id(2);
+pub(super) const NEW: Id = Id(2);
+pub(super) const FIRST: u64 = 3;
 
 #[derive(Default)]
 pub(super) enum Purpose {
@@ -18,6 +19,7 @@ pub(super) enum Purpose {
     Folder(Id),
     Restore(Vec<Entry>),
     Template,
+    Command(Vec<String>),
 }
 
 pub(super) enum Place {
@@ -25,9 +27,10 @@ pub(super) enum Place {
     Within(Id, Id, String),
     Back(Entry),
     Filled(Id),
+    Run(String),
 }
 
-fn row(id: Id, title: impl Into<String>, enabled: bool) -> Row {
+pub(super) fn row(id: Id, title: impl Into<String>, enabled: bool) -> Row {
     Row {
         id,
         depth: 0,
@@ -54,6 +57,12 @@ impl Palette {
                 entry.next().map(|(entry, _)| Place::Back(entry))
             }
             Purpose::Template => Some(Place::Filled(chosen)),
+            Purpose::Command(_) if chosen == NEW => Some(Place::Run(written)),
+            Purpose::Command(recent) => {
+                let mut recent = recent.into_iter().zip(FIRST..);
+                let recent = recent.find(|(_, id)| Id(*id) == chosen);
+                recent.map(|(command, _)| Place::Run(command))
+            }
         }
     }
 }
@@ -105,6 +114,10 @@ impl Shell {
         match palette.purpose {
             Purpose::Name(id) => rows = vec![self.naming(id, &palette.written())],
             Purpose::Folder(_) => rows.extend(self.new_folder(&palette.written())),
+            Purpose::Command(ref recent) => {
+                let typed = terminals::typed(&palette.written(), !recent.is_empty());
+                rows.splice(0..0, typed);
+            }
             Purpose::Open | Purpose::Restore(_) | Purpose::Template => {}
         }
         self.palette.as_mut().map_or(Ok(()), |p| p.list(rows))
@@ -211,6 +224,10 @@ impl Shell {
             }
             Place::Back(entry) => self.restore(&entry, measure),
             Place::Filled(template) => self.insert(template, measure),
+            Place::Run(command) => {
+                self.start_terminal(Some(command));
+                Ok(())
+            }
         };
         self.tell(outcome)
     }

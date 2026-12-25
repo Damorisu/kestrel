@@ -1,13 +1,18 @@
 mod door;
+mod ghostty;
 mod log;
+mod mask;
 mod role;
 mod store;
+mod terminals;
 #[cfg(test)]
 mod tests;
 
 use crate::state::{ROOT, private};
+use ghostty::{Job, Spot};
+use kestrel_base::id::Id as Key;
 use kestrel_json::rpc::Id;
-use kestrel_proto::{Call, Mode, News, Project, Refusal, Reply, Role, Status, answer, notice};
+use kestrel_proto::{Call, Mode, News, Overview, Refusal, Reply, Role, Status, answer, notice};
 use kestrel_sys::{
     fs::Dir,
     lock::LockFile,
@@ -25,26 +30,39 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
-    mpsc::{Receiver, SyncSender, sync_channel},
+    mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
 };
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use store::Store;
+use terminals::Terminals;
 
 pub(crate) use log::file as log_file;
+pub(crate) use mask::{HIDDEN, mask};
 
 const LOCK: &str = "kestreld.lock";
 const SOCKET: &str = "kestreld.sock";
 const QUEUE: usize = 64;
+const ERRANDS: usize = 8;
 const FAREWELL: Duration = Duration::from_secs(3);
 const HANDOVER: Duration = Duration::from_secs(4);
 const REST: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3 });
 const RETRY: Duration = Duration::from_millis(20);
+const PACE: Duration = Duration::from_millis(500);
 
 type Failure = &'static str;
 type Judge = Arc<dyn Fn(&Peer, Mode) -> Option<Role> + Send + Sync>;
+type Hand = Box<dyn FnMut(&Job) -> Result<Option<Spot>, Refusal> + Send>;
+
+struct Errand {
+    from: u64,
+    key: Id,
+    terminal: Key,
+    job: Job,
+}
 
 struct Member {
+    pid: i32,
     mode: Mode,
     role: Role,
     watching: bool,
@@ -54,6 +72,7 @@ struct Member {
 enum Event {
     Joined(u64, Id, Member),
     Called(u64, Id, Result<Call, Refusal>),
+    Done(Errand, Result<Option<Spot>, Refusal>),
     Left(u64),
     Turned(Refusal),
     Stop,
@@ -61,10 +80,13 @@ enum Event {
 
 struct Daemon {
     store: Store,
+    terminals: Terminals,
+    errands: SyncSender<Errand>,
     log: Log,
     started: u64,
+    looked: Instant,
     members: BTreeMap<u64, Member>,
-    shown: Vec<Project>,
+    shown: Overview,
 }
 
 pub(crate) fn socket(home: &Path) -> PathBuf {
@@ -94,7 +116,22 @@ pub(crate) fn run(home: &Path) -> Result<(), Failure> {
     });
     waiting.map_err(|_| "cannot start a thread")?;
     let judge = move |peer: &Peer, mode| role::judge(peer, mode, &own);
-    serve(home, Arc::new(judge), tell, &events)
+    let hand = Box::new(ghostty::perform);
+    serve(home, Arc::new(judge), hand, tell, &events)
+}
+
+fn employ(mut hand: Hand, tell: SyncSender<Event>) -> std::io::Result<SyncSender<Errand>> {
+    let (errands, asked) = sync_channel::<Errand>(ERRANDS);
+    let builder = thread::Builder::new().name("ghostty".to_owned());
+    builder.spawn(move || {
+        for errand in asked {
+            let result = hand(&errand.job);
+            if tell.send(Event::Done(errand, result)).is_err() {
+                break;
+            }
+        }
+    })?;
+    Ok(errands)
 }
 
 fn succeed(home: &Path, run: &Dir) -> Result<LockFile, Failure> {
@@ -115,24 +152,29 @@ fn succeed(home: &Path, run: &Dir) -> Result<LockFile, Failure> {
 fn serve(
     home: &Path,
     judge: Judge,
+    hand: Hand,
     tell: SyncSender<Event>,
     events: &Receiver<Event>,
 ) -> Result<(), Failure> {
     let folder = |name| private(home, name).map_err(|_| "cannot use ~/.kestrel privately");
-    let (run, state) = (folder("run")?, folder("state")?);
+    let (run, state, own) = (folder("run")?, folder("state")?, folder("state")?);
     let _lock = succeed(home, &run)?;
     let log = Log::open(home).ok_or("cannot write its log")?;
     let _ = run.remove_file(Path::new(SOCKET));
     let path = socket(home);
     let listener = UnixListener::bind(&path).map_err(|_| "cannot open its socket")?;
     set_permissions(&path, Permissions::from_mode(0o600)).map_err(|_| "cannot open its socket")?;
+    let errands = employ(hand, tell.clone()).map_err(|_| "cannot start a thread")?;
     door::open(listener, judge, tell).map_err(|_| "cannot start a thread")?;
     let mut daemon = Daemon {
         store: Store::open(home, state),
+        terminals: Terminals::open(own),
+        errands,
         log,
         started: now(),
+        looked: Instant::now(),
         members: BTreeMap::new(),
-        shown: Vec::new(),
+        shown: Overview::default(),
     };
     daemon.log.note(format_args!("started"));
     daemon.serve(events);
@@ -145,32 +187,83 @@ fn serve(
 impl Daemon {
     fn serve(&mut self, events: &Receiver<Event>) {
         loop {
-            let alone = self.members.is_empty();
-            let rest = if alone { REST } else { Duration::MAX };
-            let Ok(event) = events.recv_timeout(rest) else {
-                return;
+            let alone = self.members.is_empty() && !self.terminals.is_opening();
+            let rest = match alone {
+                true => REST,
+                false if self.terminals.is_live() => PACE,
+                false => Duration::MAX,
             };
-            match event {
-                Event::Joined(id, key, member) => {
-                    let (mode, role) = (member.mode, member.role);
-                    self.log.note(format_args!("joined {id} {mode:?} {role:?}"));
-                    self.members.insert(id, member);
-                    self.send(id, answer(Some(key), &Ok(Reply::Welcome(role))).into());
-                }
-                Event::Called(from, key, call) => {
-                    let stop = matches!(call, Ok(Call::Stop));
-                    let result = self.answer(from, call);
-                    self.publish();
-                    self.send(from, answer(Some(key), &result).into());
-                    if stop && result.is_ok() {
+            match events.recv_timeout(rest) {
+                Ok(event) => {
+                    if self.take(event) {
                         return;
                     }
                 }
-                Event::Left(id) => self.leave(id),
-                Event::Turned(refusal) => self.log.note(format_args!("turned away: {refusal}")),
-                Event::Stop => return,
+                Err(RecvTimeoutError::Timeout) if !alone => {}
+                Err(_) => return,
+            }
+            if self.looked.elapsed() >= PACE {
+                self.terminals.look(now());
+                self.looked = Instant::now();
+                self.publish();
             }
         }
+    }
+
+    fn take(&mut self, event: Event) -> bool {
+        match event {
+            Event::Joined(id, key, member) => {
+                let (mode, role) = (member.mode, member.role);
+                self.log.note(format_args!("joined {id} {mode:?} {role:?}"));
+                self.members.insert(id, member);
+                self.send(id, answer(Some(key), &Ok(Reply::Welcome(role))).into());
+            }
+            Event::Called(from, key, call) => {
+                let stop = matches!(call, Ok(Call::Stop));
+                let result = self.answer(from, &key, call);
+                self.publish();
+                if let Some(result) = result.transpose() {
+                    self.send(from, answer(Some(key), &result).into());
+                    return stop && result.is_ok();
+                }
+            }
+            Event::Done(errand, result) => self.done(errand, result),
+            Event::Left(id) => self.leave(id),
+            Event::Turned(refusal) => self.log.note(format_args!("turned away: {refusal}")),
+            Event::Stop => return true,
+        }
+        false
+    }
+
+    fn done(&mut self, errand: Errand, result: Result<Option<Spot>, Refusal>) {
+        let opens = matches!(errand.job, Job::Open { .. });
+        let result = match result {
+            Ok(spot) if opens => {
+                self.terminals.placed(errand.terminal, spot, now());
+                Ok(Reply::Added(errand.terminal))
+            }
+            Ok(_) => Ok(Reply::Done),
+            Err(refusal) => {
+                self.log.note(format_args!("ghostty: {refusal}"));
+                if opens {
+                    self.terminals.drop_unopened(errand.terminal);
+                }
+                Err(refusal)
+            }
+        };
+        self.publish();
+        self.send(errand.from, answer(Some(errand.key), &result).into());
+    }
+
+    fn errand(&mut self, from: u64, key: &Id, terminal: Key, job: Job) -> Result<(), Refusal> {
+        let errand = Errand {
+            from,
+            key: key.clone(),
+            terminal,
+            job,
+        };
+        let sent = self.errands.try_send(errand);
+        sent.map_err(|_| Refusal::Full)
     }
 
     fn close(&mut self, events: &Receiver<Event>) {
@@ -204,10 +297,18 @@ impl Daemon {
     }
 
     fn publish(&mut self) {
-        if self.shown == self.store.projects() {
+        if !self.terminals.save() {
+            self.log.note(format_args!("terminals are not saved"));
+        }
+        let same = self.shown.projects == self.store.projects()
+            && self.terminals.all().eq(&self.shown.terminals);
+        if same {
             return;
         }
-        self.shown = self.store.projects().to_vec();
+        self.shown = Overview {
+            projects: self.store.projects().to_vec(),
+            terminals: self.terminals.all().cloned().collect(),
+        };
         let line: Arc<str> = notice(&News::Overview(self.shown.clone())).into();
         let watching = self.members.iter().filter(|(_, member)| member.watching);
         for id in watching.map(|(id, _)| *id).collect::<Vec<_>>() {
@@ -215,15 +316,20 @@ impl Daemon {
         }
     }
 
-    fn answer(&mut self, from: u64, call: Result<Call, Refusal>) -> Result<Reply, Refusal> {
+    fn answer(
+        &mut self,
+        from: u64,
+        key: &Id,
+        call: Result<Call, Refusal>,
+    ) -> Result<Option<Reply>, Refusal> {
         let (call, member) = (call?, self.members.get(&from));
-        let role = member.map_or(Role::Tool, |member| member.role);
+        let (role, pid) = member.map_or((Role::Tool, 0), |member| (member.role, member.pid));
         if !call.allows(role) {
             let method = call.method();
             self.log.note(format_args!("denied {from} {method}"));
             return Err(Refusal::Denied);
         }
-        Ok(match call {
+        Ok(Some(match call {
             Call::Hello { .. } => return Err(Refusal::Invalid),
             Call::Status => {
                 let modes = self.members.values().map(|member| member.mode);
@@ -254,8 +360,36 @@ impl Daemon {
             }
             Call::Remove { id } => {
                 self.store.remove(id)?;
+                let store = &self.store;
+                self.terminals.keep(|space| store.space(space).is_some());
                 Reply::Done
             }
-        })
+            Call::Open { space, command } => {
+                let (space, family) = self.store.space(space).ok_or(Refusal::Missing)?;
+                Dir::open(Path::new(&space.path)).map_err(|_| Refusal::Unusable)?;
+                let (id, job) = self.terminals.plan(space, family, command, now())?;
+                let sent = self.errand(from, key, id, job);
+                if sent.is_err() {
+                    self.terminals.drop_unopened(id);
+                }
+                return sent.map(|()| None);
+            }
+            Call::Show { id } => {
+                let job = self.terminals.show(id)?;
+                return self.errand(from, key, id, job).map(|()| None);
+            }
+            Call::Begin { id } => {
+                let (space, command) = self.terminals.begin(id, pid, now())?;
+                let (space, _) = self.store.space(space).ok_or(Refusal::Missing)?;
+                Reply::Begun {
+                    folder: space.path.clone(),
+                    command,
+                }
+            }
+            Call::Finish { id, code } => {
+                self.terminals.finish(id, pid, code, now())?;
+                Reply::Done
+            }
+        }))
     }
 }

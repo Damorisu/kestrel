@@ -89,7 +89,7 @@ impl Finder {
             self.tree = Tree::new(&rows)?;
             return Ok(());
         }
-        self.tree.update(&rows, true)
+        self.tree.update(&rows, |_| true)
     }
 }
 

@@ -12,6 +12,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const FILE: &str = "projects.json";
+const PROJECTS: &str = "projects";
 const VERSION: i64 = 1;
 const MAX_BYTES: usize = 4 << 20;
 const MAX_HEAD: u64 = 4 << 10;
@@ -24,14 +25,13 @@ pub(super) struct Store {
     projects: Option<Vec<Project>>,
 }
 
-fn load(dir: &Dir) -> Option<Vec<Project>> {
-    let path = Path::new(FILE);
+pub(super) fn load(dir: &Dir, name: &str) -> Option<Option<Value>> {
     let listed = dir.entries().ok()?;
-    if !listed.iter().any(|entry| entry.name == FILE) {
-        return Some(Vec::new());
+    if !listed.iter().any(|entry| entry.name == name) {
+        return Some(None);
     }
     let mut bytes = Vec::new();
-    let file = dir.open_file(path).ok()?;
+    let file = dir.open_file(Path::new(name)).ok()?;
     let room = MAX_BYTES as u64 + 1;
     file.take(room).read_to_end(&mut bytes).ok()?;
     let limits = Limits {
@@ -43,20 +43,37 @@ fn load(dir: &Dir) -> Option<Vec<Project>> {
     if *version != Value::Number(Number::from_i64(VERSION)) {
         return None;
     }
-    decode_projects(saved.get("projects")?)
+    Some(Some(saved))
 }
 
-fn save(dir: &Dir, projects: &[Project]) -> Option<()> {
+pub(super) fn save<const N: usize>(
+    dir: &Dir,
+    name: &str,
+    members: [(&str, Value); N],
+) -> Option<()> {
+    let mut saved = Object::new();
+    let version = Value::Number(Number::from_i64(VERSION));
+    saved.insert("version".into(), version);
+    for (key, value) in members {
+        saved.insert(key.into(), value);
+    }
+    let text = to_string_pretty(&Value::Object(saved)).ok()?;
+    atomic::write(dir, Path::new(name), text.as_bytes()).ok()
+}
+
+fn load_projects(dir: &Dir) -> Option<Vec<Project>> {
+    match load(dir, FILE)? {
+        None => Some(Vec::new()),
+        Some(saved) => decode_projects(saved.get(PROJECTS)?),
+    }
+}
+
+fn save_projects(dir: &Dir, projects: &[Project]) -> Option<()> {
     let mut projects = projects.to_vec();
     for space in projects.iter_mut().flat_map(|project| &mut project.spaces) {
         (space.branch, space.missing) = (None, false);
     }
-    let mut saved = Object::new();
-    let version = Value::Number(Number::from_i64(VERSION));
-    saved.insert("version".into(), version);
-    saved.insert("projects".into(), encode_projects(&projects));
-    let text = to_string_pretty(&Value::Object(saved)).ok()?;
-    atomic::write(dir, Path::new(FILE), text.as_bytes()).ok()
+    save(dir, FILE, [(PROJECTS, encode_projects(&projects))])
 }
 
 fn read(dir: &Dir, name: &str) -> Option<String> {
@@ -97,7 +114,7 @@ fn look(space: &mut Space) {
 
 impl Store {
     pub(super) fn open(home: &Path, dir: Dir) -> Self {
-        let projects = load(&dir);
+        let projects = load_projects(&dir);
         let own = canonicalize(home.join(ROOT)).ok();
         let mut store = Self { dir, own, projects };
         store.look();
@@ -113,10 +130,17 @@ impl Store {
         projects.flat_map(|one| &mut one.spaces).for_each(look);
     }
 
+    pub(super) fn space(&self, id: Id) -> Option<(&Space, &[Space])> {
+        self.projects().iter().find_map(|project| {
+            let space = project.spaces.iter().find(|space| space.id == id)?;
+            Some((space, project.spaces.as_slice()))
+        })
+    }
+
     fn change(&mut self, change: impl FnOnce(&mut Vec<Project>)) -> Result<(), Refusal> {
         let mut next = self.projects.clone().ok_or(Refusal::Unsaved)?;
         change(&mut next);
-        save(&self.dir, &next).ok_or(Refusal::Unsaved)?;
+        save_projects(&self.dir, &next).ok_or(Refusal::Unsaved)?;
         self.projects = Some(next);
         Ok(())
     }

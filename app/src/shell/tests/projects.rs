@@ -1,19 +1,19 @@
 use super::notes::shown;
 use super::*;
 use crate::link::{Happening, Link, Step, Tie};
-use crate::shell::commands::{DISCARD, DROP_PROJECT, RELOCATE, RENAME};
+use crate::shell::commands::{DISCARD, DROP_PROJECT, RELOCATE, RENAME, RUN_COMMAND};
 use kestrel_base::id::Id as Key;
-use kestrel_proto::{Call, Project, Refusal, Reply, Space};
+use kestrel_proto::{Call, Overview, Project, Refusal, Reply, Space};
 use std::slice::from_ref;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-struct Tied {
-    shell: Shell,
+pub(super) struct Tied {
+    pub(super) shell: Shell,
     asked: Receiver<Step>,
     tell: Sender<Happening>,
 }
 
-fn tied(mut shell: Shell) -> Tied {
+pub(super) fn tied(mut shell: Shell) -> Tied {
     let (steps, asked) = channel();
     let (tell, happened) = channel();
     shell.projects.link = Some(Link { steps, happened });
@@ -23,14 +23,14 @@ fn tied(mut shell: Shell) -> Tied {
 }
 
 impl Tied {
-    fn new(projects: &[Project]) -> Self {
+    pub(super) fn new(projects: &[Project]) -> Self {
         let mut tied = tied(Shell::new(false).unwrap());
         tied.happen([Happening::Tie(Tie::Joined), overview(projects)]);
         tied.asks();
         tied
     }
 
-    fn happen(&mut self, all: impl IntoIterator<Item = Happening>) {
+    pub(super) fn happen(&mut self, all: impl IntoIterator<Item = Happening>) {
         for one in all {
             self.tell.send(one).unwrap();
         }
@@ -38,7 +38,7 @@ impl Tied {
         show(&self.shell, 1440.0, 900.0);
     }
 
-    fn asks(&self) -> Vec<Call> {
+    pub(super) fn asks(&self) -> Vec<Call> {
         let steps = self.asked.try_iter().filter_map(|step| match step {
             Step::Ask(call) => Some(call),
             _ => None,
@@ -46,17 +46,17 @@ impl Tied {
         steps.collect()
     }
 
-    fn sees(&self, area: Area) -> String {
+    pub(super) fn sees(&self, area: Area) -> String {
         shown(&self.shell, area)
     }
 
-    fn can(&self, id: u16) -> bool {
+    pub(super) fn can(&self, id: u16) -> bool {
         let bindings = self.shell.bindings();
         bindings.iter().any(|one| one.id == id && one.enabled)
     }
 }
 
-fn project(name: &str, branch: Option<&str>) -> Project {
+pub(super) fn project(name: &str, branch: Option<&str>) -> Project {
     Project {
         id: Key::new().unwrap(),
         name: name.to_owned(),
@@ -71,7 +71,10 @@ fn project(name: &str, branch: Option<&str>) -> Project {
 }
 
 fn overview(projects: &[Project]) -> Happening {
-    Happening::Overview(projects.to_vec())
+    Happening::Overview(Overview {
+        projects: projects.to_vec(),
+        terminals: Vec::new(),
+    })
 }
 
 fn two() -> [Project; 2] {
@@ -162,6 +165,24 @@ fn a_folder_becomes_a_project_and_is_shown() {
         (tied.asks(), tied.sees(Area::Status)),
         (vec![], told.into())
     );
+}
+
+#[test]
+fn a_palette_opened_right_after_the_page_changed_stays_open() {
+    let [first, _] = two();
+    let mut tied = Tied::new(&[]);
+    let start = Area::OpenButton;
+    tied.shell.move_focus(start, &Fixed).unwrap();
+    let call = Call::Add {
+        path: "/매".to_owned(),
+    };
+    let added = Happening::Answer(call, Ok(Reply::Added(first.id)));
+    tied.happen([overview(from_ref(&first)), added]);
+    command(&mut tied.shell, RUN_COMMAND);
+    let results = tied.sees(Area::Results);
+    assert_eq!(results, "실행할 명령을 적으세요");
+    press(&mut tied.shell, NamedKey::Escape, Modifiers::NONE);
+    assert_eq!(tied.shell.focus, Area::Tabs);
 }
 
 #[test]

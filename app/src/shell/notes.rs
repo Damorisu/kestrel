@@ -112,6 +112,8 @@ impl Shell {
             name: self.chosen().is_some() || self.chosen_project().is_some(),
             link: self.projects.is_linked(),
             project: self.projects.current().is_some(),
+            space: self.can_open(),
+            terminal: self.chosen_terminal().is_some(),
         }
     }
 
@@ -154,7 +156,7 @@ impl Shell {
     pub(super) fn list(&mut self) -> kestrel_ui::Result<()> {
         let mut rows = self.project_rows();
         rows.extend(self.vault_rows());
-        self.tree.update(&rows, false)
+        self.tree.update(&rows, |id| self.projects.holds(id))
     }
 
     pub(super) fn tell(&mut self, outcome: Outcome<()>) -> kestrel_ui::Result<()> {
@@ -263,12 +265,17 @@ impl Shell {
         self.close_tab(id, measure)
     }
 
-    fn close_tab(&mut self, id: Id, measure: &dyn Measure) -> Outcome<()> {
+    pub(super) fn drop_tab(&mut self, id: Id) -> kestrel_ui::Result<()> {
         self.tabs.close(id)?;
         if self.tabs.selected().is_none() {
             self.tabs.put(START_TAB, START_TITLE)?;
             self.start = true;
         }
+        Ok(())
+    }
+
+    fn close_tab(&mut self, id: Id, measure: &dyn Measure) -> Outcome<()> {
+        self.drop_tab(id)?;
         if self.focus != Area::Tree {
             self.focus = Area::Tabs;
         }
@@ -502,6 +509,8 @@ impl Shell {
         }
         self.notice = None;
         self.tabs = super::first_tabs(false)?;
+        self.flow = None;
+        self.show_project()?;
         self.finder = None;
         self.start = true;
         if let Some(home) = &self.home

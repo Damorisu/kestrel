@@ -276,13 +276,14 @@ fn updating_rows_keeps_folds_the_selection_a_press_and_the_scroll() {
         tree.toggle(Id(3)).unwrap();
         mouse(&mut tree, PointerKind::Down, 100., 4);
         assert_eq!(tree.selected(), Some(Id(6)));
-        tree.update(&next, fresh).unwrap();
+        tree.update(&next, |_| fresh).unwrap();
         assert_eq!(titles(&tree, 280.).concat(), shown);
         assert_eq!(tree.selected(), Some(Id(6)));
         let place = shown.find('6').unwrap();
         let up = mouse(&mut tree, PointerKind::Up, 100., place);
         assert_eq!(up, Some(Activate(Id(6))));
-        tree.update(&[disabled(6, 0), row(1, 0)], fresh).unwrap();
+        tree.update(&[disabled(6, 0), row(1, 0)], |_| fresh)
+            .unwrap();
         assert_eq!(tree.selected(), Some(Id(1)));
     }
     let rows: Vec<_> = (0..40).map(|id| row(id, 0)).collect();
@@ -291,7 +292,7 @@ fn updating_rows_keeps_folds_the_selection_a_press_and_the_scroll() {
     press(&mut tree, Named(Up));
     let before = titles(&tree, 280.);
     assert!(!before.contains(&"0".to_owned()));
-    tree.update(&rows, true).unwrap();
+    tree.update(&rows, |_| true).unwrap();
     assert_eq!(titles(&tree, 280.), before);
 }
 

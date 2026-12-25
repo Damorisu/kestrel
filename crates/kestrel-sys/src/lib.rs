@@ -11,6 +11,7 @@ pub mod poll;
 pub mod process;
 pub mod random;
 pub mod signal;
+pub mod terminal;
 #[cfg(test)]
 mod tests;
 pub mod time;

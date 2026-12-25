@@ -1,10 +1,12 @@
-use super::{Event, LOCK, QUEUE, REST, serve, socket, succeed};
+mod terminals;
+
+use super::{Event, Hand, LOCK, QUEUE, REST, serve, socket, succeed};
 use crate::link::{Caller, Happening, Link, Step, Tie, Trouble, Wire};
 use crate::state::private;
 use kestrel_base::id::Id;
 use kestrel_json::{jsonl::Reader, rpc};
 use kestrel_proto::{
-    Call, MAX_REQUEST, Mode, Project, Refusal, Reply, Role, answer, read_request, request,
+    Call, MAX_REQUEST, Mode, Overview, Project, Refusal, Reply, Role, answer, read_request, request,
 };
 use kestrel_sys::lock::LockFile;
 use std::fs;
@@ -61,10 +63,14 @@ impl Place {
     }
 
     fn start_with(&self, judge: fn(Mode) -> Option<Role>) -> Running {
+        self.start_by(judge, Box::new(|_| Err(Refusal::Absent)))
+    }
+
+    fn start_by(&self, judge: fn(Mode) -> Option<Role>, hand: Hand) -> Running {
         let (tell, events) = sync_channel(QUEUE);
         let (home, own) = (self.0.clone(), tell.clone());
         let judge = Arc::new(move |_: &_, mode| judge(mode));
-        let daemon = thread::spawn(move || serve(&home, judge, own, &events));
+        let daemon = thread::spawn(move || serve(&home, judge, hand, own, &events));
         let until = Instant::now() + Duration::from_secs(5);
         while UnixStream::connect(socket(&self.0)).is_err() {
             assert!(!daemon.is_finished() && Instant::now() < until);
@@ -98,7 +104,7 @@ impl Running {
 
 fn list(wire: &mut Wire) -> Vec<Project> {
     match wire.ask(Call::Watch) {
-        Ok(Reply::Overview(projects)) => projects,
+        Ok(Reply::Overview(overview)) => overview.projects,
         other => panic!("{other:?}"),
     }
 }
@@ -552,7 +558,7 @@ fn a_window_follows_the_daemon_as_it_stops_and_starts() {
     let link = Link::start(place.0.clone()).unwrap();
     let joined = [Happening::Tie(Tie::Joining), Happening::Tie(Tie::Joined)];
     assert_eq!([next(&link), next(&link)], joined);
-    assert_eq!(next(&link), Happening::Overview(vec![]));
+    assert_eq!(next(&link), Happening::Overview(Overview::default()));
     let call = Call::Add {
         path: place.folder("a"),
     };
@@ -560,7 +566,7 @@ fn a_window_follows_the_daemon_as_it_stops_and_starts() {
     let Happening::Overview(listed) = next(&link) else {
         panic!();
     };
-    let id = listed[0].id;
+    let id = listed.projects[0].id;
     let added = Happening::Answer(call, Ok(Reply::Added(id)));
     assert_eq!(next(&link), added);
     link.tell(Step::Look);
@@ -578,7 +584,7 @@ fn a_window_follows_the_daemon_as_it_stops_and_starts() {
     link.tell(Step::Ask(call.clone()));
     assert_eq!([next(&link), next(&link)], joined);
     assert_eq!(next(&link), Happening::Overview(listed));
-    assert_eq!(next(&link), Happening::Overview(vec![]));
+    assert_eq!(next(&link), Happening::Overview(Overview::default()));
     assert_eq!(next(&link), Happening::Answer(call, Ok(Reply::Done)));
     running.stop();
 }
@@ -605,12 +611,15 @@ fn a_connection_that_breaks_is_made_again_only_after_it_had_settled() {
     };
     let link = Link::start(place.0.clone()).unwrap();
     let welcome = Reply::Welcome(Role::App);
-    serve(&[welcome.clone(), Reply::Overview(vec![])], 400);
+    serve(
+        &[welcome.clone(), Reply::Overview(Overview::default())],
+        400,
+    );
     serve(&[welcome], 0);
     let joined = [Happening::Tie(Tie::Joining), Happening::Tie(Tie::Joined)];
     let apart = || Happening::Tie(Tie::Apart);
     assert_eq!([next(&link), next(&link)], joined);
-    assert_eq!(next(&link), Happening::Overview(vec![]));
+    assert_eq!(next(&link), Happening::Overview(Overview::default()));
     assert_eq!(next(&link), apart());
     assert_eq!([next(&link), next(&link)], joined);
     assert_eq!([next(&link), next(&link)], [apart(), Happening::Unreached]);

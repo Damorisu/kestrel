@@ -10,6 +10,7 @@ mod notes;
 mod places;
 mod projects;
 mod speed;
+mod terminals;
 
 fn size(w: f64, h: f64) -> Size {
     Size::new(w, h).unwrap()
@@ -45,8 +46,12 @@ fn press(shell: &mut Shell, key: NamedKey, modifiers: Modifiers) {
 }
 
 fn point(shell: &mut Shell, kind: PointerKind, x: f64, y: f64) {
+    point_again(shell, kind, (x, y), 1);
+}
+
+fn point_again(shell: &mut Shell, kind: PointerKind, (x, y): (f64, f64), clicks: u32) {
     let at = Point::new(x, y).unwrap();
-    let event = PointerEvent::new(kind, at, Some(PointerButton::Left), 1);
+    let event = PointerEvent::new(kind, at, Some(PointerButton::Left), clicks);
     send(shell, Event::Pointer(event.unwrap()));
 }
 
@@ -174,7 +179,7 @@ fn tab_visits_each_visible_control_in_order() {
     let regions = areas(&mut shell);
     let mut order = FOCUS_ORDER.to_vec();
     order.retain(|area| regions.shows(*area));
-    assert_eq!(order.len(), FOCUS_ORDER.len() - 3);
+    assert_eq!(order.len(), FOCUS_ORDER.len() - 4);
     let start = order.iter().position(|a| *a == Area::Tree).unwrap() + 1;
     order.rotate_left(start);
     for expected in order {
@@ -294,12 +299,13 @@ fn shortcuts_are_unique_and_unfinished_commands_stay_off() {
         off.map(|b| b.key).collect()
     };
     let nothing_open = [
-        "o", "o", "", "t", "s", "", "", "", "w", "z", "z", "a", "c", "x", "v", "", "e",
+        "o", "o", "", "t", "s", "", "", "", "w", "z", "z", "a", "c", "x", "v", "", "e", "t", "r",
+        "",
     ];
     assert_eq!(off(&shell), nothing_open);
     let mut shell = shell;
     shell.present(View::Edit, &Fixed).unwrap();
-    assert_eq!(off(&shell), ["o", "o", "", "t", "z", "z"]);
+    assert_eq!(off(&shell), ["o", "o", "", "t", "z", "z", "t", "r", ""]);
     let empty = Shell::new(false).unwrap();
     assert!(
         ["n", "d", "p", "f", "3"]

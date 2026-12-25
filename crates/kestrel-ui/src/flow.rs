@@ -81,6 +81,7 @@ struct Card {
     left: Vec<Port>,
     right: Vec<Port>,
     at: (f64, f64),
+    moved: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -164,6 +165,7 @@ impl Card {
             left: Vec::new(),
             right: Vec::new(),
             at: (0.0, 0.0),
+            moved: false,
         })
     }
 
@@ -209,6 +211,7 @@ impl Card {
 
     const fn move_to(&mut self, (x, y): (f64, f64)) {
         self.at = (x.clamp(-FARTHEST, FARTHEST), y.clamp(-FARTHEST, FARTHEST));
+        self.moved = true;
     }
 }
 
@@ -226,6 +229,25 @@ fn place(cards: &mut [Card]) {
         let top = tops.entry(card.column).or_default();
         card.at = (card.column as f64 * (CARD_WIDTH + COLUMN_GAP), *top);
         *top += card.height() + CARD_GAP;
+    }
+}
+
+fn replace(cards: &mut [Card], old: &[Card]) {
+    let known: HashMap<Id, &Card> = old.iter().map(|card| (card.id, card)).collect();
+    let top = old.iter().map(|card| card.at.1).reduce(f64::min);
+    let mut tops: HashMap<usize, f64> = HashMap::new();
+    for card in old.iter().filter(|card| !card.moved) {
+        let top = tops.entry(card.column).or_insert(card.at.1);
+        *top = top.min(card.at.1);
+    }
+    for card in cards {
+        if let Some(old) = known.get(&card.id).filter(|old| old.moved) {
+            (card.at, card.moved) = (old.at, true);
+            continue;
+        }
+        let y = tops.entry(card.column).or_insert(top.unwrap_or_default());
+        card.at = (card.column as f64 * (CARD_WIDTH + COLUMN_GAP), *y);
+        *y += card.height() + CARD_GAP;
     }
 }
 
@@ -348,6 +370,33 @@ impl Flow {
             focused: false,
             grid: Scroll::default(),
         })
+    }
+
+    pub fn update(&mut self, nodes: &[FlowNode], links: &[FlowLink]) -> Result<()> {
+        let mut next = Self::new(nodes, links, self.corner.text(), self.total.text())?;
+        if !self.cards.is_empty() {
+            replace(&mut next.cards, &self.cards);
+        }
+        let moved = |index: usize| {
+            let id = self.cards.get(index)?.id;
+            next.cards.iter().position(|card| card.id == id)
+        };
+        next.sought = self.sought.and_then(moved);
+        next.held = self.held.and_then(|held| match held.card.map(moved) {
+            Some(None) => None,
+            card => Some(Held {
+                card: card.flatten(),
+                ..held
+            }),
+        });
+        let has = |id: Id| next.cards.iter().any(|card| card.id == id);
+        next.picked = self.picked.filter(|pick| match *pick {
+            Pick::Node(id) => has(id),
+            Pick::Pair { from, to } => has(from) && has(to),
+        });
+        (next.pan, next.grid, next.focused) = (self.pan, self.grid, self.focused);
+        *self = next;
+        Ok(())
     }
 
     pub const fn picked(&self) -> Option<Pick> {
@@ -498,7 +547,12 @@ impl Flow {
         })
     }
 
-    fn pointer(&mut self, pointer: PointerEvent, canvas: Rect, table: Rect) -> Result<()> {
+    fn pointer(
+        &mut self,
+        pointer: PointerEvent,
+        canvas: Rect,
+        table: Rect,
+    ) -> Result<Option<Action>> {
         let at = pointer.position();
         match (pointer.kind(), pointer.button()) {
             (PointerKind::Down, Some(PointerButton::Left)) => {
@@ -508,6 +562,7 @@ impl Flow {
                 } else if table.contains(at) {
                     self.picked = self.cell_at(at, table)?;
                 }
+                return Ok(self.opened().filter(|_| pointer.clicks() == 2));
             }
             (PointerKind::Drag, Some(PointerButton::Left)) => self.drag(at, canvas),
             (PointerKind::Up, Some(PointerButton::Left)) | (PointerKind::Cancel, _) => {
@@ -515,7 +570,14 @@ impl Flow {
             }
             _ => {}
         }
-        Ok(())
+        Ok(None)
+    }
+
+    fn opened(&self) -> Option<Action> {
+        match self.picked? {
+            Pick::Node(id) => Some(Action::Activate(id)),
+            Pick::Pair { .. } => None,
+        }
     }
 
     fn grab(&mut self, at: Point, canvas: Rect) {
@@ -607,9 +669,9 @@ impl Flow {
         found.map(|(_, index)| *index)
     }
 
-    fn key(&mut self, key: KeyEvent, canvas: Rect) {
+    fn key(&mut self, key: KeyEvent, canvas: Rect) -> Option<Action> {
         let Key::Named(named) = key.key() else {
-            return;
+            return None;
         };
         let (dx, dy) = match named {
             NamedKey::Left => (-STEP, 0.0),
@@ -618,9 +680,12 @@ impl Flow {
             NamedKey::Down => (0.0, STEP),
             NamedKey::Escape if key.modifiers().is_empty() => {
                 self.picked = None;
-                return;
+                return None;
             }
-            _ => return,
+            NamedKey::Enter if key.modifiers().is_empty() && !key.repeat() => {
+                return self.opened();
+            }
+            _ => return None,
         };
         let target = if key.modifiers() == Modifiers::OPTION {
             self.pan_to(self.offset(canvas), canvas);
@@ -638,6 +703,7 @@ impl Flow {
             self.picked = Some(Pick::Node(card.id));
             self.sought = target;
         }
+        None
     }
 
     fn relates(&self, from: usize, to: usize) -> bool {
@@ -669,8 +735,10 @@ impl Widget for Flow {
     fn event(&mut self, event: &Event, area: Rect, _: &dyn Measure) -> Result<Option<Action>> {
         let (canvas, table) = self.split(area)?;
         match event {
-            Event::Key(key) if key.state() == KeyState::Down => self.key(*key, canvas),
-            Event::Pointer(pointer) => self.pointer(*pointer, canvas, table)?,
+            Event::Key(key) if key.state() == KeyState::Down => {
+                return Ok(self.key(*key, canvas));
+            }
+            Event::Pointer(pointer) => return self.pointer(*pointer, canvas, table),
             Event::Wheel(wheel) => self.wheel(wheel, canvas, table)?,
             Event::Focus(focused) => {
                 self.focused = *focused;
