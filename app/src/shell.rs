@@ -8,6 +8,7 @@ mod paint;
 mod places;
 mod projects;
 mod regions;
+mod spaces;
 mod terminals;
 #[cfg(test)]
 mod tests;
@@ -15,8 +16,9 @@ mod tests;
 use crate::args::View;
 use crate::note::Notes;
 use commands::{
-    DROP_PROJECT, FIND_TAG, GO_BODY, GO_TOOLBAR, OPEN_PALETTE, OPEN_TERMINAL, RUN_COMMAND,
-    SEARCH_NOTES, SHOW_FLOW, SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR,
+    ARCHIVE_SPACE, DROP_PROJECT, FIND_TAG, GO_BODY, GO_TOOLBAR, MAKE_SPACE, OPEN_PALETTE,
+    OPEN_TERMINAL, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SHOW_FLOW, SHOW_TERMINAL, SWITCH_NOTE,
+    TOGGLE_CONTEXT, TOGGLE_SIDEBAR,
 };
 use context::{Context, Goal};
 use find::Finder;
@@ -378,8 +380,13 @@ impl Shell {
             self.show_palette(false, measure)?;
         }
         match command {
-            Binding::OPEN_FOLDER | Binding::OPEN_PROJECT => self.requested = Some(command),
+            Binding::OPEN_FOLDER | Binding::OPEN_PROJECT | Binding::CLONE_INTO => {
+                self.requested = Some(command);
+            }
             DROP_PROJECT => self.drop_project(),
+            MAKE_SPACE => self.ask_branch(measure)?,
+            ARCHIVE_SPACE => self.archive_space(),
+            RESTORE_SPACE => self.ask_archived(measure)?,
             OPEN_TERMINAL => self.start_terminal(None),
             RUN_COMMAND => self.ask_command(measure)?,
             SHOW_TERMINAL => {
@@ -652,10 +659,10 @@ impl Client for Shell {
             return Ok(());
         }
         self.show_palette(false, measure)?;
-        if id == Binding::OPEN_PROJECT {
-            self.open_project(path);
-        } else {
-            self.open_vault(&path)?;
+        match id {
+            Binding::OPEN_PROJECT => self.open_project(path),
+            Binding::CLONE_INTO => self.ask_repository(path, measure)?,
+            _ => self.open_vault(&path)?,
         }
         if let Some(size) = self.size.get() {
             self.arrange(size, measure)?;

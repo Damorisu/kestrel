@@ -1,5 +1,6 @@
 mod door;
 mod ghostty;
+mod git;
 mod log;
 mod mask;
 mod role;
@@ -10,6 +11,7 @@ mod tests;
 
 use crate::state::{ROOT, private};
 use ghostty::{Job, Spot};
+use git::{Found, Git, Work};
 use kestrel_base::id::Id as Key;
 use kestrel_json::rpc::Id;
 use kestrel_proto::{Call, Mode, News, Overview, Refusal, Reply, Role, Status, answer, notice};
@@ -44,6 +46,7 @@ const LOCK: &str = "kestreld.lock";
 const SOCKET: &str = "kestreld.sock";
 const QUEUE: usize = 64;
 const ERRANDS: usize = 8;
+const MAX_WORKING: usize = 4;
 const FAREWELL: Duration = Duration::from_secs(3);
 const HANDOVER: Duration = Duration::from_secs(4);
 const REST: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3 });
@@ -73,6 +76,7 @@ enum Event {
     Joined(u64, Id, Member),
     Called(u64, Id, Result<Call, Refusal>),
     Done(Errand, Result<Option<Spot>, Refusal>),
+    Worked(u64, Id, Result<Found, Refusal>),
     Left(u64),
     Turned(Refusal),
     Stop,
@@ -82,6 +86,9 @@ struct Daemon {
     store: Store,
     terminals: Terminals,
     errands: SyncSender<Errand>,
+    git: Git,
+    tell: SyncSender<Event>,
+    working: usize,
     log: Log,
     started: u64,
     looked: Instant,
@@ -165,11 +172,14 @@ fn serve(
     let listener = UnixListener::bind(&path).map_err(|_| "cannot open its socket")?;
     set_permissions(&path, Permissions::from_mode(0o600)).map_err(|_| "cannot open its socket")?;
     let errands = employ(hand, tell.clone()).map_err(|_| "cannot start a thread")?;
-    door::open(listener, judge, tell).map_err(|_| "cannot start a thread")?;
+    door::open(listener, judge, tell.clone()).map_err(|_| "cannot start a thread")?;
     let mut daemon = Daemon {
         store: Store::open(home, state),
         terminals: Terminals::open(own),
         errands,
+        git: Git::new(home),
+        tell,
+        working: 0,
         log,
         started: now(),
         looked: Instant::now(),
@@ -187,7 +197,8 @@ fn serve(
 impl Daemon {
     fn serve(&mut self, events: &Receiver<Event>) {
         loop {
-            let alone = self.members.is_empty() && !self.terminals.is_opening();
+            let busy = self.terminals.is_opening() || self.working > 0;
+            let alone = self.members.is_empty() && !busy;
             let rest = match alone {
                 true => REST,
                 false if self.terminals.is_live() => PACE,
@@ -228,6 +239,7 @@ impl Daemon {
                 }
             }
             Event::Done(errand, result) => self.done(errand, result),
+            Event::Worked(from, key, result) => self.worked(from, key, result),
             Event::Left(id) => self.leave(id),
             Event::Turned(refusal) => self.log.note(format_args!("turned away: {refusal}")),
             Event::Stop => return true,
@@ -266,7 +278,44 @@ impl Daemon {
         sent.map_err(|_| Refusal::Full)
     }
 
+    fn work(&mut self, from: u64, key: &Id, work: Work) -> Result<(), Refusal> {
+        if self.working >= MAX_WORKING {
+            return Err(Refusal::Full);
+        }
+        let (git, tell, key) = (self.git.clone(), self.tell.clone(), key.clone());
+        let builder = thread::Builder::new().name("git".to_owned());
+        let started = builder.spawn(move || {
+            let result = git.perform(work);
+            let _ = tell.send(Event::Worked(from, key, result));
+        });
+        started.map_err(|_| Refusal::Failed)?;
+        self.working += 1;
+        Ok(())
+    }
+
+    fn worked(&mut self, from: u64, key: Id, result: Result<Found, Refusal>) {
+        self.working -= 1;
+        let result = result.and_then(|found| match found {
+            Found::Branches(project, branches) => {
+                let unopened = self.store.unopened(project, branches)?;
+                Ok(Reply::Branches(unopened))
+            }
+            Found::Space {
+                project,
+                name,
+                path,
+            } => self.store.join(project, &name, &path).map(Reply::Added),
+            Found::Project(path) => self.store.add(&path).map(Reply::Added),
+        });
+        if let Err(refusal) = &result {
+            self.log.note(format_args!("git: {refusal}"));
+        }
+        self.publish();
+        self.send(from, answer(Some(key), &result).into());
+    }
+
     fn close(&mut self, events: &Receiver<Event>) {
+        self.git.halt();
         let until = Instant::now() + FAREWELL;
         let farewell: Arc<str> = notice(&News::Stopping).into();
         let mut waiting: Vec<u64> = self.members.keys().copied().collect();
@@ -274,9 +323,10 @@ impl Daemon {
             self.send(*id, farewell.clone());
         }
         self.members.clear();
-        while !waiting.is_empty() {
+        while !waiting.is_empty() || self.working > 0 {
             match events.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok(Event::Left(id)) => waiting.retain(|each| *each != id),
+                Ok(Event::Worked(..)) => self.working -= 1,
                 Ok(_) => {}
                 Err(_) => return,
             }
@@ -362,6 +412,30 @@ impl Daemon {
                 self.store.remove(id)?;
                 let store = &self.store;
                 self.terminals.keep(|space| store.space(space).is_some());
+                Reply::Done
+            }
+            Call::Clone { repository, path } => {
+                self.store.room(None)?;
+                let work = Work::Clone { repository, path };
+                return self.work(from, key, work).map(|()| None);
+            }
+            Call::Branches { project } => {
+                let folder = self.store.folder(project)?;
+                let work = Work::List { project, folder };
+                return self.work(from, key, work).map(|()| None);
+            }
+            Call::Make { project, source } => {
+                let folder = self.store.folder(project)?;
+                self.store.room(Some(project))?;
+                let work = Work::Make {
+                    project,
+                    folder,
+                    source,
+                };
+                return self.work(from, key, work).map(|()| None);
+            }
+            Call::Archive { id, archived } => {
+                self.store.archive(id, archived)?;
                 Reply::Done
             }
             Call::Open { space, command } => {

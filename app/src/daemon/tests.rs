@@ -1,3 +1,4 @@
+mod spaces;
 mod terminals;
 
 use super::{Event, Hand, LOCK, QUEUE, REST, serve, socket, succeed};

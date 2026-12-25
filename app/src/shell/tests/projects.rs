@@ -66,11 +66,12 @@ pub(super) fn project(name: &str, branch: Option<&str>) -> Project {
             path: format!("/{name}"),
             branch: branch.map(str::to_owned),
             missing: false,
+            archived: false,
         }],
     }
 }
 
-fn overview(projects: &[Project]) -> Happening {
+pub(super) fn overview(projects: &[Project]) -> Happening {
     Happening::Overview(Overview {
         projects: projects.to_vec(),
         terminals: Vec::new(),

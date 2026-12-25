@@ -6,7 +6,7 @@ use kestrel_proto::*;
 
 const ID: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Y";
 const OTHER: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Z";
-const CALLS: [&str; 12] = [
+const CALLS: [&str; 18] = [
     r#""hello","params":{"mode":"window"}"#,
     r#""status""#,
     r#""stop""#,
@@ -15,6 +15,12 @@ const CALLS: [&str; 12] = [
     r#""project.add","params":{"path":"/a b"}"#,
     r#""project.rename","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","name":"새 이름"}"#,
     r#""project.remove","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""project.clone","params":{"repository":"https://github.com/o/r.git","path":"/a b"}"#,
+    r#""space.branches","params":{"project":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""space.make","params":{"project":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","new":"feat/새것"}"#,
+    r#""space.make","params":{"project":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","branch":"main"}"#,
+    r#""space.make","params":{"project":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","pull":12}"#,
+    r#""space.archive","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","archived":true}"#,
     r#""terminal.open","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","command":"echo \"가\""}"#,
     r#""terminal.show","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
     r#""terminal.begin","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
@@ -36,6 +42,7 @@ fn projects() -> Vec<Project> {
         path: "/작업/a \"b\"".into(),
         branch: branch.map(str::to_owned),
         missing,
+        archived: false,
     };
     vec![
         Project {
@@ -48,7 +55,10 @@ fn projects() -> Vec<Project> {
             name: "x".repeat(100),
             spaces: vec![
                 space(Id::new().unwrap(), None, true),
-                space(Id::new().unwrap(), None, false),
+                Space {
+                    archived: true,
+                    ..space(Id::new().unwrap(), None, false)
+                },
             ],
         },
     ]
@@ -98,7 +108,7 @@ fn every_request_survives_the_wire() {
     let mut names: Vec<_> = calls.iter().map(Call::method).collect();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), CALLS.len());
+    assert_eq!(names.len(), CALLS.len() - 2);
     for call in calls {
         let line = request(key(3), &call);
         assert!(line.ends_with('\n') && line.lines().count() == 1);
@@ -127,7 +137,17 @@ fn every_result_survives_the_wire() {
         folder: "/작업/a \"b\"".into(),
         command: command.map(str::to_owned),
     };
+    let branches = Call::Branches { project: id(ID) };
+    let clone = read_call(CALLS[8]).unwrap();
+    let make = read_call(CALLS[12]).unwrap();
+    let archive = read_call(CALLS[13]).unwrap();
+    let many = (0..MAX_BRANCHES).map(|n| format!("feat/{n}")).collect();
     for (call, reply) in [
+        (&branches, Reply::Branches(Vec::new())),
+        (&branches, Reply::Branches(many)),
+        (&clone, Reply::Added(id(OTHER))),
+        (&make, Reply::Added(id(OTHER))),
+        (&archive, Reply::Done),
         (&open, Reply::Added(id(OTHER))),
         (&begin, begun(None)),
         (&begin, begun(Some("echo 'a'"))),
@@ -166,6 +186,13 @@ fn every_refusal_and_notice_survives_the_wire() {
         Refusal::Barred,
         Refusal::Disabled,
         Refusal::Unopened,
+        Refusal::Exists,
+        Refusal::Unversioned,
+        Refusal::Unsafe,
+        Refusal::Offline,
+        Refusal::Unseen,
+        Refusal::Gitless,
+        Refusal::Failed,
         Refusal::Unknown,
         Refusal::Invalid,
     ] {
@@ -179,7 +206,7 @@ fn every_refusal_and_notice_survives_the_wire() {
     assert!(told.iter().all(|text| !text.is_empty()));
     told.sort_unstable();
     told.dedup();
-    assert_eq!(told.len(), 13);
+    assert_eq!(told.len(), 20);
     for news in [News::Overview(overview()), News::Stopping] {
         let read = read_incoming(notice(&news).as_bytes());
         assert_eq!(read, Some(Incoming::News(news)));
@@ -203,6 +230,11 @@ fn wrong_members_are_refused_and_extra_ones_ignored() {
         format!(r#""terminal.open","params":{{"space":"{ID}","command":{command}}}"#)
     };
     let finish = |code: &str| format!(r#""terminal.finish","params":{{"id":"{ID}"{code}}}"#);
+    let make = |rest: &str| format!(r#""space.make","params":{{"project":"{ID}"{rest}}}"#);
+    let archive = |rest: &str| format!(r#""space.archive","params":{{"id":"{ID}"{rest}}}"#);
+    let clone = |repository: &str| {
+        format!(r#""project.clone","params":{{"repository":"{repository}","path":"/a"}}"#)
+    };
     for rest in [
         r#""terminal.open","params":{}"#,
         r#""terminal.show","params":{"id":"a"}"#,
@@ -217,6 +249,23 @@ fn wrong_members_are_refused_and_extra_ones_ignored() {
         &finish(r#","code":256"#),
         &finish(r#","code":-1"#),
         &finish(r#","code":"0""#),
+        &make(""),
+        &make(r#","new":"a","branch":"b""#),
+        &make(r#","new":"a","pull":1"#),
+        &make(r#","new":1"#),
+        &make(r#","new":"-b""#),
+        &make(r#","new":" a""#),
+        &make(r#","branch":"--force""#),
+        &make(r#","branch":"a b""#),
+        &make(r#","pull":0"#),
+        &make(r#","pull":4294967296"#),
+        &make(r#","pull":"1""#),
+        &clone("https://github.com/o/r"),
+        &clone("https://example.com/o/r.git"),
+        &clone("ext::sh -c id"),
+        &clone("--upload-pack=id"),
+        &archive(""),
+        &archive(r#","archived":1"#),
         r#""hello""#,
         r#""hello","params":{"mode":1}"#,
         r#""hello","params":{"mode":"Window"}"#,
@@ -313,6 +362,89 @@ fn a_list_that_breaks_a_limit_is_refused() {
 }
 
 #[test]
+fn a_branch_name_is_one_that_git_takes() {
+    let long = "a".repeat(255);
+    for name in ["a", "feat/새것", "v1.2", "a@b", "#1", "a-b_c", &long] {
+        assert_eq!(clean_branch(&format!(" {name}\t")), Some(name));
+    }
+    let long = "a".repeat(256);
+    for name in [
+        "",
+        " ",
+        "@",
+        "HEAD",
+        "-a",
+        "--force",
+        "a b",
+        "a..b",
+        "a~1",
+        "a^",
+        "a:b",
+        "a?",
+        "a*",
+        "a[b",
+        "a\\b",
+        "a@{1",
+        "/a",
+        "a/",
+        "a//b",
+        ".a",
+        "a/.b",
+        "a.",
+        "a.lock",
+        "a.lock/b",
+        "a\nb",
+        "a\u{202e}b",
+        &long,
+    ] {
+        assert_eq!(clean_branch(name), None, "{name:?}");
+    }
+}
+
+#[test]
+fn only_github_repositories_are_taken() {
+    for (address, clean) in [
+        ("o/r", "https://github.com/o/r.git"),
+        (" o-1/r_2.x.git ", "https://github.com/o-1/r_2.x.git"),
+        ("https://github.com/o/r/", "https://github.com/o/r.git"),
+        ("https://github.com/o/r.git", "https://github.com/o/r.git"),
+        ("git@github.com:o/r", "git@github.com:o/r.git"),
+    ] {
+        assert_eq!(clean_repository(address).as_deref(), Some(clean));
+        assert_eq!(clean_repository(clean).as_deref(), Some(clean));
+    }
+    assert_eq!(repository_name("https://github.com/o/r_2.x.git"), "r_2.x");
+    assert_eq!(repository_name("git@github.com:o/r.git"), "r");
+    for address in [
+        "",
+        "o",
+        "o/",
+        "/r",
+        "o/r/x",
+        "o/..",
+        "o/.",
+        "o/.git",
+        "-o/r",
+        "o/-r",
+        "o/r s",
+        "o/가",
+        "http://github.com/o/r",
+        "https://example.com/o/r",
+        "https://github.com.evil/o/r",
+        "https://git@github.com/o/r",
+        "git@example.com:o/r",
+        "ssh://git@github.com/o/r",
+        "file:///o/r",
+        "ext::sh -c id",
+        "../r",
+        "o/r#main",
+        "o/r?x",
+    ] {
+        assert_eq!(clean_repository(address), None, "{address:?}");
+    }
+}
+
+#[test]
 fn a_terminal_tells_how_far_it_has_come() {
     use Stage::*;
     let stages: Vec<_> = terminals().iter().map(Terminal::stage).collect();
@@ -354,6 +486,7 @@ fn the_longest_list_fits_in_one_line() {
         path: format!("/{}", "\"".repeat(1_023)),
         branch: Some("\\".repeat(255)),
         missing: true,
+        archived: true,
     };
     let project = || Project {
         id: Id::new().unwrap(),

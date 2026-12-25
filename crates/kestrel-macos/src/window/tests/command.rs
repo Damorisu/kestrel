@@ -323,6 +323,7 @@ impl Client for NoteClient {
             binding(Binding::PASTE, "편집", "붙여넣기", "v"),
             binding(Binding::OPEN_FOLDER, "파일", "볼트 열기", "o"),
             binding(Binding::OPEN_PROJECT, "파일", "프로젝트 열기", "p"),
+            binding(Binding::CLONE_INTO, "파일", "저장소 복제", "l"),
             binding(RUN, "보기", "실행", "k"),
         ]
     }
@@ -368,10 +369,10 @@ impl Client for NoteClient {
     }
 
     fn folder(&mut self, id: u16, path: PathBuf, _: &dyn Measure) -> Result<()> {
-        let what = if id == Binding::OPEN_PROJECT {
-            "project"
-        } else {
-            "folder"
+        let what = match id {
+            Binding::OPEN_PROJECT => "project",
+            Binding::CLONE_INTO => "clone",
+            _ => "folder",
         };
         self.record(format!("{what}:{}", path.display()));
         if self.fail_folder {
@@ -644,7 +645,11 @@ fn each_kind_of_folder_is_asked_for_by_its_own_name() {
     let asked = Rc::clone(&log);
     let host = FakeHost::new(move |m, c| {
         c.launched(m);
-        for id in [Binding::OPEN_PROJECT, Binding::OPEN_FOLDER] {
+        for id in [
+            Binding::OPEN_PROJECT,
+            Binding::OPEN_FOLDER,
+            Binding::CLONE_INTO,
+        ] {
             let asked = Rc::clone(&asked);
             c.host.0.borrow_mut().folder_hook = Some(Box::new(move |_, prompt, _| {
                 asked.borrow_mut().push(prompt.to_owned());
@@ -672,6 +677,8 @@ fn each_kind_of_folder_is_asked_for_by_its_own_name() {
             "project:/tmp/a",
             "볼트 열기",
             "folder:/tmp/a",
+            "여기에 복제",
+            "clone:/tmp/a",
             "closing",
             "drop"
         ]

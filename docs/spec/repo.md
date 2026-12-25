@@ -105,7 +105,7 @@
   - `aws-key`: `AKIA`·`ASIA` 뒤 대문자·숫자 16자 이상.
   - `api-key`: `sk-ant-`·`sk-proj-` 뒤 `[A-Za-z0-9_-]` 20자 이상, `sk-` 뒤 영숫자 32자 이상, `AIza` 뒤 `[A-Za-z0-9_-]` 35자 이상, `xoxb-`·`xoxp-`·`xoxa-`·`xoxr-`·`xoxs-` 뒤 `[A-Za-z0-9-]` 10자 이상.
   - `jwt`: `eyJ`로 시작하는 base64url(`[A-Za-z0-9_-]`) 10자 이상 조각이 `.`으로 세 개 이어진 것.
-  - `email`: `@` 앞의 로컬 부분(`[A-Za-z0-9._%+-]`, 처음 영숫자부터)과 `@` 뒤의 도메인(`[A-Za-z0-9.-]`, 끝의 `.`·`-`는 뺀다). 도메인이 빈 이름 없이 점으로 나뉜 이름 둘 이상이고 마지막 이름이 영문자 2자 이상일 때 주소로 본다. 허용(대소문자 무시): 도메인이 `example.com`·`example.org`·`example.net`이나 그 하위 도메인이거나 `.example`·`.invalid`·`.test`·`.localhost`로 끝나는 것, 도메인이 `users.noreply.github.com`인 것, 로컬 부분이 `noreply`·`no-reply`인 것.
+  - `email`: `@` 앞의 로컬 부분(`[A-Za-z0-9._%+-]`, 처음 영숫자부터)과 `@` 뒤의 도메인(`[A-Za-z0-9.-]`, 끝의 `.`·`-`는 뺀다). 도메인이 빈 이름 없이 점으로 나뉜 이름 둘 이상이고 마지막 이름이 영문자 2자 이상일 때 주소로 본다. 허용(대소문자 무시): 도메인이 `example.com`·`example.org`·`example.net`이나 그 하위 도메인이거나 `.example`·`.invalid`·`.test`·`.localhost`로 끝나는 것, 도메인이 `users.noreply.github.com`인 것, 로컬 부분이 `noreply`·`no-reply`인 것, GitHub의 SSH 주소인 `git@github.com`.
   - `home-path`: `/Users/<이름>`·`/home/<이름>`. APFS는 대소문자를 가리지 않으므로 `Users`·`home`의 대소문자를 무시하고, 이름 뒤의 `/`는 없어도 잡는다. 이름은 `[A-Za-z0-9._-]` 1자 이상이다. 이름이 `Shared`·`runner`·`user`·`me`·`example`(대소문자 무시)이거나, 이름 자리가 `<`·`$`처럼 이름 글자가 아닌 것으로 시작하면 허용한다.
   - `machine-path`: `/var/folders/<두 글자>/`(대소문자 무시, 두 글자는 `[A-Za-z0-9._-]`)로 시작하는 임시 경로.
 - 앞 경계: 토큰·키(`github-token`·`aws-key`·`api-key`·`jwt`)는 앞 글자가 영숫자·`_`·`-`가 아닐 때만 잡는다.

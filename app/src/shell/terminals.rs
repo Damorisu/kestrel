@@ -6,7 +6,7 @@ use crate::daemon::{HIDDEN, mask};
 use crate::note::shorten;
 use kestrel_base::id::Id as Key;
 use kestrel_base::time::DateTime;
-use kestrel_proto::{Call, Project, Space, Stage, Terminal, clean_command};
+use kestrel_proto::{Call, Space, Stage, Terminal, clean_command};
 use kestrel_ui::{Id, Measure, Result, Role, Row};
 
 const MAX_RECENT: usize = 20;
@@ -57,12 +57,9 @@ fn title(terminal: &Terminal) -> String {
     format!("터미널 {}", terminal.number)
 }
 
-fn space_part(project: &Project, space: &Space, id: Id) -> Part {
-    let title = match project.spaces.as_slice() {
-        [_] => &project.name,
-        _ => &space.name,
-    };
-    let branch = space.branch.iter().map(|branch| format!(" · {branch}"));
+fn space_part(title: &str, space: &Space, id: Id) -> Part {
+    let branch = space.branch.iter().filter(|branch| *branch != title);
+    let branch = branch.map(|branch| format!(" · {branch}"));
     let (state, tone) = if space.missing {
         ("열 수 없음", Role::Danger)
     } else {
@@ -111,12 +108,16 @@ fn records(terminal: &Terminal, (space, id): (Id, Id)) -> impl Iterator<Item = (
 }
 
 pub(super) fn log(
-    project: &Project,
+    project: &str,
+    spaces: &[&Space],
     terminals: &[&Terminal],
     id: impl Fn(Key) -> Option<Id>,
 ) -> Log {
-    let spaces = project.spaces.iter();
-    let spaces = spaces.filter_map(|space| Some(space_part(project, space, id(space.id)?)));
+    let alone = spaces.len() == 1;
+    let spaces = spaces.iter().filter_map(|space| {
+        let title = if alone { project } else { &space.name };
+        Some(space_part(title, space, id(space.id)?))
+    });
     let parts = terminals.iter().filter_map(|terminal| {
         let (state, tone) = state(terminal);
         Some(Part {
