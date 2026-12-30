@@ -30,6 +30,7 @@ unsafe extern "C-unwind" {
         z: i32,
     ) -> Raw;
     fn CGEventCreateMouseEvent(source: Raw, kind: u32, position: Point, button: u32) -> Raw;
+    fn CGEventCreateKeyboardEvent(source: Raw, code: u16, down: bool) -> Raw;
     fn CGEventSetLocation(event: Raw, position: Point);
     fn CGEventSetFlags(event: Raw, flags: u64);
     fn CGEventSetIntegerValueField(event: Raw, field: u32, value: i64);
@@ -270,6 +271,10 @@ const CONTENT: Size = Size {
 const AT: Point = Point { x: 10., y: 20. };
 const SHIFT: usize = 1 << 17;
 const SCROLL_PHASE: u32 = 99;
+const SOURCE_PROCESS: u32 = 41;
+const AUTOREPEAT: u32 = 8;
+const LETTER: u16 = 0;
+const RETURN: u16 = 36;
 const MOMENTUM_PHASE: u32 = 123;
 const ZERO: Range16 = Range16 {
     location: 0,
@@ -292,20 +297,29 @@ struct Probe {
     events: RefCell<Vec<NativeEvent>>,
     requests: RefCell<Vec<InputRequest>>,
     route: Cell<Disposition>,
+    by_hand: Cell<bool>,
+    nested: Cell<Raw>,
     state: RefCell<usize>,
     reply: Cell<Option<InputReply>>,
 }
 impl View for Probe {
     fn draw(&self, _: &Main, _: &mut Canvas<'_>, _: Rect) {}
     fn changed(&self, _: &Main, _: Size, _: f64, _: bool) {}
-    fn event(&self, _: &Main, event: NativeEvent) -> Disposition {
+    fn event(&self, _: &Main, event: NativeEvent, by_hand: bool) -> Disposition {
         *self.state.borrow_mut() += 1;
+        self.by_hand.set(by_hand);
         self.events.borrow_mut().push(event);
         self.route.get()
     }
     fn input(&self, _: &Main, r: InputRequest) -> Result<InputReply> {
         *self.state.borrow_mut() += 1;
         self.requests.borrow_mut().push(r.clone());
+        if matches!(r, InputRequest::Command { .. }) {
+            let nested = self.nested.replace(null_mut());
+            if !nested.is_null() {
+                send_ptr(nested, c"doCommandBySelector:", selector(c"insertNewline:"));
+            }
+        }
         if let Some(reply) = self.reply.take() {
             return Ok(reply);
         }
@@ -474,7 +488,9 @@ fn selector_limit(view: Raw, p: &Probe) {
             std::ffi::CString::new("a".repeat(len)).unwrap_or_else(|_| std::process::abort());
         send_ptr(view, c"doCommandBySelector:", selector(&name));
     }
-    assert!(*p.requests.borrow() == vec![InputRequest::Command("a".repeat(256))]);
+    let name = "a".repeat(256);
+    let by_hand = false;
+    assert!(*p.requests.borrow() == vec![InputRequest::Command { name, by_hand }]);
 }
 fn round_trip(w: &Window, m: &Main) -> Result<()> {
     let r = Rect {
@@ -544,6 +560,20 @@ fn synthetic_events(view: Raw, p: &Probe) {
         };
         assert!(copied(name, mouse(kind)) == Some(expected));
     }
+    for (name, kind, process, by_hand) in [
+        (c"mouseDown:", 1, 0, true),
+        (c"mouseUp:", 2, 0, true),
+        (c"mouseDown:", 1, 1, false),
+        (c"mouseUp:", 2, 4321, false),
+        (c"mouseDragged:", 6, 0, false),
+        (c"rightMouseDown:", 3, 0, false),
+    ] {
+        let source = unsafe { CGEventCreateMouseEvent(null_mut(), kind, AT, 0) };
+        assert!(!source.is_null());
+        unsafe { CGEventSetIntegerValueField(source, SOURCE_PROCESS, process) };
+        assert!(copied(name, from_graphics(source)).is_some());
+        assert_eq!(p.by_hand.replace(!by_hand), by_hand, "{name:?} {process}");
+    }
     let other = from_graphics(unsafe { CGEventCreateMouseEvent(null_mut(), 25, AT, 3) });
     assert!(matches!(
         copied(c"otherMouseDown:", other),
@@ -592,6 +622,31 @@ fn reentrant_interpret(view: Raw, p: &Probe) {
     assert!(*p.state.borrow() > before + 1);
     assert!(!p.requests.borrow().is_empty());
 }
+fn interpreted_return(view: Raw, p: &Probe) {
+    let commands = |code: u16, process: i64, held: bool, nested: Raw| {
+        let source = unsafe { CGEventCreateKeyboardEvent(null_mut(), code, true) };
+        assert!(!source.is_null());
+        for (field, value) in [(SOURCE_PROCESS, process), (AUTOREPEAT, i64::from(held))] {
+            unsafe { CGEventSetIntegerValueField(source, field, value) };
+        }
+        p.requests.borrow_mut().clear();
+        p.nested.set(nested);
+        send_ptr(view, c"keyDown:", from_graphics(source));
+        send_ptr(view, c"doCommandBySelector:", selector(c"insertNewline:"));
+        let sent = p.requests.borrow();
+        let commands = sent.iter().filter_map(|request| match request {
+            InputRequest::Command { by_hand, .. } => Some(*by_hand),
+            _ => None,
+        });
+        commands.collect::<Vec<_>>()
+    };
+    action(get(view, c"inputContext"), c"activate");
+    assert_eq!(commands(RETURN, 0, false, null_mut()), [true, false]);
+    assert_eq!(commands(RETURN, 0, true, null_mut()), [false, false]);
+    assert_eq!(commands(RETURN, 4321, false, null_mut()), [false, false]);
+    assert_eq!(commands(RETURN, 0, false, view), [true, false, false]);
+    assert_eq!(commands(LETTER, 0, false, null_mut()), [false]);
+}
 fn key_window_changes(window: Raw, p: &Probe) {
     p.events.borrow_mut().clear();
     action(window, c"becomeKeyWindow");
@@ -621,6 +676,8 @@ fn main() -> Result<()> {
             events: RefCell::new(vec![]),
             requests: RefCell::new(vec![]),
             route: Cell::new(Disposition::Consume),
+            by_hand: Cell::new(false),
+            nested: Cell::new(null_mut()),
             state: RefCell::new(0),
             reply: Cell::new(None),
         });
@@ -648,6 +705,7 @@ fn main() -> Result<()> {
         round_trip(&w, &m)?;
         synthetic_events(view, &p);
         reentrant_interpret(view, &p);
+        interpreted_return(view, &p);
         key_window_changes(window, &p);
         move_and_close(window, view);
         Ok(())

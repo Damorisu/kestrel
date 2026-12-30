@@ -1,6 +1,10 @@
 use super::{Application, Handler, get, main_thread, object_arg, query, required, set, state};
 use crate::apple::{
-    CfString, Id, Main, Owned, Raw, input::integer, message::*, pool, queue::callback,
+    CfString, Id, Main, Owned, Raw,
+    input::{integer, take_press},
+    message::*,
+    pool,
+    queue::callback,
 };
 use crate::{Error, Result};
 use std::{collections::HashSet, ffi::CStr, marker::PhantomData, mem::transmute, ptr};
@@ -65,7 +69,8 @@ fn check(items: &[MenuItem<'_>]) -> Result<()> {
         let key = match item.key.as_bytes() {
             [] => true,
             [key] => {
-                (key.is_ascii_lowercase() || key.is_ascii_digit()) && item.modifiers & COMMAND != 0
+                let known = matches!(key, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'\r');
+                known && item.modifiers & COMMAND != 0
             }
             _ => false,
         };
@@ -157,8 +162,9 @@ fn numbered(this: Id, sender: Raw) -> Option<(Handler, u16)> {
 pub(super) extern "C" fn command(this: Id, _: Id, sender: Raw) {
     callback(|| {
         let main = main_thread();
+        let by_hand = take_press();
         if let Some((handler, number)) = numbered(this, sender) {
-            handler.command(&main, number)
+            handler.command(&main, number, by_hand)
         }
     })
 }

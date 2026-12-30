@@ -230,6 +230,9 @@ impl<T> Pending<T> {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+    pub fn into_values(self) -> impl Iterator<Item = T> {
+        self.entries.into_values()
+    }
 }
 
 #[cfg(test)]

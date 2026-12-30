@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{Error, Result};
 use std::{
+    cell::Cell,
     ffi::{CStr, c_char},
     marker::PhantomData,
     mem::transmute,
@@ -30,6 +31,7 @@ pub(super) const OTHER_MOUSE_UP: usize = 26;
 pub(super) const OTHER_MOUSE_DRAGGED: usize = 27;
 
 const LIMIT: usize = 64 * 1024;
+const SOURCE_PROCESS: u32 = 41;
 const MISSING: Range16 = Range16 {
     location: NS_NOT_FOUND,
     length: 0,
@@ -84,7 +86,10 @@ pub enum InputRequest {
         text: String,
         replacement: Range16,
     },
-    Command(String),
+    Command {
+        name: String,
+        by_hand: bool,
+    },
     SetMarked {
         text: String,
         selected: Range16,
@@ -110,6 +115,14 @@ pub enum InputReply {
     CharacterIndex(usize),
 }
 
+thread_local! {
+    static PRESSED: Cell<bool> = const { Cell::new(false) };
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventGetIntegerValueField(event: Raw, field: u32) -> i64;
+}
 unsafe extern "C-unwind" {
     fn objc_autorelease(object: Id) -> Id;
     fn sel_getName(sel: Id) -> *const c_char;
@@ -228,7 +241,7 @@ fn focus(this: Id, active: bool) {
         let main = main_thread();
         let _owner = Borrowed::<Content>(this, PhantomData).retain();
         if let Some(view) = content(this, &main) {
-            view.event(&main, NativeEvent::Focus(active));
+            view.event(&main, NativeEvent::Focus(active), false);
         }
     })
 }
@@ -245,6 +258,30 @@ pub(super) extern "C" fn moved(this: Id, _: Id, _: Raw) {
     })
 }
 
+fn while_pressed<R>(by_hand: bool, answer: impl FnOnce() -> R) -> R {
+    PRESSED.set(by_hand);
+    let answered = answer();
+    PRESSED.set(false);
+    answered
+}
+pub(super) fn take_press() -> bool {
+    PRESSED.take()
+}
+fn is_by_hand(event: Id, kind: usize) -> bool {
+    let pressed = match kind {
+        KEY_DOWN => !boolean(event, c"isARepeat"),
+        LEFT_MOUSE_DOWN | LEFT_MOUSE_UP => true,
+        _ => false,
+    };
+    let source = Id::new(if pressed {
+        get(event, c"CGEvent")
+    } else {
+        ptr::null_mut()
+    });
+    let process =
+        |source: Id| unsafe { CGEventGetIntegerValueField(source.as_ptr(), SOURCE_PROCESS) };
+    source.map(process) == Some(0)
+}
 fn plain(raw: Raw) -> Result<String> {
     let mut object = required(raw)?;
     if query(object, c"isKindOfClass:", class(c"NSAttributedString")?) {
@@ -311,17 +348,18 @@ pub(super) extern "C" fn event(this: Id, sel: Id, raw: Raw) {
         let Some(e) = Id::new(raw) else { return };
         let _owner = Borrowed::<Content>(this, PhantomData).retain();
         let kind = unsigned(e, c"type");
+        let by_hand = is_by_hand(e, kind);
         if let Some(view) = content(this, &main) {
             match copy_event(this, e, kind) {
                 Err(_) => return,
-                Ok(Some(value)) => match view.event(&main, value) {
+                Ok(Some(value)) => match view.event(&main, value, by_hand) {
                     Disposition::Consume => return,
                     Disposition::Interpret if kind == KEY_DOWN && sel == selector(c"keyDown:") => {
                         if let Ok(array) = class(c"NSArray")
                             .and_then(|cls| required(object_arg(cls, c"arrayWithObject:", e)))
                         {
-                            set(this, c"interpretKeyEvents:", array.as_ptr());
-                            return;
+                            let interpret = || set(this, c"interpretKeyEvents:", array.as_ptr());
+                            return while_pressed(by_hand, interpret);
                         }
                     }
                     _ => {}
@@ -332,6 +370,20 @@ pub(super) extern "C" fn event(this: Id, sel: Id, raw: Raw) {
         type Send = unsafe extern "C-unwind" fn(*mut Super, Id, Id);
         let send = unsafe { transmute::<Dispatch, Send>(objc_msgSendSuper) };
         unsafe { send(&mut parent(this), sel, e) }
+    })
+}
+
+pub(super) extern "C" fn equivalent(_: Id, _: Id, raw: Raw) -> bool {
+    callback(|| {
+        let _main = main_thread();
+        let app = class(c"NSApplication").map(|cls| get(cls, c"sharedApplication"));
+        let app = app.ok().and_then(Id::new);
+        let menu = app.and_then(|app| Id::new(get(app, c"mainMenu")));
+        let Some((menu, e)) = menu.zip(Id::new(raw)) else {
+            return false;
+        };
+        let by_hand = is_by_hand(e, unsigned(e, c"type"));
+        while_pressed(by_hand, || query(menu, c"performKeyEquivalent:", e))
     })
 }
 
@@ -367,6 +419,7 @@ pub(super) extern "C" fn mark(this: Id, _: Id, text: Raw, selected: Range16, rep
 }
 pub(super) extern "C" fn command(this: Id, _: Id, sel: Raw) {
     callback(|| {
+        let by_hand = take_press();
         request(this, || {
             let name = unsafe { sel_getName(required(sel)?) };
             if name.is_null() {
@@ -377,7 +430,10 @@ pub(super) extern "C" fn command(this: Id, _: Id, sel: Raw) {
                 return Err(Error::Limit("selector"));
             }
             let name = std::str::from_utf8(bytes).map_err(|_| Error::Invalid("selector"))?;
-            Ok(InputRequest::Command(name.to_owned()))
+            Ok(InputRequest::Command {
+                name: name.to_owned(),
+                by_hand,
+            })
         });
     })
 }

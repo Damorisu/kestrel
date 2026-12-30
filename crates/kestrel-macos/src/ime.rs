@@ -158,7 +158,7 @@ impl Ime {
                 };
                 Reply::CharacterIndex(index)
             }
-            Request::Command(name) => {
+            Request::Command { name, .. } => {
                 event = command(&name, editor.marked())?;
                 Reply::None
             }
@@ -308,6 +308,11 @@ mod tests {
             replacement: MISSING,
         }
     }
+    fn pressed(name: &str) -> Request {
+        let name = name.to_owned();
+        let by_hand = true;
+        Request::Command { name, by_hand }
+    }
     fn range(location: usize, length: usize) -> Range16 {
         Range16 { location, length }
     }
@@ -334,12 +339,7 @@ mod tests {
         assert_eq!(s.text(), "𐐀한");
         assert!(s.marked().is_none());
         assert_eq!(
-            Ime::handle(
-                &snapshot(&s)?,
-                Request::Command("insertNewline:".into()),
-                &Fixed
-            )?
-            .1,
+            Ime::handle(&snapshot(&s)?, pressed("insertNewline:"), &Fixed)?.1,
             Some(Event::Key(KeyEvent::new(
                 Key::Named(N::Enter),
                 KeyState::Down,
@@ -663,11 +663,11 @@ mod tests {
         apply(&mut s, mark("ㄱ"))?;
         assert_eq!(s.text(), "𐐀한ㄱ");
         assert_eq!(s.marked(), Some(7..10));
-        apply(&mut s, Request::Command("moveLeft:".into()))?;
+        apply(&mut s, pressed("moveLeft:"))?;
         assert_eq!(s.selection(), 7..7);
         assert!(s.marked().is_none());
         apply(&mut s, mark("가"))?;
-        apply(&mut s, Request::Command("deleteBackward:".into()))?;
+        apply(&mut s, pressed("deleteBackward:"))?;
         assert_eq!(s.text(), "𐐀한ㄱ");
         assert!(s.marked().is_none());
         Ok(())

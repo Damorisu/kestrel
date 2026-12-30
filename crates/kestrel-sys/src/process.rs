@@ -265,6 +265,17 @@ impl Child {
     pub fn wait(&mut self) -> Result<ExitStatus> {
         self.collect(0)?.ok_or(Error::Invalid("wait status"))
     }
+    pub fn has_ended(&self) -> Result<bool> {
+        match self.active() {
+            Ok(pid) => native::has_ended(pid),
+            Err(_) if self.status.is_some() => Ok(true),
+            Err(error) => Err(error),
+        }
+    }
+    pub fn has_company(&self) -> bool {
+        let group = self.active().ok();
+        group.is_some_and(|group| retry("killpg", || native::killpg(group, 0)).is_ok())
+    }
     pub fn wait_timeout(
         &mut self,
         pipe: &SignalPipe,

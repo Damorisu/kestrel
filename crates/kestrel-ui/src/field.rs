@@ -171,9 +171,12 @@ impl Widget for Field {
         measure: &dyn Measure,
         out: &mut Builder,
     ) -> Result<()> {
-        let edge = if self.focused { FOCUS_EDGE } else { EDGE };
-        let face = Role::Background;
-        surface(area, RADIUS, (Role::Focus, edge), face, theme, out)?;
+        let edge = if self.focused {
+            (Role::Focus, FOCUS_EDGE)
+        } else {
+            (Role::Track, EDGE)
+        };
+        surface(area, RADIUS, edge, Role::Background, theme, out)?;
         let line = self.line(area, measure)?;
         let selection = self.state.selection();
         out.push(Command::PushClip(line.view.text))?;

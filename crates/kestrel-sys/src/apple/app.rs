@@ -23,13 +23,13 @@ pub trait Delegate {
     fn launched(&self, main: &Main);
     fn terminating(&self, main: &Main);
     fn quit_on_close(&self, main: &Main) -> bool;
-    fn command(&self, _: &Main, _: u16) {}
+    fn command(&self, _: &Main, _: u16, _by_hand: bool) {}
     fn enabled(&self, _: &Main, _: u16) -> bool {
         false
     }
 }
 pub trait View {
-    fn event(&self, _: &Main, _: NativeEvent) -> Disposition {
+    fn event(&self, _: &Main, _: NativeEvent, _by_hand: bool) -> Disposition {
         Disposition::Forward
     }
     fn input(&self, _: &Main, _: InputRequest) -> Result<InputReply> {
@@ -244,6 +244,11 @@ impl State for Content {
             c"rightMouseDragged:",
             input::event as *const (),
             c"v24@0:8@16",
+        ),
+        Method(
+            c"performKeyEquivalent:",
+            input::equivalent as *const (),
+            c"B24@0:8@16",
         ),
         Method(c"keyDown:", input::event as *const (), c"v24@0:8@16"),
         Method(c"keyUp:", input::event as *const (), c"v24@0:8@16"),

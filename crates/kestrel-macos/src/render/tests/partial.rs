@@ -130,6 +130,7 @@ fn farthest(partly: &[u8], fully: &[u8]) -> u8 {
 
 fn compare(seeds: impl IntoIterator<Item = u64>, sloped: bool, most: u8) {
     for seed in seeds {
+        let _alone = draw_alone();
         let mut rng = Rng::from_seed(seed);
         let scale = 1 + (seed % 2) as u8;
         let mut renderer = Renderer::new().unwrap();

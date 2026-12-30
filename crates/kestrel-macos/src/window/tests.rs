@@ -1,6 +1,6 @@
 use super::*;
 use crate::png_decode::{DecodedPng, decode_png};
-use crate::render::tests::{assert_rgba_near, font, pt, rect, size};
+use crate::render::tests::{assert_rgba_near, draw_alone, font, pt, rect, size};
 use kestrel_sys::apple::{Bitmap, ButtonAction, NS_NOT_FOUND, Range16};
 use kestrel_ui::{Builder, Command, EditState, Face, Rgba};
 use std::cell::Cell;
@@ -82,6 +82,7 @@ fn draw_to_png(
     h: u32,
     scale: u8,
 ) -> DecodedPng {
+    let _alone = draw_alone();
     let mut bitmap = Bitmap::new(w, h, scale).unwrap();
     {
         let whole = to_sys_rect(rect(0.0, 0.0, f64::from(w), f64::from(h)));
@@ -218,6 +219,10 @@ impl Host for FakeHost {
             )));
         }
         Ok(())
+    }
+
+    fn badge(&self, _main: &Self::Token, count: usize) {
+        self.0.borrow_mut().events.push(format!("badge:{count}"));
     }
 
     fn activate(&self, _app: &Self::App, _main: &Self::Token) {
@@ -1108,6 +1113,11 @@ impl Client for Editing {
         )
         .ok()
     }
+    fn touched(&mut self, by_hand: bool) {
+        if by_hand {
+            self.host.0.borrow_mut().events.push("by hand".into());
+        }
+    }
     fn event(&mut self, event: Event, _: &dyn Measure) -> Result<bool> {
         let name = match event {
             Event::Edit(Edit::Insert { ref text, .. }) if text == "synthetic-line" => {
@@ -1135,6 +1145,10 @@ impl Client for Editing {
         let line = format!("rejected {error}");
         self.host.0.borrow_mut().events.push(line);
     }
+}
+fn command(name: &str, by_hand: bool) -> InputRequest {
+    let name = name.to_owned();
+    InputRequest::Command { name, by_hand }
 }
 fn editing(
     script: impl Fn(&FakeToken, &Rc<Controller<FakeHost>>) -> Result<()> + 'static,
@@ -1192,8 +1206,8 @@ fn click_commits_before_reentrant_sync() -> Result<()> {
             repeat: false,
             modifiers: 0,
         };
-        assert_eq!(c.event(m, key(true)), Disposition::Interpret);
-        assert_eq!(c.event(m, key(false)), Disposition::Consume);
+        assert_eq!(c.event(m, key(true), false), Disposition::Interpret);
+        assert_eq!(c.event(m, key(false), false), Disposition::Consume);
         c.input(
             m,
             InputRequest::SetMarked {
@@ -1212,6 +1226,7 @@ fn click_commits_before_reentrant_sync() -> Result<()> {
                 clicks: 1,
                 modifiers: 0,
             },
+            false,
         );
         c.event(
             m,
@@ -1224,6 +1239,7 @@ fn click_commits_before_reentrant_sync() -> Result<()> {
                 momentum: 0,
                 modifiers: 0,
             },
+            false,
         );
         let events = c.host.0.borrow().events.clone();
         assert_eq!(
@@ -1240,7 +1256,7 @@ fn click_commits_before_reentrant_sync() -> Result<()> {
         let (_, client) = c.active().unwrap();
         let _busy = client.borrow_mut();
         assert!(c.input(m, InputRequest::SelectedRange) == InputReply::None);
-        assert_eq!(c.event(m, key(true)), Disposition::Consume);
+        assert_eq!(c.event(m, key(true), false), Disposition::Consume);
         Ok(())
     })
 }
@@ -1267,15 +1283,48 @@ fn client_error_redraws_without_stop() -> Result<()> {
             code: 0,
             modifiers: 0,
         };
-        assert_eq!(c.event(m, flags.clone()), Disposition::Consume);
+        assert_eq!(c.event(m, flags.clone(), false), Disposition::Consume);
         assert!(!c.state.borrow().terminated);
         c.terminating(m);
         assert!(c.input(m, InputRequest::SelectedRange) == InputReply::None);
-        assert_eq!(c.event(m, flags), Disposition::Consume);
+        assert_eq!(c.event(m, flags, false), Disposition::Consume);
         Ok(())
     })
 }
 
+#[test]
+fn only_the_press_itself_counts_as_made_by_hand() -> Result<()> {
+    editing(|m, c| {
+        let press = |action| NativeEvent::Button {
+            action,
+            position: SysPoint::default(),
+            button: 0,
+            clicks: 1,
+            modifiers: 0,
+        };
+        c.input(
+            m,
+            InputRequest::SetMarked {
+                text: "한".into(),
+                selected: ABSENT,
+                replacement: ABSENT,
+            },
+        );
+        c.host.0.borrow_mut().events.clear();
+        c.event(m, press(ButtonAction::Down), true);
+        c.event(m, press(ButtonAction::Up), false);
+        c.input(m, command("deleteBackward:", false));
+        c.input(m, command("deleteBackward:", true));
+        let events = c.host.0.borrow().events.clone();
+        let sent = events.iter().map(String::as_str);
+        let kinds = ["by hand", "pointer", "edit"];
+        let sent: Vec<_> = sent.filter(|name| kinds.contains(name)).collect();
+        let pressed = ["by hand", "edit"];
+        assert_eq!(sent[..5], ["edit", "by hand", "pointer", "pointer", "edit"]);
+        assert_eq!(sent[5..], pressed);
+        Ok(())
+    })
+}
 #[test]
 fn noneditor_routes_keys_and_forwards_unknown() -> Result<()> {
     let host = FakeHost::new(|m, c| {
@@ -1288,10 +1337,13 @@ fn noneditor_routes_keys_and_forwards_unknown() -> Result<()> {
             repeat: false,
             modifiers,
         };
-        assert_eq!(c.event(m, key(true, 1 << 20, "a")), Disposition::Forward);
-        assert_eq!(c.event(m, key(true, 0, "")), Disposition::Forward);
-        assert_eq!(c.event(m, key(true, 0, "a")), Disposition::Consume);
-        assert_eq!(c.event(m, key(false, 0, "a")), Disposition::Consume);
+        assert_eq!(
+            c.event(m, key(true, 1 << 20, "a"), false),
+            Disposition::Forward
+        );
+        assert_eq!(c.event(m, key(true, 0, ""), false), Disposition::Forward);
+        assert_eq!(c.event(m, key(true, 0, "a"), false), Disposition::Consume);
+        assert_eq!(c.event(m, key(false, 0, "a"), false), Disposition::Consume);
         assert!(c.input(m, InputRequest::SelectedRange) == InputReply::None);
         Ok(())
     });
@@ -1323,11 +1375,11 @@ fn input_commit_enter_and_focus() -> Result<()> {
             },
         );
         let n = c.host.0.borrow().events.len();
-        c.input(m, InputRequest::Command("insertNewline:".into()));
+        c.input(m, command("insertNewline:", false));
         assert_eq!(&c.host.0.borrow().events[n..], ["other"]);
         c.input(m, mark());
         let n = c.host.0.borrow().events.len();
-        c.input(m, InputRequest::Command("insertBacktab:".into()));
+        c.input(m, command("insertBacktab:", false));
         assert_eq!(
             &c.host.0.borrow().events[n..],
             ["edit", "sync true", "other"]
@@ -1335,8 +1387,8 @@ fn input_commit_enter_and_focus() -> Result<()> {
         assert!(c.input(m, InputRequest::MarkedRange) == InputReply::MarkedRange(ABSENT));
         c.input(m, mark());
         let n = c.host.0.borrow().events.len();
-        c.event(m, NativeEvent::Focus(false));
-        c.event(m, NativeEvent::Focus(true));
+        c.event(m, NativeEvent::Focus(false), false);
+        c.event(m, NativeEvent::Focus(true), false);
         assert_eq!(
             &c.host.0.borrow().events[n..],
             ["blur", "sync true", "focus"]

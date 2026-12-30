@@ -115,12 +115,13 @@
   - `signal(Signal)`: `kill`. 거둔 뒤에는 `Invalid`다(PID 재사용 방지).
   - `signal_group(Signal)`: `killpg(pid)`. 자식이 만든 프로세스 그룹 전체에 보낸다.
     - 거둔 뒤에는 `Invalid`다. 그룹이 비면 그 ID가 다른 프로세스에 다시 쓰일 수 있다.
-    - 자식이 스스로 끝난 뒤 남은 그룹을 정리하는 일은 M6에서 거두지 않고 끝남을 확인하는 방법(`waitid`의 `WNOWAIT`)으로 다룬다.
+  - `has_ended() -> Result<bool>`: 자식이 끝났는지를 거두지 않고 본다(`waitid`의 `WNOHANG | WEXITED | WNOWAIT`). 거두기 전에는 PID와 그룹 번호가 다시 쓰이지 않으므로, 그동안 `signal_group`으로 남은 것을 끝낼 수 있다. 거둔 뒤에는 참이다.
+  - `has_company() -> bool`: 자식의 그룹에 아직 도는 프로세스가 있는지 본다(`killpg(pid, 0)`). 끝나서 거두기를 기다리는 자식만 남았거나 이미 거뒀으면 거짓이다.
   - Drop은 신호도 거두기도 하지 않는다. 거두기는 호출자 몫이다(`wait`·⑫의 `wait_timeout`).
 - `Signal`: `Hup`·`Int`·`Quit`·`Kill`·`Term`·`Chld`·`Usr1`·`Usr2`. 번호는 ABI 대조로 확인한다.
 - `terminate(pid: i32) -> Result<()>`: 자식이 아닌 프로세스 하나에 `SIGTERM`을 보낸다. pid가 1 이하면 `Invalid`다. 받을 프로세스가 맞는지는 부르는 쪽이 ⑬으로 먼저 확인한다.
 - 완료 조건
-  1. ABI 대조가 spawn 플래그, 신호 번호, `waitpid` 옵션 값을 확인한다. 종료 상태 해석은 단위 시험으로 확인한다.
+  1. ABI 대조가 spawn 플래그, 신호 번호, `waitpid`·`waitid` 옵션 값, `siginfo_t`의 크기·정렬과 `si_pid`의 위치를 확인한다. 종료 상태 해석은 단위 시험으로 확인한다.
   2. `/usr/bin/env`를 변수 없이 띄우면 출력이 비고, `env("A", "1")`이면 `A=1`과 줄바꿈뿐이다.
   3. 부모가 `FD_CLOEXEC`이 없는 fd를 열어 두어도 자식에 열린 fd는 0·1·2와 `keep_fd` 대상뿐이다.
   4. 자식의 프로세스 그룹 ID가 자식 PID와 같다.
@@ -129,6 +130,7 @@
   7. `signal_group(Term)`이 자식과 그 자식(같은 그룹)을 모두 끝낸다.
   8. 거둔 뒤 `signal`·`signal_group`은 `Invalid`다.
   9. 원래 번호와 대상 번호가 엇갈린 `keep_fd` 둘(3→4, 4→3)이 자식에서 서로 바뀐 채 보인다.
+  10. 자식이 먼저 끝나고 그 자식(같은 그룹)이 SIGTERM을 듣지 않고 남아도 `has_ended`와 `has_company`가 참이고, SIGKILL 뒤에는 `has_company`가 거짓이 된다. 그 뒤에 거둔 종료 상태는 자식의 것이다.
 
 ### ⑫ poll·시그널 자기 파이프·제한 시간 대기
 
@@ -217,6 +219,10 @@
   6. 자기와 접속한 시험 프로세스의 `code`가 `own_code`와 같고, 다른 프로그램은 다르다. 같은 파일을 hardened runtime으로 서명해 띄우면 `hardened`가 참이다.
   7. ⑪로 띄운 프로세스의 `program`과 `arguments`가 띄울 때 준 것과 같다. `new_session`으로 띄운 자식의 그룹 번호는 자기 pid이고 제어 단말이 없다. 인자 버퍼의 끊김·넘침·빈 인자는 합성 바이트로 확인한다.
 
+### 메모리
+
+- `memory::pressure() -> Result<Pressure>`: macOS가 알리는 메모리 압박이다. `kern.memorystatus_vm_pressure_level`이 1이면 `Normal`, 2~3이면 `Warning`, 4 이상이면 `Critical`이다.
+
 ### ⑭ 터미널
 
 - `terminal::take_terminal(BorrowedFd<'_>) -> Result<()>`은 호출 스레드에서 SIGTTOU를 막고 `tcsetpgrp`로 자기 프로세스 그룹을 단말의 앞에 둔다. 실패해도 이전 신호 마스크를 복원해 본다.
@@ -287,17 +293,27 @@
 
 ### ⑪ 입력 사건·입력기 콜백
 
-- View에 `event(&self, &Main, NativeEvent) -> Disposition`, `input(&self, &Main, InputRequest) -> Result<InputReply>`를 더한다. NativeEvent는 키·수정 키·버튼·위치·클릭 수·스크롤 두 축·정밀 여부·접촉 및 관성 단계를 값으로 복사한다. 창이 키 창이 되거나 물러나면 Focus(true)·Focus(false)를 한 번씩 보낸다. 처리 결과는 소비·입력기 해석·상위 전달 중 하나다.
+- View에 `event(&self, &Main, NativeEvent, by_hand: bool) -> Disposition`, `input(&self, &Main, InputRequest) -> Result<InputReply>`를 더한다. NativeEvent는 키·수정 키·버튼·위치·클릭 수·스크롤 두 축·정밀 여부·접촉 및 관성 단계를 값으로 복사한다. 창이 키 창이 되거나 물러나면 Focus(true)·Focus(false)를 한 번씩 보낸다. 처리 결과는 소비·입력기 해석·상위 전달 중 하나다.
+- `by_hand`는 사람이 장치로 누른 것인지다. 새로 누른 키와 왼쪽 단추의 누름·뗌에서 CGEvent의 출처 프로세스(필드 41)가 0일 때만 참이고, 누르고 있어서 되풀이되는 키(`isARepeat`), 나머지 사건과 CGEvent가 없는 사건은 거짓이다. 다른 프로그램이 만들어 보낸 사건은 어느 길로 보내도 macOS가 보낸 프로세스의 번호를 찍는다. 필드를 0으로 고쳐 보내도 같다(2026-12-24 실측: `CGEventPost` 두 자리, `CGEventPostToPid`, `IOHIDPostEvent`). 접근성 동작은 사건을 만들지 않으므로 여기에 오지 않는다.
+- 키 누름을 `interpretKeyEvents:`에 넘기는 동안 처음 온 `doCommandBySelector:` 하나만 그 누름의 `by_hand`를 `InputRequest::Command { name, by_hand }`에 담는다. 그 뒤의 명령과 키 누름 없이 온 명령은 거짓이다.
+- 메뉴의 단축키는 키 누름으로 오지 않고 `performKeyEquivalent:`로 먼저 온다. 뷰가 이것을 받아 메인 메뉴에 넘기는 동안 처음 실행된 메뉴 명령 하나만 그 누름의 `by_hand`를 받는다. 메뉴가 받지 않으면 거짓을 돌려주어 키 누름으로 이어지게 한다. 메뉴 항목을 마우스로 고른 것은 창의 사건이 아니므로 거짓이다.
 - NSTextInputClient의 필수 메서드 11개를 모두 등록한다. InputRequest와 InputReply는 각 셀렉터의 인자와 결과를 열거형으로 나눈다. 글은 NSString 또는 NSAttributedString의 평문만 64 KiB까지, 범위는 Range16, 미지정은 NSNotFound(isize::MAX)로 구별한다. actualRange는 비널일 때만 쓴다. 반환 객체는 호출자의 풀까지 살아 있어야 한다.
 - `Window::to_screen(&self, &Main, Rect) -> Result<Rect>`, `from_screen(&self, &Main, Point) -> Result<Point>`, `sync_input(&self, &Main, discard: bool) -> Result<()>`은 뷰와 화면 사이에 창을 거쳐 변환하고 조합 폐기 또는 좌표 무효화를 요청한다.
 - 선택자 이름은 UTF-8 256바이트까지 복사한다. 요청과 다른 종류의 답, 범위 합 넘침과 비유한 좌표가 든 답은 답 없음으로 처리한다.
-- 완료 조건은 프로토콜 적합·inputContext 존재, 11개 형 부호화 일치, 두 문자열 형의 동일 결과, null 출력 인자와 잘못된 형 거부 경로, 재진입 중 중복 대여 0건이다.
+- 완료 조건은 프로토콜 적합·inputContext 존재, 11개 형 부호화 일치, 두 문자열 형의 동일 결과, null 출력 인자와 잘못된 형 거부 경로, 재진입 중 중복 대여 0건, 출처 프로세스가 0인 누름과 뗌, 그리고 그런 ↩ 누름이 부른 첫 명령과 그런 단축키가 부른 메뉴 명령만 `by_hand`가 참인 것이다.
 
 ### ㉔ 메뉴·클립보드 감싸개
 
-- `Application::menu(&self, &Main, &[MenuItem]) -> Result<()>`. 그룹·제목·동작·키·수정 키를 가진 항목 256개, 그룹과 제목당 256바이트까지다. 다시 부르면 앞 메뉴를 바꾼다. 키는 소문자 또는 숫자 한 글자이고 Command가 있어야 한다. 빈 문자열은 키가 없는 항목이다. 마스크는 명시하고 Shift·Control·Option·Command 밖의 비트는 거부한다.
-- 종료·숨기기·최소화·창 닫기는 응답자 체인의 표준 동작이다. 전체 선택·복사·잘라내기·붙여넣기와 자체 동작은 1 이상의 명령 번호를 `Delegate::command(&self, &Main, u16)`로 전달한다. 메뉴 항목이 아닌 것이 보낸 동작은 전달하지 않는다. 활성 상태는 메뉴에 저장하지 않고 필요할 때마다 `Delegate::enabled(&self, &Main, u16)`로 묻는다(기본은 비활성).
+- `Application::menu(&self, &Main, &[MenuItem]) -> Result<()>`. 그룹·제목·동작·키·수정 키를 가진 항목 256개, 그룹과 제목당 256바이트까지다. 다시 부르면 앞 메뉴를 바꾼다. 키는 소문자·숫자·마침표·줄바꿈(`\r`, Return) 가운데 한 글자이고 Command가 있어야 한다. 빈 문자열은 키가 없는 항목이다. 마스크는 명시하고 Shift·Control·Option·Command 밖의 비트는 거부한다.
+- 종료·숨기기·최소화·창 닫기는 응답자 체인의 표준 동작이다. 전체 선택·복사·잘라내기·붙여넣기와 자체 동작은 1 이상의 명령 번호를 `Delegate::command(&self, &Main, u16, by_hand: bool)`로 전달한다. `by_hand`는 ⑪이 정한다. 메뉴 항목이 아닌 것이 보낸 동작은 전달하지 않는다. 활성 상태는 메뉴에 저장하지 않고 필요할 때마다 `Delegate::enabled(&self, &Main, u16)`로 묻는다(기본은 비활성).
 - AppKit이 스스로 더하는 표준 항목(모두 닫기, 받아쓰기, 이모지 및 기호 등)은 그대로 둔다. 이 항목으로 들어오는 글도 입력기 요청으로 와서 ⑪의 한도와 편집 상태의 검사를 거친다.
 - `paste(&Main) -> Result<Option<String>>`, `copy(&Main, &str) -> Result<()>`. 일반 보드의 NSPasteboardTypeString 전역 값만 쓴다. 평문 부재는 None, 변환·쓰기 실패는 오류다. 사용자 입력의 복사·잘라내기는 원문을 전달한다. 진단에 글을 남기지 않는다. ③의 4 MiB 한도를 적용하고 변환을 마친 뒤 clearContents와 setString을 호출한다.
 - `choose_folder(&Main, prompt: &str) -> Result<Option<PathBuf>>`. `NSOpenPanel`로 단일 폴더를 고르며 `runModal`이 1일 때만 파일 URL의 절대 경로(NUL 없음, 1,023바이트 이하)를 돌려주고 취소는 None, 위반은 `Invalid("folder")`다.
 - 완료 조건은 Shift 마스크 구별, nil 제목 전달 0회, 중복 명령 거부, 합성 보드의 평문 부재·한도 양쪽·쓰기 실패다. 일반 시험은 실제 보드를 바꾸지 않는다.
+
+### ㉕ 알림·Dock 배지
+
+- `ask_for_notices()`는 알림 허용을 묻는다. 이미 답했으면 macOS가 다시 묻지 않는다. `notify(이름, 제목, 글)`은 알림 하나를 바로 보낸다. 같은 이름의 것은 새것이 갈음한다. 둘 다 어느 스레드에서나 부르고 기다리지 않는다.
+- 앱 번들 밖에서 알림 센터를 부르면 예외가 나서 프로그램이 끝난다. 그래서 실행 파일이 `.app` 안에 있고 번들 이름이 있을 때만 부르고, 아니면 `Unsupported`다.
+- 답을 받는 자리에는 아무 일도 하지 않는 정적 블록 하나를 넘긴다. 블록의 생김새와 서명은 시스템의 블록 함수로 대조한다.
+- `badge(&Main, 수)`는 Dock의 아이콘에 수를 적고, 0이면 지운다. 알림 센터를 쓴 앱은 배지까지 허용받아야 보인다. 허용받지 않은 채 알림을 하나 보내기만 해도 macOS가 배지를 숨긴다(2026-12-25 실측). 알림 센터를 쓰지 않는 앱의 배지는 늘 보인다.

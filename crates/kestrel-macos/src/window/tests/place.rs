@@ -117,7 +117,7 @@ fn the_place_is_told_before_another_folder_opens_and_before_closing() {
         c.host.0.borrow_mut().frame = Some("1 2 3 4 0 0 1728 1084 ".to_owned());
         c.host.0.borrow_mut().folder_hook =
             Some(Box::new(|_, _, _| Ok(Some(PathBuf::from("/tmp/other")))));
-        c.command(m, Binding::OPEN_FOLDER);
+        c.command(m, Binding::OPEN_FOLDER, false);
         c.host.0.borrow_mut().frame = None;
         c.terminating(m);
     });

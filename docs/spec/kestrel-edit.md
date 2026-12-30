@@ -7,6 +7,7 @@
 - `Editor::new(id: Id, text: String) -> Result<Self>`. 4 MiB를 넘으면 `Limit("note bytes")`다. 커서는 글의 처음이다. 첫 줄이 CRLF로 끝나면 새로 넣는 줄바꿈도 CRLF이고, 아니면 LF다. 이미 있는 줄바꿈은 바꾸지 않는다.
 - `text(&self) -> &str`, `version(&self) -> u64`. 글이 바뀔 때마다 `version`이 커진다. 부르는 쪽은 이 값으로 다시 해석할 때를 안다.
 - `selection(&self) -> Range<usize>`, `selected(&self) -> Option<&str>`. 범위는 글의 바이트 위치다. 고른 글이 없으면 `selected`는 None이다.
+- `snug(self) -> Self`는 위와 아래의 여백을 12pt로 줄인 편집기를 돌려준다. 대화의 지시 칸처럼 낮은 자리에 쓴다.
 - `undo`·`redo(&mut self) -> Result<()>`, `can_undo`·`can_redo(&self) -> bool`.
 - `replace(&mut self, Range<usize>, &str) -> Result<()>`는 화면 밖에서 온 변경(할 일 표시 바꾸기)이다. 실행 취소 한 단계이고 커서는 같은 글 옆에 남는다.
 - `reload(&mut self, &str) -> Result<()>`는 바깥에서 바뀐 글로 갈아 끼운다. 앞뒤의 같은 부분은 두고 다른 가운데만 `replace`하므로 커서가 제자리에 남고 실행 취소로 되돌릴 수 있다.

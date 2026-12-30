@@ -160,7 +160,7 @@ fn streams_and_cwd() {
 fn probe(label: &str, body: &str) -> (Temp, Spawn) {
     let temp = Temp::new(label);
     let exe = temp.compile(&format!(
-        "#include <unistd.h>\n#include <fcntl.h>\nint main(int argc,char **argv){{{body}}}\n"
+        "#include <unistd.h>\n#include <fcntl.h>\n#include <signal.h>\nint main(int argc,char **argv){{{body}}}\n"
     ));
     (temp, Spawn::new(&exe).unwrap())
 }
@@ -196,6 +196,51 @@ fn terminate_group() {
     child.0.signal_group(Signal::Term).unwrap();
     assert_eq!(peer.read(&mut byte).unwrap(), 0);
     assert_eq!(child.finish(), Signaled(15));
+}
+
+#[test]
+fn what_a_child_leaves_behind_can_still_be_ended() {
+    let (_temp, mut s) = probe(
+        "left",
+        r#"
+ pid_t p=fork();
+ if(p<0)return 2;
+ if(!p){
+   alarm(10);
+   signal(SIGTERM,SIG_IGN);
+   if(write(3,"x",1)!=1)return 3;
+   for(;;)pause();
+ }
+ char byte;
+ return read(4,&byte,1)==1?7:4;
+ "#,
+    );
+    let pairs = [(); 2].map(|()| UnixStream::pair().unwrap());
+    let [(mut peer, told), (mut hand, go)] = pairs;
+    peer.set_read_timeout(Some(TIMEOUT)).unwrap();
+    s.keep_fd(told.into(), 3).unwrap();
+    s.keep_fd(go.into(), 4).unwrap();
+    let mut child = Guard::start(s);
+    let mut byte = [0];
+    peer.read_exact(&mut byte).unwrap();
+    assert!(!child.0.has_ended().unwrap() && child.0.has_company());
+    hand.write_all(b"x").unwrap();
+    let since = std::time::Instant::now();
+    while !child.0.has_ended().unwrap() {
+        assert!(since.elapsed() < TIMEOUT);
+        std::thread::yield_now();
+    }
+    child.0.signal_group(Signal::Term).unwrap();
+    assert!(child.0.has_company());
+    child.0.signal_group(Signal::Kill).unwrap();
+    assert_eq!(peer.read(&mut byte).unwrap(), 0);
+    while child.0.has_company() {
+        assert!(since.elapsed() < TIMEOUT);
+        std::thread::yield_now();
+    }
+    assert!(child.0.has_ended().unwrap());
+    assert_eq!(child.finish(), Exited(7));
+    assert!(child.0.has_ended().unwrap() && !child.0.has_company());
 }
 
 #[test]

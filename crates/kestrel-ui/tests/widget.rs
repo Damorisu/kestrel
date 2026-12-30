@@ -3,7 +3,7 @@
 use kestrel_ui::{
     Action, Builder, Button, Error, Event, Face, Fixed, Font, Id,
     Key::{self, Char, Named},
-    KeyEvent, KeyState, Label, Mode, Modifiers,
+    KeyEvent, KeyState, Label, MAX_TEXT_BYTES, Mode, Modifiers,
     NamedKey::{Enter, Escape, Tab},
     Point, PointerButton,
     PointerButton::{Left, Right},
@@ -136,6 +136,24 @@ fn a_disabled_button_ignores_everything() {
 }
 
 #[test]
+fn a_dimmed_button_looks_disabled_but_still_works() {
+    let mut dimmed = button(true);
+    let theme = Theme::new(Mode::Light);
+    let off = snapshot(&button(false), area(), Mode::Light);
+    for (one, dim) in [
+        (&dimmed, true),
+        (&button(false), true),
+        (&button(false), false),
+    ] {
+        let mut out = Builder::new(Size::new(200., 100.).unwrap()).unwrap();
+        one.draw(area(), dim, &theme, &Fixed, &mut out).unwrap();
+        assert_eq!(out.finish().unwrap().snapshot(), off);
+    }
+    let press = [Down, Up].map(|kind| pointer(kind, INSIDE, Some(Left)));
+    assert_eq!(activations(&mut dimmed, &press), 1);
+}
+
+#[test]
 fn the_four_states_are_drawn_apart() {
     let mut pressed = button(true);
     activations(&mut pressed, &[pointer(Down, INSIDE, Some(Left))]);
@@ -146,7 +164,7 @@ fn the_four_states_are_drawn_apart() {
             "display 1 200.000 100.000\n\
              fill 10.000 20.000 100.000 24.000 6.000 {edge}FF\n\
              fill 11.000 21.000 98.000 22.000 5.000 {face}FF\n\
-             clip 11.000 21.000 98.000 22.000\n\
+             clip 15.000 21.000 90.000 22.000\n\
              text 52.000 36.000 system 13.000 {ink}FF \"저장\"\n\
              pop\n"
         )
@@ -154,7 +172,7 @@ fn the_four_states_are_drawn_apart() {
     let ring = "display 1 200.000 100.000\n\
                 fill 10.000 20.000 100.000 24.000 6.000 #0F4A96FF\n\
                 fill 12.000 22.000 96.000 20.000 4.000 #F5F5F5FF\n\
-                clip 12.000 22.000 96.000 20.000\n\
+                clip 16.000 22.000 88.000 20.000\n\
                 text 52.000 36.000 system 13.000 #0B0B0BFF \"저장\"\n\
                 pop\n";
     for (b, mode, expected) in [
@@ -195,6 +213,45 @@ fn a_label_is_clipped_to_its_area_and_shows_hidden_characters() {
     let font = Font::new(Face::System, 13.).unwrap();
     let limit = Err(Error::Limit("text bytes"));
     assert_eq!(Label::new(&"a".repeat(65_537), font), limit);
+}
+
+#[test]
+fn a_long_name_on_a_button_keeps_its_tail_and_its_edges() {
+    let font = Font::new(Face::System, 13.).unwrap();
+    for (name, x, shown) in [
+        ("가나", 40., "가나  ▾"),
+        ("가나다라마바사아", 16., "가나다라마바사아  ▾"),
+        ("가나다라마바사아자", 15., "가나다라마바사…  ▾"),
+        ("가나다라마바 아자차", 15., "가나다라마바…  ▾"),
+    ] {
+        let label = Label::with_tail(name, "  ▾", font).unwrap();
+        let shot = snapshot(&Button::new(Id(7), label, true), area(), Mode::Light);
+        let clip = "clip 15.000 21.000 90.000 22.000\n";
+        let text = format!("text {x:.3} 36.000 system 13.000 #0B0B0BFF \"{shown}\"\n");
+        assert!(shot.contains(&format!("{clip}{text}")), "{shot}");
+    }
+    let label = Label::with_tail("가나다라마바사아자", "  ▾", font).unwrap();
+    let button = Button::new(Id(7), label, true);
+    let inset = area().w() - 90.;
+    for (room, shown) in [
+        (31., "가나다라마바사아자  ▾"),
+        (32., "…  ▾"),
+        (40., "가…  ▾"),
+    ] {
+        let shot = snapshot(&button, rect(0., 0., room + inset, 30.), Mode::Light);
+        assert!(shot.contains(&format!("\"{shown}\"")), "{shot}");
+    }
+    let longest = "a".repeat(MAX_TEXT_BYTES);
+    let nearly = rect(0., 0., 8. * (longest.len() - 1) as f64, 30.);
+    for (text, tail) in [(&*longest, ""), (&longest[1..], "v"), ("a", &longest[4..])] {
+        let label = Label::with_tail(text, tail, font).unwrap();
+        for area in [area(), nearly] {
+            snapshot(&label, area, Mode::Light);
+        }
+    }
+    for (text, tail) in [(&*longest, "v"), ("a", &longest[2..])] {
+        assert!(Label::with_tail(text, tail, font).is_err());
+    }
 }
 
 #[test]

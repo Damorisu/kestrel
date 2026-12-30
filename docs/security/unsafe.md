@@ -44,6 +44,7 @@
 | crates/kestrel-sys/src/process/native.rs | duplicate | 1 | 소유자가 유지하는 fd에 정수 하한을 가변 인자 int로 넘기며 포인터 인자는 없다. |
 | crates/kestrel-sys/src/process/native.rs | duplicate | 2 | 성공한 복제 호출이 반환한 새 fd를 다른 스레드에 노출하기 전에 한 번만 소유한다. |
 | crates/kestrel-sys/src/process/native.rs | wait | 1 | 현재 스레드가 독점한 정렬된 지역 int 한 개에만 쓰며 호출 이후 주소를 보관하지 않는다. |
+| crates/kestrel-sys/src/process/native.rs | has_ended | 1 | ABI 시험으로 크기와 정렬을 대조한 지역 siginfo 한 개에만 쓰며 호출 이후 주소를 보관하지 않는다. |
 | crates/kestrel-sys/src/process/tests.rs | only_requested_fds | 1 | 시험에서 소유한 열린 fd의 복제 하한을 int로 넘기며 포인터를 넘기지 않는다. |
 | crates/kestrel-sys/src/process/tests.rs | only_requested_fds | 2 | 성공한 복제 결과는 독립된 새 fd이며 다른 스레드에 넘기지 않고 한 번만 감싼다. |
 | crates/kestrel-sys/src/process/tests.rs | output | 1 | 지역 변수로 소유한 파이프에 F_SETFL 정수 플래그만 넘기며 포인터를 넘기지 않는다. |
@@ -70,6 +71,8 @@
 | crates/kestrel-sys/src/lineage.rs | proc_info | 1 | 지역 i32 배열 길이 4와 정렬 8인 648바이트 출력 및 그 크기를 담은 usize를 호출 동안 독점한다. 새 값은 null과 길이 0이다. |
 | crates/kestrel-sys/src/lineage.rs | program | 1 | 지역 4,096바이트 버퍼의 독점 주소와 그 길이를 호출 동안만 넘긴다. 돌려준 길이는 양수이고 버퍼 안일 때만 쓴다. |
 | crates/kestrel-sys/src/lineage.rs | arguments | 1 | 지역 i32 배열 길이 3과 1 MiB 버퍼 및 그 길이를 담은 usize를 호출 동안 독점한다. 새 값은 null과 길이 0이고, 돌려준 길이가 버퍼 안일 때만 읽는다. |
+| crates/kestrel-sys/src/memory.rs | - | 1 | Darwin sysctlbyname의 이름은 널로 끝나는 C 문자열, 바이트 길이는 usize이고 출력은 호출자가 가진 버퍼의 주소다. C 원형과 대조한다. |
+| crates/kestrel-sys/src/memory.rs | pressure | 1 | 정적 C 문자열과 지역 i32 하나 및 그 크기 4를 담은 usize를 호출 동안 독점한다. 새 값은 null과 길이 0이고, 돌려준 길이가 4일 때만 값을 쓴다. |
 | crates/kestrel-sys/src/apple/mod.rs | - | 1 | 풀 토큰은 불투명 포인터이며 retain은 살아 있는 객체와 동일한 비널 객체를 반환한다. 런타임 함수는 C-unwind ABI다. |
 | crates/kestrel-sys/src/apple/mod.rs | drop | 1 | 외부에 넘기지 않은 지역 풀의 토큰을 push한 스레드에서 역순으로 한 번만 pop한다. |
 | crates/kestrel-sys/src/apple/mod.rs | drop | 2 | Owned 하나가 갖는 +1을 같은 스레드에서 정확히 한 번 반납한다. |
@@ -446,7 +449,8 @@
 | crates/kestrel-sys/src/apple/app/control.rs | appearance | 1 | AppKit의 영속 NSAppearanceNameDarkAqua 포인터를 읽는다. |
 | crates/kestrel-sys/src/apple/app/control.rs | appearance | 2 | AppKit의 영속 NSAppearanceNameAqua 포인터를 읽는다. |
 | crates/kestrel-sys/src/apple/app/control.rs | saved_frame | 1 | stringWithSavedFrame이 돌려준 NULL 또는 NSString을 풀이 살아 있는 동안만 CFString으로 빌리고, 풀을 떠나기 전에 글로 복사한다. |
-| crates/kestrel-sys/src/apple/input.rs | - | 1 | 선택자 이름 조회와 자동 해제는 비널 포인터 하나를 받는 런타임 원형이다. |
+| crates/kestrel-sys/src/apple/input.rs | - | 1 | CGEventGetIntegerValueField는 비널 사건과 32비트 필드 번호를 받아 64비트 정수를 돌려주는 SDK 원형이다. |
+| crates/kestrel-sys/src/apple/input.rs | - | 2 | 선택자 이름 조회와 자동 해제는 비널 포인터 하나를 받는 런타임 원형이다. |
 | crates/kestrel-sys/src/apple/input.rs | unsigned | 1 | arm64 고정 원형은 `(Id, Id) -> usize`이다. |
 | crates/kestrel-sys/src/apple/input.rs | unsigned | 2 | objc_msgSend를 unsigned의 고정 인자와 반환 형에 맞춰 변환한다. |
 | crates/kestrel-sys/src/apple/input.rs | unsigned | 3 | 콜백이 받은 비널 사건과 소유한 창의 styleMask에 SDK와 대조한 NSUInteger 조회 선택자만 보낸다. |
@@ -474,6 +478,7 @@
 | crates/kestrel-sys/src/apple/input.rs | screen_rect | 1 | arm64 고정 원형은 `(Id, Id, Rect) -> Rect`이다. |
 | crates/kestrel-sys/src/apple/input.rs | screen_rect | 2 | objc_msgSend를 screen_rect의 고정 인자와 반환 형에 맞춰 변환한다. |
 | crates/kestrel-sys/src/apple/input.rs | screen_rect | 3 | 소유한 창에 확인한 유한 사각형을 넘기고 값으로 받는다. |
+| crates/kestrel-sys/src/apple/input.rs | is_by_hand | 1 | 콜백이 받은 키·왼쪽 단추 사건이 빌려준 비널 CGEvent에서 출처 프로세스 필드 하나를 값으로 읽는다. |
 | crates/kestrel-sys/src/apple/input.rs | plain | 1 | NSString 형을 확인하고 콜백의 풀 안에서만 CF로 빌려 길이 확인 뒤 복사한다. |
 | crates/kestrel-sys/src/apple/input.rs | content | 1 | 메인에서 등록한 뷰의 상태를 읽고 호출 전 Rc를 복제한다. |
 | crates/kestrel-sys/src/apple/input.rs | event | 1 | 사건을 넘기는 상위 메서드는 객체 하나와 void 반환이다. |
@@ -544,11 +549,15 @@
 | crates/kestrel-sys/tests/input.rs | observe | 1 | 시험 프로세스의 클래스에서 고정된 메서드를 찾는다. |
 | crates/kestrel-sys/tests/input.rs | observe | 2 | 같은 ABI로 원자 계수만 하는 IMP를 이 프로세스에서만 설치한다. |
 | crates/kestrel-sys/tests/input.rs | observe | 3 | 동기 시험이 끝나면 같은 메서드에 원래 IMP를 복원한다. |
+| crates/kestrel-sys/tests/input.rs | interpreted_return | 1 | 출처 없이 고정 인자로 지역 ↩ 누름 사건을 만든다. |
+| crates/kestrel-sys/tests/input.rs | interpreted_return | 2 | 소유한 비널 지역 사건의 출처 프로세스와 되풀이 값만 바꾸고 시스템에 보내지 않는다. |
 | crates/kestrel-sys/tests/input.rs | protocol_and_context | 1 | 고정한 프로토콜 이름을 조회한 뒤 nil을 거부한다. |
 | crates/kestrel-sys/tests/input.rs | protocol_and_context | 2 | 등록된 클래스와 비널 프로토콜만 대조한다. |
-| crates/kestrel-sys/tests/input.rs | synthetic_events | 1 | 출처 없이 고정 인자로 지역 마우스 사건을 만든다. |
-| crates/kestrel-sys/tests/input.rs | synthetic_events | 2 | 출처 없이 고정 인자 두 축의 지역 스크롤 사건을 만든다. |
-| crates/kestrel-sys/tests/input.rs | synthetic_events | 3 | 소유한 비널 지역 스크롤 사건의 두 단계 값만 바꾸고 시스템에 보내지 않는다. |
+| crates/kestrel-sys/tests/input.rs | synthetic_events | 1 | 출처 없이 고정 인자로 지역 왼쪽 단추 사건을 만든다. |
+| crates/kestrel-sys/tests/input.rs | synthetic_events | 2 | 소유한 비널 지역 사건의 출처 프로세스 값만 바꾸고 시스템에 보내지 않는다. |
+| crates/kestrel-sys/tests/input.rs | synthetic_events | 3 | 출처 없이 고정 인자로 지역 마우스 사건을 만든다. |
+| crates/kestrel-sys/tests/input.rs | synthetic_events | 4 | 출처 없이 고정 인자 두 축의 지역 스크롤 사건을 만든다. |
+| crates/kestrel-sys/tests/input.rs | synthetic_events | 5 | 소유한 비널 지역 스크롤 사건의 두 단계 값만 바꾸고 시스템에 보내지 않는다. |
 | crates/kestrel-sys/tests/input.rs | main | 1 | 열거한 창의 비널 콘텐츠 뷰에서 실제 클래스를 읽는다. |
 | crates/kestrel-sys/src/apple/app/menu.rs | set_mask | 1 | arm64 NSUInteger 인자와 void 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/app/menu.rs | set_mask | 2 | objc_msgSend를 SDK와 대조한 setKeyEquivalentModifierMask: 형으로 변환한다. |
@@ -594,9 +603,26 @@
 | crates/kestrel-sys/tests/menu.rs | press | 2 | 시험 메시지는 객체 인자와 BOOL 반환 C-unwind 형이다. |
 | crates/kestrel-sys/tests/menu.rs | press | 3 | 출처 없이 고정 키 코드의 지역 키 사건을 만든다. |
 | crates/kestrel-sys/tests/menu.rs | press | 4 | 소유한 비널 지역 사건의 수정 키만 바꾸고 시스템에 보내지 않는다. |
-| crates/kestrel-sys/tests/menu.rs | press | 5 | 메시지 주소를 사건 주소 인자와 객체 반환 형으로 바꾼다. |
-| crates/kestrel-sys/tests/menu.rs | press | 6 | 살아 있는 지역 사건에서 풀이 소유하는 NSEvent를 만든다. |
-| crates/kestrel-sys/tests/menu.rs | press | 7 | 직접 만든 사건의 +1을 한 번 해제한다. |
-| crates/kestrel-sys/tests/menu.rs | press | 8 | 메시지 주소를 객체 인자와 BOOL 반환 형으로 바꾼다. |
-| crates/kestrel-sys/tests/menu.rs | press | 9 | 비널 메뉴 막대에 풀 안의 키 사건을 넘긴다. |
+| crates/kestrel-sys/tests/menu.rs | press | 5 | 소유한 비널 지역 사건의 출처 프로세스와 되풀이 필드만 바꾸고 시스템에 보내지 않는다. |
+| crates/kestrel-sys/tests/menu.rs | press | 6 | 메시지 주소를 사건 주소 인자와 객체 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/menu.rs | press | 7 | 살아 있는 지역 사건에서 풀이 소유하는 NSEvent를 만든다. |
+| crates/kestrel-sys/tests/menu.rs | press | 8 | 직접 만든 사건의 +1을 한 번 해제한다. |
+| crates/kestrel-sys/tests/menu.rs | press | 9 | 메시지 주소를 객체 인자와 BOOL 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/menu.rs | press | 10 | 살아 있는 창이나 메뉴 막대에 풀 안의 키 사건을 넘긴다. |
 | crates/kestrel-sys/src/apple/panel.rs | url_path | 1 | path가 돌려준 비널 NSString을 풀 안에서 CFString으로 유지한다. |
+| crates/kestrel-sys/src/apple/notice.rs | - | 1 | libSystem의 전역 블록 클래스 기호는 주소만 쓰고 읽거나 쓰지 않는다. UserNotifications는 클래스를 이름으로 찾기 위해 연결한다. |
+| crates/kestrel-sys/src/apple/notice.rs | - | 2 | 블록은 만든 뒤 바뀌지 않는 정적 값이고, 부르는 함수는 인자를 읽지 않으므로 어느 스레드에서 불려도 된다. |
+| crates/kestrel-sys/src/apple/notice.rs | center | 1 | bundlePath가 돌려준 비널 NSString을 풀 안에서 CFString으로 유지한다. |
+| crates/kestrel-sys/src/apple/notice.rs | ask | 1 | arm64 객체, NSUInteger 하나, 블록 포인터를 받고 값을 돌려주지 않는 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/notice.rs | ask | 2 | objc_msgSend를 SDK와 대조한 requestAuthorizationWithOptions:completionHandler: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/notice.rs | ask | 3 | 비널 센터와 정적 전역 블록을 넘긴다. 블록은 프로세스가 끝날 때까지 살아 있고, 서명은 BOOL과 객체를 받는 형이다. |
+| crates/kestrel-sys/src/apple/notice.rs | request | 1 | arm64 객체 셋과 널일 수 있는 객체를 받아 객체를 돌려주는 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/notice.rs | request | 2 | objc_msgSend를 SDK와 대조한 requestWithIdentifier:content:trigger: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/notice.rs | request | 3 | 비널 이름과 내용을 넘기고 널 방아쇠는 바로 보내라는 뜻이다. 요청이 둘을 복사한다. |
+| crates/kestrel-sys/src/apple/notice.rs | add | 1 | arm64 객체 둘과 널일 수 있는 블록 포인터를 받고 값을 돌려주지 않는 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/notice.rs | add | 2 | objc_msgSend를 SDK와 대조한 addNotificationRequest:withCompletionHandler: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/notice.rs | add | 3 | 비널 센터와 요청을 넘긴다. SDK는 널 처리기를 받는다. |
+| crates/kestrel-sys/src/apple/notice/tests.rs | - | 1 | libSystem의 블록 함수 둘은 블록 주소 하나를 받아 주소를 돌려준다. |
+| crates/kestrel-sys/src/apple/notice/tests.rs | the_system_reads_our_block_as_its_own | 1 | 정적 전역 블록의 주소를 넘긴다. 전역 블록은 복사하지 않고 그대로 돌려준다. |
+| crates/kestrel-sys/src/apple/notice/tests.rs | the_system_reads_our_block_as_its_own | 2 | 정적 전역 블록의 주소를 넘기고 서명 자리의 주소를 받는다. |
+| crates/kestrel-sys/src/apple/notice/tests.rs | the_system_reads_our_block_as_its_own | 3 | 서명은 널로 끝나는 정적 바이트열이다. |

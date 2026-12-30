@@ -2,7 +2,11 @@ use super::*;
 use crate::png_decode::decode_png;
 use kestrel_sys::apple::Bitmap;
 use kestrel_ui::{Builder, Command, Face, Font, Point, Rect, Rgba, Size};
-use std::{cell::Cell, collections::HashSet};
+use std::{
+    cell::Cell,
+    collections::HashSet,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
 mod partial;
 
@@ -15,6 +19,11 @@ const BLUE: Rgba = Rgba::rgb(30, 110, 230);
 const YELLOW: Rgba = Rgba::rgb(240, 200, 15);
 const CYAN: Rgba = Rgba::rgb(20, 180, 210);
 const INK: Rgba = Rgba::rgb(15, 15, 15);
+
+pub(crate) fn draw_alone() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 pub(crate) fn pt(x: f64, y: f64) -> Point {
     Point::new(x, y).unwrap()
@@ -278,6 +287,7 @@ fn fixed_list_produces_identical_calls_and_preserves_top_bottom_colors_outside_c
         assert_eq!(png_target.open_clips, 0);
     }
 
+    let _alone = draw_alone();
     let mut renderer = Renderer::new().unwrap();
     for scale in [1u8, 2u8] {
         let s = usize::from(scale);
@@ -331,6 +341,7 @@ fn fixed_list_produces_identical_calls_and_preserves_top_bottom_colors_outside_c
 
 #[test]
 fn six_size_scale_png_renders_decode_exact_dimensions_and_flat_srgb_colors() {
+    let _alone = draw_alone();
     let mut renderer = Renderer::new().unwrap();
     let cases = [
         (960u32, 600u32, 1u8),
@@ -634,6 +645,7 @@ fn real_overlong_line_uses_fallback_in_draw_and_errors_in_png_when_rejected() {
     .unwrap();
     let list = b.finish().unwrap();
 
+    let _alone = draw_alone();
     let mut renderer = Renderer::new().unwrap();
     let mut bitmap = Bitmap::new(240, 200, 1).unwrap();
     {
@@ -832,6 +844,7 @@ fn one_pixel_line_scales_width_and_aligns_center_while_thick_line_stays_unchange
         }
     );
 
+    let _alone = draw_alone();
     let mut real = Renderer::new().unwrap();
     let png2 = real.png(&list, 2).unwrap();
     let dec = decode_png(&png2).unwrap();
@@ -1027,6 +1040,7 @@ fn invalid_background_scale_and_png_limits_reject_before_allocation_or_drawing()
         })
         .unwrap();
     let min_list = min_b.finish().unwrap();
+    let _alone = draw_alone();
     let mut real = Renderer::new().unwrap();
     let min_png = real.png(&min_list, 1).unwrap();
     let decoded = decode_png(&min_png).unwrap();

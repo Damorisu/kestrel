@@ -16,6 +16,7 @@ use std::{cell::RefCell, ops::Range};
 const ROW: f64 = 24.0;
 const TOP: f64 = 24.0;
 const BOTTOM: f64 = 96.0;
+const SNUG: f64 = 12.0;
 const SIDE: f64 = 32.0;
 const COLUMN: f64 = 720.0;
 const CARET: f64 = 2.0;
@@ -46,6 +47,7 @@ pub struct Editor {
     version: u64,
     focused: bool,
     dragging: bool,
+    margins: (f64, f64),
     scroll: Scroll,
     layout: RefCell<Layout>,
 }
@@ -72,9 +74,15 @@ impl Editor {
             version: 0,
             focused: false,
             dragging: false,
+            margins: (TOP, BOTTOM),
             scroll: Scroll::default(),
             layout: RefCell::default(),
         })
+    }
+
+    pub const fn snug(mut self) -> Self {
+        self.margins = (SNUG, SNUG);
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -659,7 +667,7 @@ impl Editor {
     fn hit(&self, position: Point, area: Rect, measure: &dyn Measure) -> Result<Option<Spot>> {
         let column = column(area)?;
         let layout = self.layout.borrow();
-        let y = position.y() - area.y() + self.scroll.position().y() - TOP;
+        let y = position.y() - area.y() + self.scroll.position().y() - self.margins.0;
         let index = ((y / ROW).max(0.0) as usize).min(layout.rows().saturating_sub(1));
         let row = layout.row(&self.buffer, index);
         row.map(|row| row.hit(position.x() - column.x(), measure))
@@ -707,7 +715,8 @@ impl Editor {
         let column = column(area)?;
         let layout = self.layout.get_mut();
         layout.refresh(&self.buffer, column.w(), measure)?;
-        self.scroll.resize(content(layout)?, area.size())?;
+        self.scroll
+            .resize(content(self.margins, layout)?, area.size())?;
         let here = Spot {
             at: self.cursor,
             hang: self.hang,
@@ -715,13 +724,13 @@ impl Editor {
         if reveal && let Some(row) = layout.row_of(&self.buffer, here) {
             let top = row.index as f64 * ROW;
             self.scroll
-                .reveal(Rect::new(0.0, top, 0.0, TOP + ROW * 2.0)?)?;
+                .reveal(Rect::new(0.0, top, 0.0, self.margins.0 + ROW * 2.0)?)?;
         }
         Ok(())
     }
 
     fn row_area(&self, column: Rect, index: usize) -> Result<Rect> {
-        let top = column.y() + TOP + index as f64 * ROW - self.scroll.position().y();
+        let top = column.y() + self.margins.0 + index as f64 * ROW - self.scroll.position().y();
         Rect::new(column.x(), top, column.w(), ROW)
     }
 
@@ -828,7 +837,7 @@ impl Widget for Editor {
         let column = column(area)?;
         let mut layout = self.layout.borrow_mut();
         layout.refresh(&self.buffer, column.w(), measure)?;
-        let top = (self.scroll.position().y() - TOP).max(0.0);
+        let top = (self.scroll.position().y() - self.margins.0).max(0.0);
         let first = (top / ROW) as usize;
         let last = ((top + area.h()) / ROW) as usize + 1;
         out.push(Command::PushClip(area))?;
@@ -855,7 +864,7 @@ impl Widget for Editor {
             })?;
         }
         let mut scroll = self.scroll;
-        scroll.resize(content(&layout)?, area.size())?;
+        scroll.resize(content(self.margins, &layout)?, area.size())?;
         scroll.paint(area, theme, out)?;
         out.push(Command::PopClip)
     }
@@ -867,8 +876,8 @@ fn column(area: Rect) -> Result<Rect> {
     Rect::new(x, area.y(), width, area.h())
 }
 
-fn content(layout: &Layout) -> Result<Size> {
-    Size::new(0.0, TOP + layout.rows() as f64 * ROW + BOTTOM)
+fn content((top, bottom): (f64, f64), layout: &Layout) -> Result<Size> {
+    Size::new(0.0, top + layout.rows() as f64 * ROW + bottom)
 }
 
 fn blanked(text: &str) -> String {

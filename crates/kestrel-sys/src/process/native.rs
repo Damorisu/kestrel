@@ -34,6 +34,7 @@ unsafe extern "C" {
     ) -> i32;
     pub(super) fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    fn waitid(kind: u32, id: u32, ended: *mut SigInfo, options: i32) -> i32;
     pub(super) safe fn kill(pid: i32, signal: i32) -> i32;
     pub(super) safe fn killpg(group: i32, signal: i32) -> i32;
 }
@@ -147,6 +148,14 @@ pub(super) fn wait(pid: i32, options: i32) -> Result<Option<i32>> {
     let mut status = 0;
     let ready = retry("waitpid", || unsafe { waitpid(pid, &mut status, options) })?;
     Ok((ready != 0).then_some(status))
+}
+pub(super) fn has_ended(pid: i32) -> Result<bool> {
+    let mut ended = SigInfo::default();
+    let options = WNOHANG | WEXITED | WNOWAIT;
+    retry("waitid", || unsafe {
+        waitid(P_PID, pid.cast_unsigned(), &mut ended, options)
+    })?;
+    Ok(i32::from_ne_bytes(ended.field(SI_PID)) == pid)
 }
 
 #[test]
