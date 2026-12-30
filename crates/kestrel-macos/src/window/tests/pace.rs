@@ -41,6 +41,9 @@ impl Client for Page {
         }
         Ok(true)
     }
+    fn badge(&self) -> usize {
+        usize::from(self.is_busy.get())
+    }
     fn wake(&self) -> Option<Duration> {
         self.is_busy.get().then_some(Duration::from_millis(1))
     }
@@ -112,9 +115,28 @@ fn refreshes(
 fn a_changed_word_asks_only_for_its_own_line() -> Result<()> {
     on_page(|m, c, _| {
         let areas = asked(c, || {
-            c.event(m, NativeEvent::Focus(true));
+            c.event(m, NativeEvent::Focus(true), false);
         });
         assert_eq!(areas, [to_sys_rect(rect(10.0, 100.0, 310.0, 30.0))]);
+    })
+}
+
+#[test]
+fn the_dock_is_told_only_when_the_count_changes() -> Result<()> {
+    on_page(|m, c, desk| {
+        for (is_busy, expected) in [
+            (false, [].as_slice()),
+            (true, &["badge:1"]),
+            (true, &["badge:1"]),
+            (false, &["badge:1", "badge:0"]),
+        ] {
+            desk.is_busy.set(is_busy);
+            c.arm(m);
+            let state = c.host.0.borrow();
+            let events = state.events.iter().map(String::as_str);
+            let told: Vec<_> = events.filter(|event| event.starts_with("badge")).collect();
+            assert_eq!(told, expected);
+        }
     })
 }
 
@@ -122,7 +144,7 @@ fn a_changed_word_asks_only_for_its_own_line() -> Result<()> {
 fn an_unchanged_page_asks_for_nothing() -> Result<()> {
     on_page(|m, c, _| {
         let areas = asked(c, || {
-            c.event(m, NativeEvent::Focus(false));
+            c.event(m, NativeEvent::Focus(false), false);
         });
         assert_eq!(areas, []);
     })
@@ -152,7 +174,7 @@ fn a_key_press_is_shown_at_once_between_automatic_refreshes() -> Result<()> {
         c.arm(m);
         refreshes(m, c, Duration::from_millis(150), true);
         let areas = asked(c, || {
-            c.event(m, NativeEvent::Focus(true));
+            c.event(m, NativeEvent::Focus(true), false);
         });
         assert_eq!(areas.len(), 1);
         let shown = c.state.borrow().screen.shown();

@@ -1,6 +1,6 @@
 use crate::{
-    Builder, Command, Event, Font, Id, Key, KeyState, Measure, Metrics, NamedKey, Point,
-    PointerButton, PointerKind, Rect, Result, Rgba, Role, Theme, visible,
+    Builder, Command, Error, Event, Font, Id, Key, KeyState, MAX_TEXT_BYTES, Measure, Metrics,
+    NamedKey, Point, PointerButton, PointerKind, Rect, Result, Rgba, Role, Theme, visible,
 };
 use kestrel_text::segment::graphemes;
 
@@ -35,13 +35,24 @@ pub trait Widget {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Label {
     text: String,
+    tail: usize,
     font: Font,
 }
 
 impl Label {
     pub fn new(text: &str, font: Font) -> Result<Self> {
+        Self::with_tail(text, "", font)
+    }
+
+    pub fn with_tail(text: &str, tail: &str, font: Font) -> Result<Self> {
+        let tail = visible(tail)?;
+        let text = visible(text)? + &tail;
+        if text.len().max(CUT.len() + tail.len()) > MAX_TEXT_BYTES {
+            return Err(Error::Limit("text bytes"));
+        }
         Ok(Self {
-            text: visible(text)?,
+            text,
+            tail: tail.len(),
             font,
         })
     }
@@ -59,17 +70,21 @@ impl Label {
     }
 
     fn cut(&self, room: f64, measure: &dyn Measure) -> Result<Option<String>> {
-        let room = room - measure.metrics(self.font, CUT)?.width;
-        if room <= 0.0 {
+        let tail = self.text.split_at(self.text.len() - self.tail).1;
+        let ending = format!("{CUT}{tail}");
+        let room = room - measure.metrics(self.font, &ending)?.width;
+        if room < 0.0 {
             return Ok(None);
         }
-        let end = measure.hit(self.font, &self.text, room)?;
+        let most = MAX_TEXT_BYTES - ending.len();
+        let most = self.text.floor_char_boundary(most);
+        let end = measure.hit(self.font, &self.text, room)?.min(most);
         let mut kept = self.text.get(..end).unwrap_or_default();
         if measure.x(self.font, &self.text, end)? > room {
             let last = graphemes(kept).last().map_or(0, str::len);
             kept = kept.get(..end - last).unwrap_or_default();
         }
-        Ok(Some(format!("{}{CUT}", kept.trim_end())))
+        Ok(Some(format!("{}{ending}", kept.trim_end())))
     }
 
     pub fn draw(
@@ -138,6 +153,39 @@ impl Button {
             pressed_inside: None,
         }
     }
+
+    pub fn relabel(&mut self, label: Label) {
+        self.label = label;
+    }
+
+    pub fn draw(
+        &self,
+        area: Rect,
+        dim: bool,
+        theme: &Theme,
+        measure: &dyn Measure,
+        out: &mut Builder,
+    ) -> Result<()> {
+        let edge = if self.focused {
+            (Role::Focus, FOCUS_EDGE)
+        } else {
+            (Role::Track, EDGE)
+        };
+        let face = if self.pressed_inside == Some(true) {
+            Role::Selection
+        } else {
+            Role::Panel
+        };
+        let ink = if dim || !self.enabled {
+            Role::Muted
+        } else {
+            Role::Text
+        };
+        let inner = surface(area, RADIUS, edge, face, theme, out)?;
+        let gap = (PADDING / 2.0).min(inner.w() / 2.0);
+        let inner = Rect::new(inner.x() + gap, inner.y(), inner.w() - gap * 2.0, inner.h())?;
+        self.label.draw(inner, true, theme.color(ink), measure, out)
+    }
 }
 
 impl Widget for Button {
@@ -188,23 +236,7 @@ impl Widget for Button {
         measure: &dyn Measure,
         out: &mut Builder,
     ) -> Result<()> {
-        let edge = if self.focused {
-            (Role::Focus, FOCUS_EDGE)
-        } else {
-            (Role::Track, EDGE)
-        };
-        let face = if self.pressed_inside == Some(true) {
-            Role::Selection
-        } else {
-            Role::Panel
-        };
-        let ink = if self.enabled {
-            Role::Text
-        } else {
-            Role::Muted
-        };
-        let inner = surface(area, RADIUS, edge, face, theme, out)?;
-        self.label.draw(inner, true, theme.color(ink), measure, out)
+        self.draw(area, false, theme, measure, out)
     }
 }
 

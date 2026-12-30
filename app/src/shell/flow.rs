@@ -286,13 +286,13 @@ impl Log {
 
     fn links(&self) -> Vec<FlowLink> {
         let mut links: Vec<FlowLink> = Vec::new();
-        for record in &self.records {
+        for (last, record) in self.records.iter().enumerate() {
             let (from, to, kind) = (Id(record.from), Id(record.to), record.kind.name());
             let same =
                 |link: &&mut FlowLink| link.from == from && link.to == to && link.kind == kind;
             if let Some(link) = links.iter_mut().find(same) {
                 link.count += 1;
-                link.tone = record.tone;
+                (link.tone, link.last) = (record.tone, last);
             } else {
                 links.push(FlowLink {
                     from,
@@ -300,6 +300,7 @@ impl Log {
                     kind: kind.to_owned(),
                     count: 1,
                     tone: record.tone,
+                    last,
                 });
             }
         }

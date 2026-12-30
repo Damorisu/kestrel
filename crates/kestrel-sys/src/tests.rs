@@ -4,6 +4,7 @@ use crate::{
     fs::{Dir, Kind, copy_metadata, ensure_private_dir},
     lineage::*,
     lock::LockFile,
+    memory::pressure,
     peer::{identity, own_code},
     process::{Child, ExitStatus, Signal, Spawn, terminate},
     random, time,
@@ -112,7 +113,7 @@ fn p(s: &str) -> &Path {
 fn abi_probe() {
     let temp = Temp::new("abi");
     let mut src = String::from(
-        "#include <copyfile.h>\n#include <sys/types.h>\n#include <sys/attr.h>\n#include <sys/vnode.h>\n#include <unistd.h>\n#include <sys/socket.h>\n#include <sys/un.h>\n#include <sys/sysctl.h>\n#include <sys/file.h>\n#include <mach/message.h>\n#include <poll.h>\n#include <spawn.h>\n#include <sys/wait.h>\n#include <signal.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <time.h>\n#include <fcntl.h>\n#include <errno.h>\n#include <sys/stat.h>\n#include <libproc.h>\n#include <limits.h>\nint main(void){\nint (*program_fn)(int, void *, uint32_t) = proc_pidpath;\n(void)program_fn;\nint (*fcopyfile_fn)(int, int, copyfile_state_t, copyfile_flags_t) = fcopyfile;\n(void)fcopyfile_fn;\nint (*bulk_fn)(int, void *, void *, size_t, uint64_t) = getattrlistbulk;\n(void)bulk_fn;\n",
+        "#include <copyfile.h>\n#include <sys/types.h>\n#include <sys/attr.h>\n#include <sys/vnode.h>\n#include <unistd.h>\n#include <sys/socket.h>\n#include <sys/un.h>\n#include <sys/sysctl.h>\n#include <sys/file.h>\n#include <mach/message.h>\n#include <poll.h>\n#include <spawn.h>\n#include <sys/wait.h>\n#include <signal.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <time.h>\n#include <fcntl.h>\n#include <errno.h>\n#include <sys/stat.h>\n#include <libproc.h>\n#include <limits.h>\nint main(void){\nint (*program_fn)(int, void *, uint32_t) = proc_pidpath;\n(void)program_fn;\nint (*named_fn)(const char *, void *, size_t *, void *, size_t) = sysctlbyname;\n(void)named_fn;\nint (*fcopyfile_fn)(int, int, copyfile_state_t, copyfile_flags_t) = fcopyfile;\n(void)fcopyfile_fn;\nint (*bulk_fn)(int, void *, void *, size_t, uint64_t) = getattrlistbulk;\n(void)bulk_fn;\n",
     );
     let checks = [
         ("POSIX_SPAWN_SETPGROUP", POSIX_SPAWN_SETPGROUP as i64),
@@ -125,6 +126,14 @@ fn abi_probe() {
         ),
         ("F_DUPFD_CLOEXEC", F_DUPFD_CLOEXEC as i64),
         ("WNOHANG", WNOHANG as i64),
+        ("WEXITED", WEXITED as i64),
+        ("WNOWAIT", WNOWAIT as i64),
+        ("P_PID", P_PID as i64),
+        ("sizeof(idtype_t)", size_of::<u32>() as i64),
+        ("sizeof(id_t)", size_of::<u32>() as i64),
+        ("sizeof(siginfo_t)", size_of::<SigInfo>() as i64),
+        ("_Alignof(siginfo_t)", align_of::<SigInfo>() as i64),
+        ("offsetof(siginfo_t,si_pid)", SI_PID as i64),
         ("SIGHUP", SIGHUP as i64),
         ("SIGINT", SIGINT as i64),
         ("SIGQUIT", SIGQUIT as i64),
@@ -1063,4 +1072,9 @@ fn only_other_programs_can_be_asked_to_end() {
     let mut child = Guard::single(spawn);
     terminate(child.0.pid()).unwrap();
     assert_eq!(child.finish(), ExitStatus::Signaled(15));
+}
+
+#[test]
+fn macos_tells_how_tight_memory_is() {
+    pressure().unwrap();
 }

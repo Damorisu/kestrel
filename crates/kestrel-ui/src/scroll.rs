@@ -1,5 +1,6 @@
 use crate::{
-    Builder, Command, Error, Point, Rect, Result, Rgba, Role, ScrollUnit, Size, Theme, WheelEvent,
+    Builder, Command, Error, Key, KeyEvent, KeyState, NamedKey, Point, Rect, Result, Rgba, Role,
+    ScrollUnit, Size, Theme, WheelEvent,
 };
 use std::ops::Range;
 
@@ -17,6 +18,7 @@ pub struct Scroll {
 }
 
 impl Scroll {
+    pub(crate) const BAR: f64 = THUMB + THUMB_GAP * 2.0;
     pub fn new(content: Size, viewport: Size) -> Self {
         Self {
             content,
@@ -52,6 +54,23 @@ impl Scroll {
             self.position.x() - event.dx() * scale,
             self.position.y() - event.dy() * scale,
         )
+    }
+
+    pub fn key(&mut self, event: &KeyEvent, step: f64) -> Result<Point> {
+        let step = positive(step)?;
+        let (page, whole) = ((self.viewport.h() - step).max(step), self.content.h());
+        let is_plain = event.state() == KeyState::Down && event.modifiers().is_empty();
+        let by = match event.key() {
+            _ if !is_plain => 0.0,
+            Key::Named(NamedKey::Up) => -step,
+            Key::Named(NamedKey::Down) => step,
+            Key::Named(NamedKey::PageUp) => -page,
+            Key::Named(NamedKey::PageDown) | Key::Char(' ') => page,
+            Key::Named(NamedKey::Home) => -whole,
+            Key::Named(NamedKey::End) => whole,
+            _ => 0.0,
+        };
+        self.move_by(0.0, by)
     }
 
     pub fn reveal(&mut self, part: Rect) -> Result<Point> {
@@ -105,7 +124,7 @@ impl Scroll {
 
     pub fn bar_room(&self) -> f64 {
         let shown = thumb_span(self.content.h(), self.viewport.h(), 0.0);
-        shown.map_or(0.0, |_| THUMB + THUMB_GAP * 2.0)
+        shown.map_or(0.0, |_| Self::BAR)
     }
 
     fn settle(&mut self, x: f64, y: f64) -> Result<Point> {

@@ -36,7 +36,7 @@ pub use measure::{Face, Fixed, Font, MAX_FONT_PT, MIN_FONT_PT, Measure, Metrics}
 pub use scroll::Scroll;
 pub use tabs::Tabs;
 pub use target::{Capture, Target, Targets};
-pub use text::{is_hidden, single_line, visible};
+pub use text::{exposed, is_hidden, single_line, visible};
 pub use theme::{Mode, Role, Theme, contrast};
 pub use tree::{Row, Tree};
 pub use widget::{Action, Button, Label, Widget, baseline};

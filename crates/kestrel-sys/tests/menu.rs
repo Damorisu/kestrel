@@ -1,9 +1,9 @@
 use kestrel_sys::{
     Error,
     apple::{
-        Application, Delegate, Main,
+        Application, Canvas, Delegate, Main,
         MenuAction::{self, *},
-        MenuItem, pool,
+        MenuItem, Rect, Size, View, Window, pool,
     },
 };
 use std::{
@@ -24,6 +24,7 @@ unsafe extern "C-unwind" {
     fn objc_msgSend();
     fn CGEventCreateKeyboardEvent(source: Raw, key: u16, down: bool) -> Raw;
     fn CGEventSetFlags(event: Raw, flags: u64);
+    fn CGEventSetIntegerValueField(event: Raw, field: u32, value: i64);
     fn CFRelease(object: Raw);
 }
 
@@ -31,6 +32,15 @@ const COMMAND: usize = 1 << 20;
 const SHIFT: usize = 1 << 17;
 const CAPS_LOCK: usize = 1 << 16;
 const RESERVED: u16 = 40;
+const SOURCE_PROCESS: u32 = 41;
+const AUTOREPEAT: u32 = 8;
+const F: u16 = 3;
+const K: u16 = 40;
+const P: u16 = 35;
+const SIZE: Size = Size {
+    width: 200.0,
+    height: 100.0,
+};
 
 fn selector(name: &CStr) -> Raw {
     unsafe { sel_registerName(name.as_ptr()) }
@@ -70,17 +80,20 @@ fn act(app: Raw, name: &CStr, sender: Raw) -> bool {
     let (send_action, name) = (selector(c"sendAction:to:from:"), selector(name));
     unsafe { send(app, send_action, name, ptr::null_mut(), sender) }
 }
-fn press(bar: Raw, key: u16, modifiers: usize) -> bool {
+fn press(target: Raw, key: u16, modifiers: usize, (process, held): (i64, bool)) -> bool {
     type Send = unsafe extern "C-unwind" fn(Raw, Raw, Raw) -> Raw;
     type Press = unsafe extern "C-unwind" fn(Raw, Raw, Raw) -> bool;
     let source = unsafe { CGEventCreateKeyboardEvent(ptr::null_mut(), key, true) };
     assert!(!source.is_null());
     unsafe { CGEventSetFlags(source, modifiers as u64) };
+    for (field, value) in [(SOURCE_PROCESS, process), (AUTOREPEAT, i64::from(held))] {
+        unsafe { CGEventSetIntegerValueField(source, field, value) };
+    }
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     let event = unsafe { send(class(c"NSEvent"), selector(c"eventWithCGEvent:"), source) };
     unsafe { CFRelease(source) };
     let send = unsafe { transmute::<Dispatch, Press>(objc_msgSend) };
-    unsafe { send(bar, selector(c"performKeyEquivalent:"), event) }
+    unsafe { send(target, selector(c"performKeyEquivalent:"), event) }
 }
 
 const fn item<'a>(
@@ -114,12 +127,18 @@ const ITEMS: [MenuItem<'_>; 12] = [
     item("Kestrel", "최소화", Minimize, "m", COMMAND),
 ];
 
+struct Blank;
+impl View for Blank {
+    fn draw(&self, _: &Main, _: &mut Canvas<'_>, _: Rect) {}
+    fn changed(&self, _: &Main, _: Size, _: f64, _: bool) {}
+}
+
 #[derive(Default)]
 struct Recorder {
     items: RefCell<Vec<String>>,
     presses: RefCell<Vec<bool>>,
     strangers: Cell<[bool; 2]>,
-    commands: RefCell<Vec<u16>>,
+    commands: RefCell<Vec<(u16, bool)>>,
 }
 impl Delegate for Recorder {
     fn launched(&self, main: &Main) {
@@ -129,6 +148,10 @@ impl Delegate for Recorder {
         self.presses.replace(pressed(bar));
         self.strangers
             .replace([ptr::null_mut(), app].map(|sender| act(app, c"copy:", sender)));
+        let window = Window::new(main, SIZE, SIZE, Rc::new(Blank));
+        assert!(window.is_ok());
+        self.presses.borrow_mut().extend(pressed_in(bar, app));
+        drop(window);
         let stopped = Application::new(main).and_then(|app| app.stop(main));
         assert_eq!(stopped, Ok(()))
     }
@@ -136,8 +159,8 @@ impl Delegate for Recorder {
     fn quit_on_close(&self, _: &Main) -> bool {
         false
     }
-    fn command(&self, _: &Main, number: u16) {
-        self.commands.borrow_mut().push(number)
+    fn command(&self, _: &Main, number: u16, by_hand: bool) {
+        self.commands.borrow_mut().push((number, by_hand))
     }
     fn enabled(&self, _: &Main, number: u16) -> bool {
         number != RESERVED
@@ -167,22 +190,31 @@ fn installed(bar: Raw) -> Vec<String> {
     seen
 }
 fn pressed(bar: Raw) -> Vec<bool> {
-    let [a, f, x, c, v, p, k] = [0, 3, 7, 8, 9, 35, 40];
-    let seen = [
+    let [a, x, c, v] = [0, 7, 8, 9];
+    [
         (a, COMMAND),
         (c, COMMAND),
         (x, COMMAND),
         (v, COMMAND),
-        (f, COMMAND),
-        (f, COMMAND | SHIFT),
-        (f, COMMAND | CAPS_LOCK),
-        (f, 0),
-        (k, COMMAND),
+        (F, COMMAND),
+        (F, COMMAND | SHIFT),
+        (F, COMMAND | CAPS_LOCK),
     ]
-    .map(|(key, modifiers)| press(bar, key, modifiers))
-    .to_vec();
-    press(bar, p, COMMAND);
-    seen
+    .map(|(key, modifiers)| press(bar, key, modifiers, (0, false)))
+    .to_vec()
+}
+fn pressed_in(bar: Raw, app: Raw) -> [bool; 8] {
+    let window = get(get(app, c"windows"), c"lastObject");
+    assert!(!get(window, c"contentView").is_null());
+    let mine = press(window, F, COMMAND, (0, false));
+    let others = press(window, F, COMMAND, (4_321, false));
+    let held = press(window, F, COMMAND, (0, true));
+    let again = press(bar, F, COMMAND, (0, false));
+    let unknown = [(bar, F, 0), (bar, K, COMMAND), (window, K, COMMAND)];
+    let unknown = unknown.map(|(target, key, modifiers)| press(target, key, modifiers, (0, false)));
+    let [bare, on_bar, in_window] = unknown;
+    let reserved = press(bar, P, COMMAND, (0, false));
+    [mine, others, held, again, bare, on_bar, in_window, reserved]
 }
 
 fn main() -> Result<(), Error> {
@@ -219,9 +251,12 @@ fn main() -> Result<(), Error> {
     );
     assert_eq!(
         *recorder.presses.borrow(),
-        [true, true, true, true, true, true, true, false, false]
+        [[true; 11].as_slice(), &[false; 4]].concat()
     );
     assert_eq!(recorder.strangers.get(), [true, true]);
-    assert_eq!(*recorder.commands.borrow(), [1, 2, 3, 4, 5, 6, 5]);
+    let commands = recorder.commands.borrow();
+    let (first, later) = commands.split_at(7);
+    assert_eq!(first, [1, 2, 3, 4, 5, 6, 5].map(|number| (number, false)));
+    assert_eq!(later, [(5, true), (5, false), (5, false), (5, false)]);
     Ok(())
 }

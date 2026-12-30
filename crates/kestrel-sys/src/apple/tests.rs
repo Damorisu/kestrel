@@ -178,6 +178,7 @@ fn sdk_layout_symbols_and_encodings() {
 #import <ImageIO/ImageIO.h>
 #import <CoreText/CoreText.h>
 #import <Security/Security.h>
+#import <UserNotifications/UserNotifications.h>
 #import <Kernel/kern/cs_blobs.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -757,7 +758,24 @@ if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("stringFo
 if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("clearContents")),"q16@0:8"))return __LINE__;
 if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("setString:forType:")),"B32@0:8@16@24"))return __LINE__;
 if(!NSPasteboardTypeString)return __LINE__;
+if(check(class_getClassMethod([NSBundle class],sel_registerName("mainBundle")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSBundle class],sel_registerName("bundlePath")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSBundle class],sel_registerName("bundleIdentifier")),"@16@0:8"))return __LINE__;
+if(check(class_getClassMethod([UNUserNotificationCenter class],sel_registerName("currentNotificationCenter")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([UNUserNotificationCenter class],sel_registerName("requestAuthorizationWithOptions:completionHandler:")),"v32@0:8Q16@?24"))return __LINE__;
+if(check(class_getInstanceMethod([UNUserNotificationCenter class],sel_registerName("addNotificationRequest:withCompletionHandler:")),"v32@0:8@16@?24"))return __LINE__;
+if(check(class_getClassMethod([UNNotificationRequest class],sel_registerName("requestWithIdentifier:content:trigger:")),"@40@0:8@16@24@32"))return __LINE__;
+if(check(class_getInstanceMethod([UNMutableNotificationContent class],sel_registerName("setTitle:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([UNMutableNotificationContent class],sel_registerName("setBody:")),"v24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSApplication class],sel_registerName("dockTile")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSDockTile class],sel_registerName("setBadgeLabel:")),"v24@0:8@16"))return __LINE__;
+void (^granted)(BOOL,NSError*)=^(BOOL allowed,NSError *error){(void)allowed;(void)error;};
+if(strcmp(@encode(__typeof__(granted)),"@?"))return __LINE__;
 "#);
+    source.push_str(&format!(
+        "_Static_assert((UNAuthorizationOptionAlert|UNAuthorizationOptionBadge)=={},\"notices\");\n",
+        notice::ALERTS_AND_BADGES
+    ));
     source.push_str(&format!(
         "_Static_assert(NSModalResponseOK=={},\"modal ok\");\n",
         panel::MODAL_OK
@@ -815,6 +833,8 @@ return check(class_getClassMethod(value,@selector(valueWithRect:)),"@48@0:8{CGRe
             "CoreText",
             "-framework",
             "Security",
+            "-framework",
+            "UserNotifications",
             "-o",
             "probe",
         ])

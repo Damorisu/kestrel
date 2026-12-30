@@ -2,7 +2,8 @@
 
 use kestrel_base::rng::Rng;
 use kestrel_ui::{
-    Builder, Command, Error, Mode, Point, Rect, Rgba, Role, Scroll,
+    Builder, Command, Error, Key, KeyEvent, KeyState, Mode, Modifiers, NamedKey, Point, Rect, Rgba,
+    Role, Scroll,
     ScrollPhase::{self, *},
     ScrollUnit::{self, *},
     Size, Theme, WheelEvent, contrast,
@@ -94,6 +95,32 @@ fn partly_visible_rows_are_included() {
     assert_eq!(s.rows(f64::MIN_POSITIVE, 7), Ok(7..7));
     s.resize(size(200., 200.), size(40., 0.)).unwrap();
     assert_eq!(s.rows(50., 10).unwrap().len(), 0);
+}
+
+#[test]
+fn plain_keys_move_by_a_row_a_page_or_to_an_end() {
+    let press = |key, state, modifiers| KeyEvent::new(key, state, false, modifiers).unwrap();
+    let mut s = scroll(1000., 100.);
+    for (key, y) in [
+        (Key::Named(NamedKey::Down), 20.),
+        (Key::Named(NamedKey::PageDown), 100.),
+        (Key::Char(' '), 180.),
+        (Key::Named(NamedKey::Up), 160.),
+        (Key::Named(NamedKey::PageUp), 80.),
+        (Key::Named(NamedKey::End), 900.),
+        (Key::Char('a'), 900.),
+        (Key::Named(NamedKey::Home), 0.),
+    ] {
+        let down = press(key, KeyState::Down, Modifiers::NONE);
+        assert_eq!(s.key(&down, 20.), Ok(at(0., y)), "{key:?}");
+    }
+    for (state, modifiers) in [
+        (KeyState::Up, Modifiers::NONE),
+        (KeyState::Down, Modifiers::SHIFT),
+    ] {
+        let other = press(Key::Named(NamedKey::Down), state, modifiers);
+        assert_eq!(s.key(&other, 20.), Ok(at(0., 0.)));
+    }
 }
 
 #[test]

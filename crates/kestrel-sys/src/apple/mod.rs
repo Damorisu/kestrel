@@ -122,6 +122,8 @@ mod board;
 pub use board::{copy, paste};
 mod panel;
 pub use panel::choose_folder;
+mod notice;
+pub use notice::{ask_for_notices, badge, notify};
 
 mod text;
 pub use text::{Face, Font, Line, Metrics};

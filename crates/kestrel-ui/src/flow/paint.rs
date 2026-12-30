@@ -1,11 +1,12 @@
 use super::{
-    CARD_WIDTH, CELL_ROW, Card, DETAIL, FOOT, Flow, Grid, HEADER, PORT_ROW, Port, Side, Wire,
+    CARD_WIDTH, CELL_ROW, Card, DETAIL, End, FOOT, Flow, Grid, HEADER, PORT_ROW, Port, Side, Wire,
     along, bends,
 };
 use crate::{
     Builder, Command, Label, Measure, Point, Rect, Result, Role, Theme,
     widget::{EDGE, FOCUS_EDGE, PADDING, fill, surface},
 };
+use std::cmp::Ordering;
 
 const GRID: f64 = 32.0;
 const CARD_RADIUS: f64 = 8.0;
@@ -16,7 +17,8 @@ const THIN: f64 = 1.5;
 const THICK: f64 = 2.5;
 const ARROW: (f64, f64) = (7.0, 4.0);
 const BADGE: f64 = 16.0;
-const BADGE_PLACES: [f64; 4] = [0.35, 0.65, 0.2, 0.8];
+const BADGE_PLACES: [f64; 5] = [0.5, 0.35, 0.65, 0.2, 0.8];
+const NEAR_AN_END: f64 = 0.3;
 
 struct Pen<'a> {
     theme: &'a Theme,
@@ -124,12 +126,27 @@ impl Flow {
             pen.fill(Rect::new(canvas.x(), y, canvas.w(), 1.0)?, 0.0, Role::Panel)?;
         }
         let origin = (canvas.x() + dx, canvas.y() + dy);
+        let mut counts = Vec::new();
         for related in [false, true] {
             for wire in &self.wires {
-                if self.relates(wire.from.card, wire.to.card) == related {
-                    self.draw_wire(pen, wire, origin, canvas, related)?;
+                if self.relates(wire.from.card, wire.to.card) == related
+                    && let Some(curve) = self.visible(wire, origin, canvas)
+                {
+                    let look = match (related, self.picked) {
+                        (false, _) => (EDGE, Role::Track),
+                        (true, None) => (THIN, wire.tone),
+                        (true, Some(_)) => (THICK, wire.tone),
+                    };
+                    draw_wire(pen, &curve, wire.to.side, look)?;
+                    if related {
+                        counts.push((wire, curve));
+                    }
                 }
             }
+        }
+        let mut taken = Vec::with_capacity(counts.len());
+        for (wire, curve) in &counts {
+            taken.extend(self.draw_count(pen, (wire, curve), origin, &taken)?);
         }
         for card in &self.cards {
             let area = card.area(origin)?;
@@ -149,68 +166,49 @@ impl Flow {
         Ok(false)
     }
 
-    fn draw_wire(
-        &self,
-        pen: &mut Pen<'_>,
-        wire: &Wire,
-        origin: (f64, f64),
-        canvas: Rect,
-        related: bool,
-    ) -> Result<()> {
-        let Some(curve) = self.curve(wire) else {
-            return Ok(());
-        };
+    fn visible(&self, wire: &Wire, origin: (f64, f64), canvas: Rect) -> Option<[(f64, f64); 4]> {
+        let curve = self.curve(wire)?;
         let curve = curve.map(|(x, y)| (x + origin.0, y + origin.1));
         let outside = |low: f64, high: f64, at: fn(&(f64, f64)) -> f64| {
             curve.iter().map(at).all(|at| at < low) || curve.iter().map(at).all(|at| at > high)
         };
-        if outside(canvas.x(), canvas.right(), |point| point.0)
-            || outside(canvas.y(), canvas.bottom(), |point| point.1)
-        {
-            return Ok(());
-        }
-        let (width, role) = match (related, self.picked) {
-            (false, _) => (EDGE, Role::Track),
-            (true, None) => (THIN, wire.tone),
-            (true, Some(_)) => (THICK, wire.tone),
+        let gone = outside(canvas.x(), canvas.right(), |point| point.0)
+            || outside(canvas.y(), canvas.bottom(), |point| point.1);
+        (!gone).then_some(curve)
+    }
+
+    fn draw_count(
+        &self,
+        pen: &mut Pen<'_>,
+        (wire, curve): (&Wire, &[(f64, f64); 4]),
+        origin: (f64, f64),
+        taken: &[Rect],
+    ) -> Result<Option<Rect>> {
+        let width = (wire.count.width(pen.measure)? + PADDING).ceil().max(BADGE);
+        let badge = |t: f64| {
+            let (x, y) = along(curve, t);
+            Rect::new(x - width / 2.0, y - BADGE / 2.0, width, BADGE)
         };
-        for (from, to) in bends(&curve).zip(bends(&curve).skip(1)) {
-            pen.line(from, to, width, role)?;
-        }
-        let ahead = match wire.to.side {
-            Side::Left => 1.0,
-            Side::Right => -1.0,
+        let wires = |end: End| {
+            let card = self.cards.get(end.card);
+            card.map_or(0, |card| card.wires(end.side, end.row))
         };
-        let [.., (x, y)] = curve;
-        let (length, half) = ARROW;
-        let tip = (x - ahead * (DOT / 2.0 + 1.0), y);
-        for side in [-half, half] {
-            pen.line(tip, (tip.0 - ahead * length, y + side), width, role)?;
-        }
-        if related {
-            let width = (wire.count.width(pen.measure)? + PADDING).ceil().max(BADGE);
-            let badge = |t: f64| {
-                let (x, y) = along(&curve, t);
-                Rect::new(x - width / 2.0, y - BADGE / 2.0, width, BADGE)
-            };
-            let mut area = badge(0.5)?;
-            for t in BADGE_PLACES {
-                if !self.is_covered(area, origin)? {
-                    break;
-                }
-                area = badge(t)?;
+        let least_crowded = match wires(wire.from).cmp(&wires(wire.to)) {
+            Ordering::Less => NEAR_AN_END,
+            Ordering::Equal => 0.5,
+            Ordering::Greater => 1.0 - NEAR_AN_END,
+        };
+        for t in [least_crowded].into_iter().chain(BADGE_PLACES) {
+            let area = badge(t)?;
+            let is_free = taken.iter().all(|other| other.intersect(area).is_none());
+            if is_free && !self.is_covered(area, origin)? {
+                let edge = (wire.tone, EDGE);
+                let face = surface(area, BADGE / 2.0, edge, Role::Bar, pen.theme, pen.out)?;
+                pen.text(&wire.count, face, Align::Center, Role::Text)?;
+                return Ok(Some(area));
             }
-            let face = surface(
-                area,
-                BADGE / 2.0,
-                (role, EDGE),
-                Role::Bar,
-                pen.theme,
-                pen.out,
-            )?;
-            pen.text(&wire.count, face, Align::Center, Role::Text)?;
         }
-        Ok(())
+        Ok(None)
     }
 
     fn draw_card(&self, pen: &mut Pen<'_>, card: &Card, area: Rect) -> Result<()> {
@@ -306,8 +304,15 @@ impl Flow {
                     self.draw_cell(pen, place, row, column)?;
                 }
             }
-            scroll.paint(view, pen.theme, pen.out)
+            Ok(())
         })?;
+        let tracks = Rect::new(
+            view.x(),
+            view.y(),
+            area.right() - view.x(),
+            area.bottom() - view.y(),
+        )?;
+        pen.clipped(tracks, |pen| scroll.paint(tracks, pen.theme, pen.out))?;
         pen.fill(
             Rect::new(area.x(), area.y(), area.w(), EDGE)?,
             0.0,
@@ -350,6 +355,28 @@ impl Flow {
         }
         pen.text(&cell.label, inner, Align::Center, Role::Text)
     }
+}
+
+fn draw_wire(
+    pen: &mut Pen<'_>,
+    curve: &[(f64, f64); 4],
+    into: Side,
+    (width, role): (f64, Role),
+) -> Result<()> {
+    for (from, to) in bends(curve).zip(bends(curve).skip(1)) {
+        pen.line(from, to, width, role)?;
+    }
+    let ahead = match into {
+        Side::Left => 1.0,
+        Side::Right => -1.0,
+    };
+    let [.., (x, y)] = *curve;
+    let (length, half) = ARROW;
+    let tip = (x - ahead * (DOT / 2.0 + 1.0), y);
+    for side in [-half, half] {
+        pen.line(tip, (tip.0 - ahead * length, y + side), width, role)?;
+    }
+    Ok(())
 }
 
 fn draw_port(pen: &mut Pen<'_>, port: &Port, side: Side, card: Rect, row: usize) -> Result<()> {

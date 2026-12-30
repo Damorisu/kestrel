@@ -1,8 +1,8 @@
 use super::page::{Hit, Item, Page};
 use kestrel_md::Document;
 use kestrel_ui::{
-    Builder, Command, Event, Key, KeyState, Measure, NamedKey, Point, PointerButton, PointerKind,
-    Rect, Result, Rgba, Scroll, Size, Theme,
+    Builder, Command, Event, Measure, Point, PointerButton, PointerKind, Rect, Result, Rgba,
+    Scroll, Size, Theme,
 };
 
 const SIDE: f64 = 32.0;
@@ -85,22 +85,12 @@ impl Reader {
 
     pub(super) fn event(&mut self, event: &Event, area: Rect) -> Result<Option<Pick>> {
         self.fit(area)?;
-        let page = (area.h() - STEP).max(STEP);
         match event {
             Event::Wheel(wheel) => {
                 self.scroll.wheel(wheel, STEP)?;
             }
-            Event::Key(key) if key.state() == KeyState::Down && key.modifiers().is_empty() => {
-                let by = match key.key() {
-                    Key::Named(NamedKey::Up) => -STEP,
-                    Key::Named(NamedKey::Down) => STEP,
-                    Key::Named(NamedKey::PageUp) => -page,
-                    Key::Named(NamedKey::PageDown) | Key::Char(' ') => page,
-                    Key::Named(NamedKey::Home) => -self.height - TOP,
-                    Key::Named(NamedKey::End) => self.height + BOTTOM,
-                    _ => return Ok(None),
-                };
-                self.scroll.move_by(0.0, by)?;
+            Event::Key(key) => {
+                self.scroll.key(key, STEP)?;
             }
             Event::Pointer(pointer) => {
                 let inside = area.contains(pointer.position());

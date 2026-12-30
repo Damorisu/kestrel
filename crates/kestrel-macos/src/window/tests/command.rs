@@ -40,6 +40,7 @@ fn bindings() -> Vec<Binding> {
 struct Desk {
     state: Option<EditState>,
     bindings: Vec<Binding>,
+    by_hand: bool,
     host: FakeHost,
     frames: Turning,
 }
@@ -68,6 +69,11 @@ impl Client for Desk {
     fn rejected(&mut self, error: &Error) {
         self.log(format!("rejected {error}"));
     }
+    fn touched(&mut self, by_hand: bool) {
+        if std::mem::replace(&mut self.by_hand, by_hand) != by_hand {
+            self.log(format!("by hand {by_hand}"));
+        }
+    }
     fn bindings(&self) -> Vec<Binding> {
         self.bindings.clone()
     }
@@ -93,6 +99,7 @@ fn desk(
     let client = Desk {
         state: text.map(EditState::new).transpose()?,
         bindings,
+        by_hand: false,
         host: host.clone(),
         frames: Turning::default(),
     };
@@ -113,7 +120,7 @@ fn board(c: &Controller<FakeHost>, text: Option<&str>) {
     c.host.0.borrow_mut().board = text.map(str::to_owned);
 }
 fn select(m: &FakeToken, c: &Rc<Controller<FakeHost>>, name: &str) {
-    c.input(m, InputRequest::Command(name.into()));
+    c.input(m, super::command(name, false));
 }
 
 #[test]
@@ -166,11 +173,25 @@ fn a_command_runs_once_and_only_while_enabled() {
             (UNKNOWN, false, vec![]),
         ] {
             assert_eq!(c.enabled(id), enabled);
-            assert_eq!(seen(c, || c.command(m, id)), log);
+            assert_eq!(seen(c, || c.command(m, id, false)), log);
         }
         c.terminating(m);
         assert!(!c.enabled(RUN));
-        assert!(seen(c, || c.command(m, RUN)).is_empty());
+        assert!(seen(c, || c.command(m, RUN, false)).is_empty());
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_command_tells_whether_a_person_pressed_it() {
+    desk(Some(""), bindings(), |m, c| {
+        let log = seen(c, || c.command(m, RUN, true));
+        let expected = ["by hand true", "command 1", "by hand false"];
+        assert_eq!(log[..3], expected);
+        let log = seen(c, || c.command(m, FAIL, true));
+        let expected = ["by hand true", "command 2", "by hand false"];
+        assert_eq!(log[..3], expected);
+        assert_eq!(seen(c, || c.command(m, RUN, false))[0], "command 1");
     })
     .unwrap();
 }
@@ -185,7 +206,7 @@ fn a_command_commits_the_composition_first() {
         };
         c.input(m, compose);
         assert_eq!(
-            seen(c, || c.command(m, RUN)),
+            seen(c, || c.command(m, RUN, false)),
             [
                 "가ㄴ 6..6",
                 "redraw",
@@ -205,23 +226,23 @@ fn copy_and_cut_write_the_selected_text_before_anything_is_deleted() {
     desk(Some("가나다"), bindings(), |m, c| {
         board(c, Some("전"));
         for id in [Binding::COPY, Binding::CUT] {
-            assert!(seen(c, || c.command(m, id)).is_empty());
+            assert!(seen(c, || c.command(m, id, false)).is_empty());
         }
         assert_eq!(c.host.0.borrow().board.as_deref(), Some("전"));
         select(m, c, "moveLeftAndModifySelection:");
         c.host.0.borrow_mut().fail_board = true;
         for id in [Binding::COPY, Binding::CUT] {
-            let log = seen(c, || c.command(m, id));
+            let log = seen(c, || c.command(m, id, false));
             assert_eq!(log, ["rejected clipboard write failed", "redraw"]);
         }
         c.host.0.borrow_mut().fail_board = false;
-        assert!(seen(c, || c.command(m, Binding::COPY)).is_empty());
+        assert!(seen(c, || c.command(m, Binding::COPY, false)).is_empty());
         assert_eq!(c.host.0.borrow().board.as_deref(), Some("다"));
         board(c, None);
-        let log = seen(c, || c.command(m, Binding::CUT));
+        let log = seen(c, || c.command(m, Binding::CUT, false));
         assert_eq!(log, ["가나 6..6", "redraw"]);
         assert_eq!(c.host.0.borrow().board.as_deref(), Some("다"));
-        let log = seen(c, || c.command(m, Binding::SELECT_ALL));
+        let log = seen(c, || c.command(m, Binding::SELECT_ALL, false));
         assert_eq!(log, ["가나 0..6", "redraw"]);
     })
     .unwrap();
@@ -238,19 +259,19 @@ fn paste_replaces_the_selection_with_one_line() {
             (Some("a".repeat(4_194_305)), "paste bytes limit exceeded"),
         ] {
             board(c, text.as_deref());
-            let log = seen(c, || c.command(m, Binding::PASTE));
+            let log = seen(c, || c.command(m, Binding::PASTE, false));
             assert_eq!(log, [&format!("rejected {reason}"), "redraw"]);
         }
         for text in [None, Some(""), Some("\r\n\n")] {
             board(c, text);
-            assert!(seen(c, || c.command(m, Binding::PASTE)).is_empty());
+            assert!(seen(c, || c.command(m, Binding::PASTE, false)).is_empty());
         }
         c.host.0.borrow_mut().fail_board = true;
-        let log = seen(c, || c.command(m, Binding::PASTE));
+        let log = seen(c, || c.command(m, Binding::PASTE, false));
         assert_eq!(log, ["rejected clipboard read failed", "redraw"]);
         c.host.0.borrow_mut().fail_board = false;
         board(c, Some("가\r\n나\t다\n"));
-        let log = seen(c, || c.command(m, Binding::PASTE));
+        let log = seen(c, || c.command(m, Binding::PASTE, false));
         assert_eq!(log, ["시작 가 나 다 18..18", "redraw"]);
     })
     .unwrap();
@@ -401,8 +422,8 @@ fn the_earliest_wake_wins_redraws_by_tick_result_and_stops_after_terminate() {
     let log_check = Rc::clone(&log);
     let host = FakeHost::new(move |m, c| {
         c.launched(m);
-        c.event(m, NativeEvent::Focus(true));
-        c.command(m, RUN);
+        c.event(m, NativeEvent::Focus(true), false);
+        c.command(m, RUN, false);
         let timers = c.host.0.borrow();
         let delays: Vec<u128> = timers.timers.iter().map(|t| t.0.as_millis()).collect();
         drop(timers);
@@ -435,8 +456,8 @@ fn the_earliest_wake_wins_redraws_by_tick_result_and_stops_after_terminate() {
         pending(m);
         assert_eq!(log_check.borrow().len(), count_before_stale);
         assert!(c.host.0.borrow().timers.is_empty());
-        c.event(m, NativeEvent::Focus(false));
-        c.command(m, RUN);
+        c.event(m, NativeEvent::Focus(false), false);
+        c.command(m, RUN, false);
         assert!(c.host.0.borrow().timers.is_empty());
         Ok(())
     });
@@ -467,17 +488,17 @@ fn wake_is_queried_after_event_command_and_folder_and_recovers_from_later_error(
         assert!(c.host.0.borrow().timers.is_empty());
 
         c.host.0.borrow_mut().fail_later = true;
-        c.event(m, NativeEvent::Focus(true));
+        c.event(m, NativeEvent::Focus(true), false);
         assert!(c.host.0.borrow().timers.is_empty());
 
         c.host.0.borrow_mut().fail_later = false;
-        c.event(m, NativeEvent::Focus(true));
+        c.event(m, NativeEvent::Focus(true), false);
         assert_eq!(c.host.0.borrow().timers.len(), 1);
         assert_eq!(c.host.0.borrow().timers[0].0, Duration::from_millis(25));
         let _ = pop_timer(&c.host);
         c.state.borrow_mut().due = None;
 
-        c.command(m, RUN);
+        c.command(m, RUN, false);
         assert_eq!(c.host.0.borrow().timers.len(), 1);
         assert_eq!(c.host.0.borrow().timers[0].0, Duration::from_millis(30));
         let _ = pop_timer(&c.host);
@@ -485,7 +506,7 @@ fn wake_is_queried_after_event_command_and_folder_and_recovers_from_later_error(
 
         c.host.0.borrow_mut().folder_hook =
             Some(Box::new(|_, _, _| Ok(Some(PathBuf::from("/tmp/vault")))));
-        c.command(m, Binding::OPEN_FOLDER);
+        c.command(m, Binding::OPEN_FOLDER, false);
         assert_eq!(c.host.0.borrow().timers.len(), 1);
         assert_eq!(c.host.0.borrow().timers[0].0, Duration::from_millis(45));
         Ok(())
@@ -530,7 +551,7 @@ fn open_folder_allows_reentry_and_handles_cancel_failure_and_termination() {
             Ok(Some(PathBuf::from("/tmp/vault")))
         }));
         let redraws = c.host.0.borrow().redraw_calls;
-        c.command(m, Binding::OPEN_FOLDER);
+        c.command(m, Binding::OPEN_FOLDER, false);
         assert!(c.host.0.borrow().redraw_calls > redraws);
         assert!(log_check.borrow().iter().any(|s| s == "frame false"));
         assert!(log_check.borrow().iter().any(|s| s == "reentered"));
@@ -539,14 +560,14 @@ fn open_folder_allows_reentry_and_handles_cancel_failure_and_termination() {
         log_check.borrow_mut().clear();
         let redraws = c.host.0.borrow().redraw_calls;
         c.host.0.borrow_mut().folder_hook = Some(Box::new(|_, _, _| Ok(None)));
-        c.command(m, Binding::OPEN_FOLDER);
+        c.command(m, Binding::OPEN_FOLDER, false);
         assert!(log_check.borrow().is_empty());
         assert_eq!(c.host.0.borrow().redraw_calls, redraws);
 
         c.host.0.borrow_mut().folder_hook = Some(Box::new(|_, _, _| {
             Err(Error::Sys(kestrel_sys::Error::Invalid("folder")))
         }));
-        c.command(m, Binding::OPEN_FOLDER);
+        c.command(m, Binding::OPEN_FOLDER, false);
         assert_eq!(
             *log_check.borrow(),
             ["rejected:invalid folder", "frame true"]
@@ -581,7 +602,7 @@ fn open_folder_allows_reentry_and_handles_cancel_failure_and_termination() {
         c.launched(m);
         c.host.0.borrow_mut().folder_hook =
             Some(Box::new(|_, _, _| Ok(Some(PathBuf::from("/tmp/bad")))));
-        c.command(m, Binding::OPEN_FOLDER);
+        c.command(m, Binding::OPEN_FOLDER, false);
         Ok(())
     });
     run_with(
@@ -620,7 +641,7 @@ fn open_folder_allows_reentry_and_handles_cancel_failure_and_termination() {
                 ctrl.terminating(m);
                 next.borrow_mut().take().unwrap()
             }));
-            c.command(m, Binding::OPEN_FOLDER);
+            c.command(m, Binding::OPEN_FOLDER, false);
             assert!(c.host.0.borrow().timers.is_empty());
             Ok(())
         });
@@ -655,7 +676,7 @@ fn each_kind_of_folder_is_asked_for_by_its_own_name() {
                 asked.borrow_mut().push(prompt.to_owned());
                 Ok(Some(PathBuf::from("/tmp/a")))
             }));
-            c.command(m, id);
+            c.command(m, id, false);
         }
         Ok(())
     });
@@ -697,7 +718,7 @@ fn a_command_the_client_requests_runs_once_after_the_event() {
             c.host.0.borrow_mut().folder_hook =
                 Some(Box::new(|_, _, _| Ok(Some(PathBuf::from("/tmp/vault")))));
             c.host.0.borrow_mut().fail_later = fail;
-            c.event(m, NativeEvent::Focus(true));
+            c.event(m, NativeEvent::Focus(true), false);
             if fail {
                 assert_eq!(
                     *log.borrow(),
@@ -714,7 +735,7 @@ fn a_command_the_client_requests_runs_once_after_the_event() {
             assert_eq!(delay, Duration::ZERO);
             fire(m);
             assert_eq!(*log.borrow(), ["event", "folder:/tmp/vault", "frame false"]);
-            c.event(m, NativeEvent::Focus(true));
+            c.event(m, NativeEvent::Focus(true), false);
             let timers = &c.host.0.borrow().timers;
             assert!(timers.iter().all(|(delay, _)| !delay.is_zero()));
             Ok(())
@@ -769,7 +790,7 @@ fn multiline_paste_preserves_newlines_unlike_single_line() {
             c.launched(m);
             for clip in [None, Some(""), Some("\r\n\n"), Some("가\r\n나\t다\n")] {
                 board(c, clip);
-                c.command(m, Binding::PASTE);
+                c.command(m, Binding::PASTE, false);
             }
             Ok(())
         });

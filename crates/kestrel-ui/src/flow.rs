@@ -5,9 +5,9 @@ use crate::{
     Modifiers, NamedKey, Point, PointerButton, PointerEvent, PointerKind, Rect, Result, Role,
     Scroll, ScrollUnit, Size, Theme, WheelEvent, Widget,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-const MAX_NODES: usize = 500;
+const MAX_NODES: usize = 800;
 const MAX_LINKS: usize = 2_000;
 const MAX_COLUMNS: usize = 64;
 const MAX_TEXT_BYTES: usize = 256;
@@ -20,14 +20,14 @@ const DETAIL: f64 = 28.0;
 const FOOT: f64 = 6.0;
 const MARGIN: f64 = 16.0;
 const KEEP: f64 = 48.0;
-const FARTHEST: f64 = 50_000.0;
+const FARTHEST: f64 = 1e12;
 const STEP: f64 = 8.0;
 const SEGMENTS: usize = 16;
 const BEND: (f64, f64) = (24.0, 120.0);
 const REACH: f64 = 6.0;
 const CELL_ROW: f64 = 24.0;
 const NAME_WIDTH: f64 = 128.0;
-const CELL_WIDTH: (f64, f64) = (64.0, 112.0);
+const CELL_WIDTH: (f64, f64) = (84.0, 112.0);
 const SHOWN_KINDS: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +48,7 @@ pub struct FlowLink {
     pub kind: String,
     pub count: u32,
     pub tone: Role,
+    pub last: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +68,7 @@ struct Port {
     incoming: bool,
     kind: String,
     label: Label,
+    wires: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -175,15 +177,26 @@ impl Card {
             Side::Right => &mut self.right,
         };
         let same = |port: &Port| port.incoming == incoming && port.kind == kind;
-        if let Some(row) = ports.iter().position(same) {
+        let mut known = ports.iter_mut().enumerate();
+        if let Some((row, port)) = known.find(|(_, port)| same(port)) {
+            port.wires += 1;
             return Ok(row);
         }
         ports.push(Port {
             incoming,
             kind: kind.to_owned(),
             label: small(kind)?,
+            wires: 1,
         });
         Ok(ports.len() - 1)
+    }
+
+    fn wires(&self, side: Side, row: usize) -> usize {
+        let ports = match side {
+            Side::Left => &self.left,
+            Side::Right => &self.right,
+        };
+        ports.get(row).map_or(0, |port| port.wires)
     }
 
     fn height(&self) -> f64 {
@@ -204,6 +217,10 @@ impl Card {
         Rect::new(x + self.at.0, y + self.at.1, CARD_WIDTH, self.height())
     }
 
+    fn middle(&self) -> f64 {
+        self.at.1 + self.height() / 2.0
+    }
+
     fn covers(&self, x: f64, y: f64) -> bool {
         (0.0..CARD_WIDTH).contains(&(x - self.at.0))
             && (0.0..self.height()).contains(&(y - self.at.1))
@@ -215,39 +232,64 @@ impl Card {
     }
 }
 
-fn place(cards: &mut [Card]) {
-    let mut heights: HashMap<usize, f64> = HashMap::new();
-    for card in cards.iter() {
-        *heights.entry(card.column).or_insert(-CARD_GAP) += card.height() + CARD_GAP;
+fn place(cards: &mut [Card], wires: &[Wire], old: &[Card]) {
+    let mut columns: BTreeMap<usize, (f64, Vec<usize>)> = BTreeMap::new();
+    for (index, card) in cards.iter().enumerate().filter(|(_, card)| !card.moved) {
+        let empty = (-CARD_GAP, Vec::new());
+        let (height, members) = columns.entry(card.column).or_insert(empty);
+        *height += card.height() + CARD_GAP;
+        members.push(index);
     }
-    let tallest = heights.values().copied().fold(0.0, f64::max);
-    let mut tops: HashMap<usize, f64> = heights
-        .into_iter()
-        .map(|(column, height)| (column, ((tallest - height) / 2.0).floor()))
-        .collect();
-    for card in cards {
-        let top = tops.entry(card.column).or_default();
-        card.at = (card.column as f64 * (CARD_WIDTH + COLUMN_GAP), *top);
-        *top += card.height() + CARD_GAP;
-    }
-}
-
-fn replace(cards: &mut [Card], old: &[Card]) {
-    let known: HashMap<Id, &Card> = old.iter().map(|card| (card.id, card)).collect();
-    let top = old.iter().map(|card| card.at.1).reduce(f64::min);
-    let mut tops: HashMap<usize, f64> = HashMap::new();
-    for card in old.iter().filter(|card| !card.moved) {
-        let top = tops.entry(card.column).or_insert(card.at.1);
-        *top = top.min(card.at.1);
-    }
-    for card in cards {
-        if let Some(old) = known.get(&card.id).filter(|old| old.moved) {
-            (card.at, card.moved) = (old.at, true);
-            continue;
+    let taller = |a: &(usize, f64), b: &(usize, f64)| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0));
+    let heights = columns
+        .iter()
+        .map(|(column, (height, _))| (*column, *height));
+    let Some((anchor, tallest)) = heights.max_by(taller) else {
+        return;
+    };
+    let top = |column: usize| {
+        let own = old
+            .iter()
+            .filter(|card| !card.moved && card.column == column);
+        own.map(|card| card.at.1).reduce(f64::min)
+    };
+    let anchored = top(anchor).unwrap_or_default();
+    let mut outward: Vec<_> = columns.into_iter().collect();
+    outward.sort_by_key(|(column, _)| column.abs_diff(anchor));
+    let mut centers: HashMap<usize, f64> = HashMap::new();
+    for (column, (height, members)) in outward {
+        let mut pulls: HashMap<usize, (f64, f64)> = HashMap::new();
+        let mut tied = HashSet::new();
+        for wire in wires {
+            let (from, to) = (wire.from.card, wire.to.card);
+            for (card, other) in [(from, to), (to, from)] {
+                if let Some(center) = centers.get(&other)
+                    && tied.insert((card, other))
+                {
+                    let pull = pulls.entry(card).or_default();
+                    *pull = (pull.0 + center, pull.1 + 1.0);
+                }
+            }
         }
-        let y = tops.entry(card.column).or_insert(top.unwrap_or_default());
-        card.at = (card.column as f64 * (CARD_WIDTH + COLUMN_GAP), *y);
-        *y += card.height() + CARD_GAP;
+        let middle = || anchored + ((tallest - height) / 2.0).floor();
+        let mut next = None;
+        for index in members {
+            let Some(card) = cards.get_mut(index) else {
+                continue;
+            };
+            let half = card.height() / 2.0;
+            let pulled = pulls.get(&index);
+            let pulled = pulled.map(|(sum, count)| (sum / count - half).floor());
+            let y = match next {
+                Some(next) => pulled.map_or(next, |pulled: f64| pulled.max(next)),
+                None => pulled.or_else(|| top(column)).unwrap_or_else(middle),
+            };
+            card.at = (column as f64 * (CARD_WIDTH + COLUMN_GAP), y);
+            next = Some(y + half * 2.0 + CARD_GAP);
+        }
+        let placed = cards.iter().enumerate();
+        let placed = placed.filter(|(_, card)| !card.moved && card.column == column);
+        centers.extend(placed.map(|(index, card)| (index, card.middle())));
     }
 }
 
@@ -292,7 +334,7 @@ impl Flow {
         }
         let mut wires = Vec::with_capacity(links.len());
         let mut seen = HashSet::new();
-        let mut pairs: HashMap<(usize, usize), (Vec<&str>, u64, Role)> = HashMap::new();
+        let mut pairs: HashMap<(usize, usize), (Vec<&str>, u64, &FlowLink)> = HashMap::new();
         let mut sums = vec![(0_u64, 0_u64); cards.len()];
         for link in links {
             let ends = places.get(&link.from).zip(places.get(&link.to));
@@ -320,11 +362,11 @@ impl Flow {
                 tone: link.tone,
             });
             let count = u64::from(link.count);
-            let pair = pairs.entry((from, to)).or_insert((vec![], 0, link.tone));
+            let pair = pairs.entry((from, to)).or_insert((vec![], 0, link));
             pair.0.push(&link.kind);
             pair.1 += count;
-            if pair.2 == Role::Muted {
-                pair.2 = link.tone;
+            if link.last > pair.2.last {
+                pair.2 = link;
             }
             if let Some(sum) = sums.get_mut(from) {
                 sum.0 += count;
@@ -333,9 +375,9 @@ impl Flow {
                 sum.1 += count;
             }
         }
-        place(&mut cards);
+        place(&mut cards, &wires, &[]);
         let font = Font::new(Face::System, 11.0)?;
-        let cell = |(at, (kinds, count, tone)): ((usize, usize), (Vec<&str>, u64, Role))| {
+        let cell = |(at, (kinds, count, latest)): ((usize, usize), (Vec<&str>, u64, &FlowLink))| {
             let shown = kinds.iter().take(SHOWN_KINDS).copied().collect::<Vec<_>>();
             let more = if kinds.len() > SHOWN_KINDS { "…" } else { "" };
             let text = format!("{count} {}{more}", shown.join("·"));
@@ -343,7 +385,7 @@ impl Flow {
                 at,
                 Cell {
                     label: Label::new(&text, font)?,
-                    tone,
+                    tone: latest.tone,
                 },
             ))
         };
@@ -374,9 +416,12 @@ impl Flow {
 
     pub fn update(&mut self, nodes: &[FlowNode], links: &[FlowLink]) -> Result<()> {
         let mut next = Self::new(nodes, links, self.corner.text(), self.total.text())?;
-        if !self.cards.is_empty() {
-            replace(&mut next.cards, &self.cards);
+        for old in self.cards.iter().filter(|card| card.moved) {
+            if let Some(card) = next.cards.iter_mut().find(|card| card.id == old.id) {
+                (card.at, card.moved) = (old.at, true);
+            }
         }
+        place(&mut next.cards, &next.wires, &self.cards);
         let moved = |index: usize| {
             let id = self.cards.get(index)?.id;
             next.cards.iter().position(|card| card.id == id)
@@ -430,10 +475,8 @@ impl Flow {
 
     fn offset(&self, canvas: Rect) -> (f64, f64) {
         let span = |start: fn(&Card) -> f64, length: fn(&Card) -> f64| {
-            let first = self
-                .cards
-                .first()
-                .map_or(0.0, |card| start(card) + length(card) / 2.0);
+            let first = self.cards.first();
+            let first = first.map_or((0.0, 0.0), |card| (start(card), length(card)));
             let ends = self
                 .cards
                 .iter()
@@ -443,10 +486,13 @@ impl Flow {
         };
         let across = span(|card| card.at.0, |_| CARD_WIDTH);
         let down = span(|card| card.at.1, Card::height);
-        let middle = |room: f64, ((start, end), first): ((f64, f64), f64)| {
-            let (least, most) = (room - MARGIN - end, MARGIN - start);
-            let at = if least < most {
-                (room / 2.0 - first).clamp(least, most)
+        let shown = |at: f64, room: f64, start: f64, length: f64| {
+            let margin = ((room - length) / 2.0).floor().clamp(0.0, MARGIN);
+            at.min(room - margin - start - length).max(margin - start)
+        };
+        let opening = |room: f64, ((start, end), first): ((f64, f64), (f64, f64))| {
+            let at = if room - MARGIN - end < MARGIN - start {
+                shown(MARGIN - start, room, first.0, first.1)
             } else {
                 (room - start - end) / 2.0
             };
@@ -454,11 +500,8 @@ impl Flow {
         };
         let (mut x, mut y) = self
             .pan
-            .unwrap_or_else(|| (middle(canvas.w(), across), middle(canvas.h(), down)));
+            .unwrap_or_else(|| (opening(canvas.w(), across), opening(canvas.h(), down)));
         if let Some(card) = self.sought.and_then(|index| self.cards.get(index)) {
-            let shown = |at: f64, room: f64, start: f64, length: f64| {
-                at.min(room - MARGIN - start - length).max(MARGIN - start)
-            };
             x = shown(x, canvas.w(), card.at.0, CARD_WIDTH);
             y = shown(y, canvas.h(), card.at.1, card.height());
         }
@@ -517,14 +560,19 @@ impl Flow {
         let names = NAME_WIDTH.min(area.w() / 3.0).floor();
         let count = (self.cards.len() + 1) as f64;
         let (least, most) = CELL_WIDTH;
-        let cell = ((area.w() - names) / count).clamp(least, most).floor();
         let head = CELL_ROW.min(area.h());
-        let view = Rect::new(
-            area.x() + names,
-            area.y() + head,
-            area.w() - names,
-            area.h() - head,
-        )?;
+        let (width, height) = (area.w() - names, area.h() - head);
+        let (mut w, mut h) = (width, height);
+        for _ in 0..2 {
+            if CELL_ROW * count > h {
+                w = (width - Scroll::BAR).max(0.0);
+            }
+            if least * count > w {
+                h = (height - Scroll::BAR).max(0.0);
+            }
+        }
+        let cell = (w / count).clamp(least, most).floor();
+        let view = Rect::new(area.x() + names, area.y() + head, w, h)?;
         let mut scroll = self.grid;
         scroll.resize(Size::new(cell * count, CELL_ROW * count)?, view.size())?;
         Ok(Grid { view, cell, scroll })
@@ -532,6 +580,9 @@ impl Flow {
 
     fn cell_at(&self, at: Point, area: Rect) -> Result<Option<Pick>> {
         let Grid { view, cell, scroll } = self.table(area)?;
+        if at.x() >= view.right() || at.y() >= view.bottom() {
+            return Ok(None);
+        }
         let index = |at: f64, start: f64, moved: f64, length: f64| {
             (at >= start).then_some(((at - start + moved) / length) as usize)
         };
@@ -654,7 +705,7 @@ impl Flow {
             .iter()
             .enumerate()
             .filter(|(_, card)| card.column == column)
-            .map(|(index, card)| (card.at.1, index))
+            .map(|(index, card)| (card.middle(), index))
             .collect();
         stack.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let place = stack.iter().position(|(_, index)| *index == at);
@@ -662,7 +713,7 @@ impl Flow {
             (NamedKey::Up, Some(place)) => stack.get(place.checked_sub(1)?),
             (NamedKey::Down, Some(place)) => stack.get(place + 1),
             _ => stack.iter().min_by(|a, b| {
-                let gap = |y: f64| (y - here.at.1).abs();
+                let gap = |y: f64| (y - here.middle()).abs();
                 gap(a.0).total_cmp(&gap(b.0))
             }),
         };

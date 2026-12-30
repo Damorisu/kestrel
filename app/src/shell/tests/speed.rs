@@ -134,6 +134,7 @@ fn speed_a_flow_of_five_hundred_cards_moves_smoothly() {
             kind: "지시".to_owned(),
             count: 3,
             tone: Role::Muted,
+            last: 0,
         })
         .collect();
     let mut flow = Flow::new(&nodes, &links, "흐름", "합계").unwrap();

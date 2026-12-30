@@ -180,3 +180,15 @@ fn a_tab_put_first_leaves_the_chosen_one() {
     tabs.put_first(Id(9), "다시").unwrap();
     assert_eq!(titles(&tabs, 900.0).len(), 3);
 }
+
+#[test]
+fn a_tab_that_is_not_there_gets_no_new_name() {
+    let mut t = tabs(2);
+    t.select(Id(2)).unwrap();
+    let before = paint(&t, 300.);
+    t.retitle(Id(3), "셋").unwrap();
+    assert_eq!(paint(&t, 300.), before);
+    t.retitle(Id(1), "하나").unwrap();
+    assert_ne!(paint(&t, 300.), before);
+    assert_eq!(t.selected(), Some(Id(2)));
+}

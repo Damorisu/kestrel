@@ -30,6 +30,7 @@ pub struct WindowOptions {
 }
 
 pub trait Client {
+    fn touched(&mut self, _by_hand: bool) {}
     fn event(&mut self, _: Event, _: &dyn Measure) -> Result<bool> {
         Ok(false)
     }
@@ -62,6 +63,9 @@ pub trait Client {
         None
     }
     fn placed(&mut self, _: Option<String>) {}
+    fn badge(&self) -> usize {
+        0
+    }
     fn closing(&mut self) {}
     fn frame(&self, size: Size, dark: bool, measure: &dyn Measure) -> Result<DisplayList>;
 }
@@ -89,6 +93,7 @@ trait Host: Clone + Sized + 'static {
     fn activate(&self, app: &Self::App, main: &Self::Token);
     fn appearance(&self, app: &Self::App, main: &Self::Token, dark: Option<bool>) -> Result<()>;
     fn menu(&self, app: &Self::App, main: &Self::Token, items: &[MenuItem<'_>]) -> Result<()>;
+    fn badge(&self, main: &Self::Token, count: usize);
     fn read_board(&self, main: &Self::Token) -> Result<Option<String>>;
     fn write_board(&self, main: &Self::Token, text: &str) -> Result<()>;
     fn later(
@@ -159,6 +164,10 @@ impl Host for SystemHost {
 
     fn menu(&self, app: &Self::App, main: &Self::Token, items: &[MenuItem<'_>]) -> Result<()> {
         app.menu(main, items).map_err(Error::Sys)
+    }
+
+    fn badge(&self, main: &Self::Token, count: usize) {
+        let _ = apple::badge(main, count);
     }
 
     fn read_board(&self, main: &Self::Token) -> Result<Option<String>> {
@@ -296,8 +305,8 @@ impl Delegate for AppDelegate {
         self.0.quit_on_close()
     }
 
-    fn command(&self, main: &Main, id: u16) {
-        self.0.command(main, id);
+    fn command(&self, main: &Main, id: u16, by_hand: bool) {
+        self.0.command(main, id, by_hand);
     }
 
     fn enabled(&self, _main: &Main, id: u16) -> bool {
@@ -308,10 +317,10 @@ impl Delegate for AppDelegate {
 struct ContentView(Weak<Controller<SystemHost>>);
 
 impl View for ContentView {
-    fn event(&self, main: &Main, event: NativeEvent) -> Disposition {
+    fn event(&self, main: &Main, event: NativeEvent, by_hand: bool) -> Disposition {
         self.0
             .upgrade()
-            .map_or(Disposition::Consume, |c| c.event(main, event))
+            .map_or(Disposition::Consume, |c| c.event(main, event, by_hand))
     }
     fn input(
         &self,
@@ -345,6 +354,7 @@ struct State<W> {
     metrics: Option<ViewMetrics>,
     screen: Screen,
     client: Option<SharedClient>,
+    badge: usize,
     startup_error: Option<Error>,
 }
 
@@ -373,6 +383,13 @@ impl<H: Host> Controller<H> {
         let Some((_, client)) = self.active() else {
             return;
         };
+        if let Ok(client) = client.try_borrow() {
+            let count = client.badge();
+            let shown = std::mem::replace(&mut self.state.borrow_mut().badge, count);
+            if shown != count {
+                self.host.badge(main, count);
+            }
+        }
         let now = self.host.now();
         let wake = client.try_borrow().ok().and_then(|c| c.wake());
         let owed = self.state.borrow().screen.wait(now);
@@ -416,7 +433,7 @@ impl<H: Host> Controller<H> {
         }
         self.arm(main);
     }
-    fn send(self: &Rc<Self>, main: &H::Token, event: Event) -> bool {
+    fn send(self: &Rc<Self>, main: &H::Token, event: Event, by_hand: bool) -> bool {
         let Some((win, client)) = self.active() else {
             return false;
         };
@@ -424,7 +441,10 @@ impl<H: Host> Controller<H> {
             let Ok(mut client) = client.try_borrow_mut() else {
                 return false;
             };
-            (client.event(event, &self.measure), client.requested())
+            client.touched(by_hand);
+            let result = client.event(event, &self.measure);
+            client.touched(false);
+            (result, client.requested())
         };
         if !matches!(result, Ok(false)) {
             self.respond(&win, main);
@@ -439,14 +459,14 @@ impl<H: Host> Controller<H> {
         let weak = Rc::downgrade(self);
         let queued = self.host.later(main, Duration::ZERO, move |main| {
             if let Some(controller) = weak.upgrade() {
-                controller.command(main, id);
+                controller.command(main, id, false);
             }
         });
         if let Err(error) = queued {
             self.reject(main, &error);
         }
     }
-    fn event(self: &Rc<Self>, main: &H::Token, native: NativeEvent) -> Disposition {
+    fn event(self: &Rc<Self>, main: &H::Token, native: NativeEvent, by_hand: bool) -> Disposition {
         let Some(editor) = self.editor() else {
             return Disposition::Consume;
         };
@@ -478,7 +498,7 @@ impl<H: Host> Controller<H> {
             return Disposition::Consume;
         }
         let scroll = matches!(event, Event::Wheel(_));
-        self.send(main, event);
+        self.send(main, event, by_hand);
         if marked && !click && self.editor().is_some_and(|e| e.is_none_or(|s| !s.marked())) {
             self.sync(main, true);
         }
@@ -488,7 +508,7 @@ impl<H: Host> Controller<H> {
         Disposition::Consume
     }
     fn commit(self: &Rc<Self>, main: &H::Token) -> bool {
-        let committed = self.send(main, Event::Edit(Edit::Unmark));
+        let committed = self.send(main, Event::Edit(Edit::Unmark), false);
         if committed {
             self.sync(main, true);
         }
@@ -520,8 +540,11 @@ impl<H: Host> Controller<H> {
         }
         let edits = matches!(
             request,
-            InputRequest::Insert { .. } | InputRequest::SetMarked { .. } | InputRequest::Command(_)
+            InputRequest::Insert { .. }
+                | InputRequest::SetMarked { .. }
+                | InputRequest::Command { .. }
         );
+        let by_hand = matches!(request, InputRequest::Command { by_hand: true, .. });
         let (reply, event) = match Ime::handle(&editor, request, &self.measure) {
             Ok(handled) => handled,
             Err(error) => {
@@ -536,7 +559,7 @@ impl<H: Host> Controller<H> {
             if tab && editor.marked() && !self.commit(main) {
                 return InputReply::None;
             }
-            self.send(main, event);
+            self.send(main, event, by_hand);
         }
         if let InputReply::FirstRect { screen, actual } = reply {
             return self
@@ -557,19 +580,19 @@ impl<H: Host> Controller<H> {
             })
         })
     }
-    fn command(self: &Rc<Self>, main: &H::Token, id: u16) {
+    fn command(self: &Rc<Self>, main: &H::Token, id: u16, by_hand: bool) {
         if !self.enabled(id) {
             return;
         }
         if self.editor().flatten().is_some_and(|e| e.marked()) && !self.commit(main) {
             return;
         }
-        if let Err(error) = self.perform(main, id) {
+        if let Err(error) = self.perform(main, id, by_hand) {
             self.reject(main, &error);
         }
         self.arm(main);
     }
-    fn perform(self: &Rc<Self>, main: &H::Token, id: u16) -> Result<()> {
+    fn perform(self: &Rc<Self>, main: &H::Token, id: u16, by_hand: bool) -> Result<()> {
         let panel = match id {
             Binding::OPEN_FOLDER => Some("볼트 열기"),
             Binding::OPEN_PROJECT => Some("프로젝트 열기"),
@@ -601,7 +624,10 @@ impl<H: Host> Controller<H> {
         let Some((win, client)) = self.active() else {
             return Ok(());
         };
-        let native = |name: &str| self.input(main, InputRequest::Command(name.to_owned()));
+        let native = |name: &str| {
+            let (name, by_hand) = (name.to_owned(), false);
+            self.input(main, InputRequest::Command { name, by_hand })
+        };
         match id {
             Binding::SELECT_ALL => {
                 native("selectAll:");
@@ -629,7 +655,10 @@ impl<H: Host> Controller<H> {
             }
             id => {
                 if let Ok(mut client) = client.try_borrow_mut() {
-                    client.command(id, &self.measure)?;
+                    client.touched(by_hand);
+                    let done = client.command(id, &self.measure);
+                    client.touched(false);
+                    done?;
                 }
                 self.respond(&win, main);
                 self.sync(main, false);
@@ -886,6 +915,7 @@ fn run_with<H: Host>(host: H, options: WindowOptions, client: Box<dyn Client>) -
                 metrics: None,
                 screen: Screen::default(),
                 client: Some(Rc::new(RefCell::new(client))),
+                badge: 0,
                 startup_error: None,
             }),
         });

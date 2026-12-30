@@ -6,6 +6,7 @@ pub mod apple;
 pub mod fs;
 pub mod lineage;
 pub mod lock;
+pub mod memory;
 pub mod peer;
 pub mod poll;
 pub mod process;

@@ -51,6 +51,10 @@ impl Tabs {
         self.tabs.get(self.selected).map(|(id, _)| *id)
     }
 
+    pub fn has(&self, id: Id) -> bool {
+        self.position(id).is_ok()
+    }
+
     pub fn select(&mut self, id: Id) -> Result<()> {
         self.selected = self.position(id)?;
         self.follow = true;
@@ -68,6 +72,13 @@ impl Tabs {
             None => tabs.push((id, title.to_owned())),
         }
         self.tabs = Self::new(&tabs)?.tabs;
+        Ok(())
+    }
+
+    pub fn retitle(&mut self, id: Id, title: &str) -> Result<()> {
+        if self.has(id) {
+            self.put(id, title)?;
+        }
         Ok(())
     }
 
