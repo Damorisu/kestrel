@@ -36,6 +36,8 @@ pub(super) enum Purpose {
     Cap(Option<Key>),
     Draft(Draft),
     Forget(Vec<String>),
+    Cite,
+    Part(Id, Vec<String>),
 }
 
 pub(super) enum Place {
@@ -57,6 +59,8 @@ pub(super) enum Place {
     Capped(Option<Key>, Option<u64>),
     Drafted(Draft, String),
     Forgotten(String),
+    Cited(Id),
+    Part(Id, String),
 }
 
 pub(super) fn row(id: Id, title: impl Into<String>, enabled: bool) -> Row {
@@ -127,6 +131,12 @@ impl Palette {
                 let mut names = names.into_iter().zip(FIRST..);
                 let name = names.find(|(_, id)| Id(*id) == chosen);
                 name.map(|(name, _)| Place::Forgotten(name))
+            }
+            Purpose::Cite => Some(Place::Cited(chosen)),
+            Purpose::Part(note, places) => {
+                let mut places = places.into_iter().zip(FIRST..);
+                let place = places.find(|(_, id)| Id(*id) == chosen);
+                place.map(|(place, _)| Place::Part(note, place))
             }
         }
     }
@@ -203,6 +213,8 @@ impl Shell {
             | Purpose::Manner(_)
             | Purpose::Scope(..)
             | Purpose::Cap(_)
+            | Purpose::Cite
+            | Purpose::Part(..)
             | Purpose::Forget(_) => {}
             Purpose::Choice(_) => {
                 let unusable = palette.all.iter().filter(|row| !row.enabled);
@@ -354,6 +366,8 @@ impl Shell {
                 self.forget(name);
                 return Ok(());
             }
+            Place::Cited(note) => return self.ask_part(note, measure),
+            Place::Part(note, place) => return self.cite(note, &place, measure),
         };
         self.tell(outcome)
     }

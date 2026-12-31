@@ -1,6 +1,8 @@
 use super::{Event, Judge, Member, Occupied, QUEUE};
 use kestrel_json::jsonl::Reader;
-use kestrel_proto::{Call, MAX_REQUEST, MAX_TOOL_REQUEST, Mode, Refusal, answer, read_request};
+use kestrel_proto::{
+    Call, MAX_LONG_REQUEST, MAX_REQUEST, MAX_TOOL_REQUEST, Mode, Refusal, answer, read_request,
+};
 use kestrel_sys::peer::{Peer, identity};
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
@@ -96,10 +98,10 @@ fn visit(
             return tell.send(Event::Turned(refusal, peer.pid)).ok();
         }
     };
-    let limit = if mode == Mode::Tools {
-        MAX_TOOL_REQUEST
-    } else {
-        MAX_REQUEST
+    let limit = match mode {
+        Mode::Window => MAX_LONG_REQUEST,
+        Mode::Command => MAX_REQUEST,
+        Mode::Tools => MAX_TOOL_REQUEST,
     };
     let mut lines = Reader::new(stream.try_clone().ok()?, limit).ok()?;
     let (outbox, waiting) = sync_channel(QUEUE);

@@ -1,3 +1,4 @@
+mod cite;
 mod daily;
 mod find;
 mod lookout;
@@ -6,12 +7,13 @@ mod reader;
 mod store;
 pub(crate) mod tools;
 
+pub(crate) use cite::Cited;
 pub(crate) use find::{Answer, MAX_PLACES};
 pub(crate) use reader::{Pick, column};
 
 use find::Finding;
 use kestrel_edit::Editor;
-use kestrel_md::{Document, Inline, Kind as Block, Part, parse, plain};
+use kestrel_md::{Document, Inline, Kind as Block, parse, plain};
 use kestrel_ui::{Builder, Event, Id, Measure, Rect, Result as UiResult, Row, Theme, Widget};
 use kestrel_vault::{
     Entry, Error, Index, Kind, Link, Meta, Move, Moved, Result, Stamp, Vault, Watch, clean_title,
@@ -196,23 +198,7 @@ impl Note {
 
     pub(crate) fn place(&mut self, place: &str) -> Option<usize> {
         self.parse().ok()?;
-        let place = shorten(place.rsplit('#').next().unwrap_or_default().trim());
-        let Some(anchor) = place.strip_prefix('^').map(fold) else {
-            let wanted = words(&place);
-            let same = |h: &&Heading| h.title == place || words(&h.title) == wanted;
-            let mut outline = self.study.outline.iter();
-            return outline.find(same).map(|heading| heading.at);
-        };
-        let mut found = None;
-        self.study.document.visit(&mut |part| {
-            if let Part::Block(block) = part
-                && found.is_none()
-                && block.anchor.as_deref().map(fold).as_ref() == Some(&anchor)
-            {
-                found = Some(block.source.start);
-            }
-        });
-        found
+        self.study.part(place).map(|part| part.start)
     }
 
     pub(crate) fn show(&mut self, at: usize) -> UiResult<()> {

@@ -43,6 +43,7 @@ pub(super) const ADD_PLAIN: u16 = 39;
 pub(super) const FORGET_PROFILE: u16 = 40;
 pub(super) const ERASE: u16 = 41;
 pub(super) const SHOW_TASKS: u16 = 42;
+pub(super) const CITE: u16 = 43;
 
 const OWN_IDS: u16 = 1000;
 
@@ -85,7 +86,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 53] = [
+const BINDINGS: [Binding; 54] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -126,6 +127,7 @@ const BINDINGS: [Binding; 53] = [
     keyless(CHOOSE, AGENT, "도구와 모델 고르기…"),
     keyless(MANNER, AGENT, "방식…"),
     keyless(CAP, AGENT, "토큰 상한…"),
+    key(CITE, AGENT, "노트 붙이기…", "l"),
     key(SEND, AGENT, "지시 보내기", "\r"),
     key(HALT, AGENT, "멈추기", "."),
     key(SHOW_ASK, AGENT, "허용 요청 보기", "4"),
@@ -188,6 +190,7 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             DROP_PROJECT => usable.project,
             OPEN_TERMINAL | RUN_COMMAND | NEW_AGENT => usable.space,
             SEND => usable.talk,
+            CITE => usable.vault && (usable.talk || usable.note && usable.space),
             CHOOSE => usable.fresh,
             CAP | MANNER => usable.asks,
             KEEP_PROFILE => usable.fresh || usable.agent,

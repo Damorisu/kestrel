@@ -402,16 +402,22 @@ impl Shell {
             ));
             return Ok(());
         }
-        talk.hand_over()?;
-        let call = match talk.agent {
-            Some(id) => Call::Say { id, text },
+        let (agent, space) = (talk.agent, talk.space);
+        let Some(attached) = self.attached() else {
+            return Ok(());
+        };
+        if let Some(talk) = self.talk_mut() {
+            talk.hand_over()?;
+        }
+        self.projects.ask(match agent {
+            Some(id) => Call::Say { id, text, attached },
             None => Call::Run {
-                space: talk.space,
+                space,
                 setup,
                 text,
+                attached,
             },
-        };
-        self.projects.ask(call);
+        });
         Ok(())
     }
 
@@ -692,6 +698,11 @@ impl Shell {
         }
         let area = regions.get(Area::Composer);
         p.rule(regions.get(Area::Page), area.y() - 1.0)?;
+        if !talk.cited.is_empty() {
+            let names: Vec<&str> = talk.cited.iter().map(|cited| &*cited.name).collect();
+            let told = format!("붙이는 노트  {}", names.join(" · "));
+            p.text(regions.get(Area::Cited), &told, font, Role::Muted, false)?;
+        }
         p.widget(&talk.composer, area)?;
         let view = talk.composer.view(area, p.measure)?;
         if talk.composer.text().is_empty()

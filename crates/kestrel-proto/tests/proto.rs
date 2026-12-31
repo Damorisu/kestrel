@@ -777,6 +777,7 @@ fn an_instruction_is_plain_text_of_a_bounded_length() {
     let say = |text: &str| Call::Say {
         id: id(ID),
         text: text.to_owned(),
+        attached: Vec::new(),
     };
     let quotes = say(&"\"".repeat(MAX_INSTRUCTION));
     let line = request(key(i64::MIN), &quotes);
@@ -790,6 +791,60 @@ fn an_instruction_is_plain_text_of_a_bounded_length() {
         let read = read_request(line.as_bytes());
         assert_eq!(read, Some((key(1), Err(Refusal::Invalid))), "{text:?}");
     }
+}
+
+#[test]
+fn attached_notes_are_bounded_and_come_from_the_window() {
+    let note = |name: &str, size: usize| Excerpt::new(name, &"\"".repeat(size));
+    let say = |attached: Vec<Excerpt>| Call::Say {
+        id: id(ID),
+        text: "읽어 줘".to_owned(),
+        attached,
+    };
+    let clean = Excerpt::new("가\n나", " 첫\r\n\u{202E}둘\t셋\u{0} ");
+    assert_eq!((&*clean.name, &*clean.text), ("가 나", "첫\n둘\t셋"));
+    let full = say(vec![note(&"가".repeat(341), MAX_EXCERPT); 2]);
+    let many = say(vec![note("가", 1); MAX_EXCERPTS]);
+    for call in [&full, &many] {
+        let line = request(key(1), call);
+        assert!(line.len() <= MAX_LONG_REQUEST);
+        assert_eq!(
+            read_request(line.as_bytes()),
+            Some((key(1), Ok(call.clone())))
+        );
+        for role in [Role::Client, Role::App, Role::Tool] {
+            assert_eq!(call.allows(role), role == Role::App);
+        }
+    }
+    assert!(say(Vec::new()).allows(Role::Client));
+    let raw = |name: &str, text: &str| Excerpt {
+        name: name.to_owned(),
+        text: text.to_owned(),
+    };
+    for attached in [
+        vec![note("가", 1); MAX_EXCERPTS + 1],
+        vec![note("가", MAX_EXCERPT + 1)],
+        vec![
+            note("가", MAX_EXCERPT),
+            note("나", MAX_EXCERPT),
+            note("다", 1),
+        ],
+        vec![note(&"가".repeat(342), 1)],
+        vec![raw("", "글")],
+        vec![raw("가\n나", "글")],
+        vec![raw("가", " \n")],
+        vec![raw("가", "글\u{1b}[2J")],
+    ] {
+        let line = request(key(1), &say(attached.clone()));
+        let read = read_request(line.as_bytes());
+        assert_eq!(read, Some((key(1), Err(Refusal::Invalid))), "{attached:?}");
+    }
+    let none =
+        request(key(1), &say(Vec::new())).replace("\"읽어 줘\"", "\"읽어 줘\",\"attached\":[]");
+    assert_eq!(
+        read_request(none.as_bytes()),
+        Some((key(1), Err(Refusal::Invalid)))
+    );
 }
 
 fn change(text: &str, from: &str, to: &str) -> String {
@@ -1319,6 +1374,7 @@ fn notes_are_optional_and_tools_have_no_agent_argument() {
         space: id(ID),
         setup: profiles[0].setup.clone(),
         text: "해".into(),
+        attached: Vec::new(),
     };
     let tool = Call::Tool {
         name: "list_agents".into(),

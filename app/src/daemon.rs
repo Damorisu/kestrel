@@ -2,6 +2,7 @@ mod agent;
 mod agents;
 mod audit;
 mod door;
+mod excerpt;
 mod fence;
 mod ghostty;
 mod git;
@@ -19,6 +20,7 @@ mod tests;
 use crate::state::{ROOT, private};
 use crate::turn::Turn;
 use agents::{Agents, Order, masked_ask};
+use excerpt::Words;
 use ghostty::{Job, Spot};
 use git::{Found, Git, Work};
 use kestrel_base::id::Id as Key;
@@ -689,12 +691,22 @@ impl Daemon {
                 self.agents.sign_in(provider)?;
                 Reply::Done
             }
-            Call::Run { space, setup, text } => {
+            Call::Run {
+                space,
+                setup,
+                text,
+                attached,
+            } => {
                 if !is_sound(&setup) {
                     return Err(Refusal::Invalid);
                 }
                 let folder = self.place(space)?;
-                let order = Order { space, setup, text };
+                let order = Order {
+                    space,
+                    setup,
+                    text,
+                    attached,
+                };
                 let id = self.agents.run(order, &folder, now())?;
                 self.cry(Cry::Ready);
                 Reply::Added(id)
@@ -726,13 +738,14 @@ impl Daemon {
                     .adapt(id, audit::Decision::Adapted(manner), now())?;
                 Reply::Done
             }
-            Call::Say { id, text } => {
+            Call::Say { id, text, attached } => {
                 let agent = self.agents.agent(id)?;
                 if agent.setup.is_plain() && role != Role::App {
                     return Err(Refusal::Denied);
                 }
                 let folder = self.place(agent.space)?;
-                self.agents.say(id, &folder, text, now())?;
+                let words = Words::new(text, &attached)?;
+                self.agents.say(id, &folder, words, now())?;
                 Reply::Done
             }
             Call::Halt { id } => {

@@ -18,6 +18,7 @@ const SEARCH_WIDTH: f64 = 760.0;
 const OPEN_WIDTH: f64 = 160.0;
 pub(super) const OPEN_HEIGHT: f64 = 32.0;
 const COMPOSER_HEIGHT: f64 = 96.0;
+const CITED_HEIGHT: f64 = 24.0;
 const FOOT_HEIGHT: f64 = OPEN_HEIGHT + GAP * 2.0;
 const FOOT_BUTTON: f64 = 104.0;
 const CHOICE_WIDTH: f64 = 214.0;
@@ -26,6 +27,7 @@ const CAP_WIDTH: f64 = 191.0;
 const STATE_WIDTH: f64 = 96.0;
 const SENDING_WIDTH: f64 = 64.0;
 const TIGHTEST: f64 = 0.8;
+const CROWDED: f64 = 0.6;
 pub(super) const ASK_LINE: f64 = 22.0;
 const ASK_HEAD: f64 = GAP * 1.5 + ASK_LINE * 3.0;
 const ASK_FOOT: f64 = GAP * 2.0 + OPEN_HEIGHT + ASK_LINE;
@@ -59,6 +61,7 @@ pub(super) enum Area {
     SearchField,
     Found,
     Feed,
+    Cited,
     Composer,
     Choice,
     Manner,
@@ -97,6 +100,7 @@ pub(super) struct Foot {
     pub(super) scope: bool,
     pub(super) cap: bool,
     pub(super) halt: bool,
+    pub(super) cited: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -318,8 +322,14 @@ fn talk(page: Rect, shown: Foot) -> Result<Vec<(Id, Rect)>> {
     };
     let row = |x: f64, w: f64| row_at(foot + lift, x, w);
     let whole = |y: f64, h: f64| Rect::new(page.x(), y, page.w(), h);
+    let above = if shown.cited { CITED_HEIGHT } else { 0.0 };
+    let above = (composer - above).max(page.y());
     let mut parts = vec![
-        (Area::Feed.id(), whole(page.y(), composer - page.y())?),
+        (Area::Feed.id(), whole(page.y(), above - page.y())?),
+        (
+            Area::Cited.id(),
+            Rect::new(column.x(), above, column.w(), composer - above)?,
+        ),
         (Area::Composer.id(), whole(composer, foot - composer)?),
         (Area::Send.id(), row(send, button)?),
     ];
@@ -327,8 +337,14 @@ fn talk(page: Rect, shown: Foot) -> Result<Vec<(Id, Rect)>> {
         parts.push((Area::Halt.id(), row(halt, send - GAP - halt)?));
     }
     let share = (room / wanted.max(GAP)).clamp(0.0, 1.0);
+    let even = room / buttons.clone().count().max(1) as f64;
     for (area, width, _) in buttons {
-        let width = ((width + GAP) * share - GAP).floor();
+        let shared = if share < CROWDED {
+            even
+        } else {
+            (width + GAP) * share
+        };
+        let width = (shared - GAP).floor();
         parts.push((area.id(), row_at(foot, x, width)?));
         x += width + GAP;
     }

@@ -2,6 +2,7 @@ pub(super) mod tools;
 use super::Event;
 use super::agent::{Runner, Task, Told, check, forget, instruct, locate, sign_in, stand_by};
 use super::audit::{Decision, record};
+use super::excerpt::Words;
 use super::fence::{Scratch, fence};
 use super::git::Git;
 use super::guard::{barred, guard, located};
@@ -16,8 +17,8 @@ use kestrel_base::id::Id;
 use kestrel_guard::{mask_command, mask_next, mask_text};
 use kestrel_json::{Limits, Number, Value, parse_with, to_string};
 use kestrel_proto::{
-    Act, Agent, Ask, Checkup, Condition, Deed, End, Judge, MAX_AGENTS, MAX_ASKED, MAX_ASKS,
-    MAX_MOMENTS, Manner, Moment, Past, Provider, Refusal, Setup, Timeline, join_title,
+    Act, Agent, Ask, Checkup, Condition, Deed, End, Excerpt, Judge, MAX_AGENTS, MAX_ASKED,
+    MAX_ASKS, MAX_MOMENTS, Manner, Moment, Past, Provider, Refusal, Setup, Timeline, join_title,
 };
 use kestrel_sys::{
     fs::Dir,
@@ -76,6 +77,7 @@ pub(super) struct Order {
     pub(super) space: Id,
     pub(super) setup: Setup,
     pub(super) text: String,
+    pub(super) attached: Vec<Excerpt>,
 }
 
 struct Queued {
@@ -646,6 +648,8 @@ impl Agents {
 
     pub(super) fn run(&mut self, order: Order, folder: &str, now: u64) -> Result<Id, Refusal> {
         self.program(&order.setup, folder)?;
+        let title = title(&order.text);
+        let words = Words::new(order.text, &order.attached)?;
         let full = self.kept.len() >= MAX_AGENTS;
         let old = full.then(|| {
             let old = self.kept.iter().filter(|kept| kept.shown.archived);
@@ -663,7 +667,7 @@ impl Agents {
                 id,
                 space: order.space,
                 setup: order.setup,
-                title: title(&order.text),
+                title,
                 labels: Vec::new(),
                 condition: Condition::Starting,
                 opened: now,
@@ -681,14 +685,14 @@ impl Agents {
             unended: Unended::default(),
             changed: true,
         });
-        let entered = self.enter(id, folder, vec![order.text.clone()], now);
+        let entered = self.enter(id, folder, vec![words.sent], now);
         if let Err(refusal) = entered {
             self.kept.pop();
             let _ = self.dir.remove_dir(name);
             return Err(refusal);
         }
         self.kept.retain(|kept| Some(kept.shown.id) != old);
-        self.note(id, Act::Told(order.text), now);
+        self.note(id, Act::Told(words.told), now);
         Ok(id)
     }
 
@@ -924,9 +928,10 @@ impl Agents {
         &mut self,
         id: Id,
         folder: &str,
-        text: String,
+        words: Words,
         now: u64,
     ) -> Result<(), Refusal> {
+        let Words { told, sent } = words;
         let shown = &self.kept(id)?.shown;
         let provider = shown.setup.provider;
         if shown.is_spent() {
@@ -936,8 +941,7 @@ impl Agents {
         if let Some(queued) = queue.find(|queued| queued.id == id) {
             let room = queued.texts.len() < MAX_TOLD;
             room.then_some(()).ok_or(Refusal::Full)?;
-            queued.texts.push(text.clone());
-            self.note(id, Act::Told(text), now);
+            queued.texts.push(sent);
         } else if let Some(live) = self.live.get_mut(&id) {
             guard(provider, &self.home, Path::new(folder))?;
             let ready = live.ready && !live.runner.is_closed();
@@ -950,8 +954,8 @@ impl Agents {
             }
             (live.rested, live.lasting) = (None, None);
             if !ready {
-                live.waiting.push(text.clone());
-            } else if live.runner.write(&live.adapter.say(&text, now)) {
+                live.waiting.push(sent);
+            } else if live.runner.write(&live.adapter.say(&sent, now)) {
                 live.told += 1;
             } else {
                 return Err(Refusal::Unstarted);
@@ -962,11 +966,10 @@ impl Agents {
                 Condition::Starting
             };
             self.kept(id)?.turn(condition, now);
-            self.note(id, Act::Told(text), now);
         } else {
-            self.enter(id, folder, vec![text.clone()], now)?;
-            self.note(id, Act::Told(text), now);
+            self.enter(id, folder, vec![sent], now)?;
         }
+        self.note(id, Act::Told(told), now);
         let kept = self.kept(id)?;
         kept.changed |= std::mem::take(&mut kept.shown.archived);
         Ok(())

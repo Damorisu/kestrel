@@ -88,6 +88,7 @@ fn a_manner_is_chosen_first_and_later_changed_only_by_a_person() {
         space: hawk.spaces[0].id,
         setup: setup.clone(),
         text: "살펴봐".to_owned(),
+        attached: Vec::new(),
     };
     assert_eq!(tied.asks(), from_ref(&run));
     let worker = Agent {
@@ -315,6 +316,7 @@ fn only_a_person_starts_or_tells_a_command_without_approval() {
         space,
         setup: setup.clone(),
         text: text.to_owned(),
+        attached: Vec::new(),
     };
     assert_eq!(tied.asks(), [run("고쳐 줘")]);
     let worker = Agent {
@@ -338,7 +340,14 @@ fn only_a_person_starts_or_tells_a_command_without_approval() {
     touch(&mut tied, Area::Composer, PointerKind::Up, false);
     order(&mut tied, SEND, true);
     let (id, text) = (worker.id, "더".to_owned());
-    assert_eq!(tied.asks(), [Call::Say { id, text }]);
+    assert_eq!(
+        tied.asks(),
+        [Call::Say {
+            id,
+            text,
+            attached: Vec::new()
+        }]
+    );
     command(&mut tied.shell, NEW_AGENT);
     assert_eq!(tied.sees(Area::Choice), "claude · 기본 모델  ▾");
     assert!(middle(&tied, Area::Manner).0 > 0.0);
@@ -426,6 +435,7 @@ fn another_vault_stays_with_a_profile_and_an_idle_agent() {
         space: hawk.spaces[0].id,
         setup: setup.clone(),
         text: "해".into(),
+        attached: Vec::new(),
     };
     assert!(tied.asks().contains(&run));
     let mut worker = Agent {

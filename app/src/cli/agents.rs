@@ -314,7 +314,12 @@ fn order(seen: &Overview, order: Order, space: Id) -> Result<Call, Error> {
     };
     let text = order.text;
     let setup = asks(setup)?;
-    Ok(Call::Run { space, setup, text })
+    Ok(Call::Run {
+        space,
+        setup,
+        text,
+        attached: Vec::new(),
+    })
 }
 
 pub(crate) fn perform(wire: &mut Wire, errand: Errand, out: &mut dyn Write) -> Result<u8, Error> {
@@ -325,7 +330,11 @@ pub(crate) fn perform(wire: &mut Wire, errand: Errand, out: &mut dyn Write) -> R
         Errand::Send(ending, text) => {
             let agent = find(&seen, &ending)?;
             asks(agent.setup.clone())?;
-            Call::Say { id: agent.id, text }
+            Call::Say {
+                id: agent.id,
+                text,
+                attached: Vec::new(),
+            }
         }
         Errand::Halt(ending) => Call::Halt { id: id(&ending)? },
         Errand::Shelve(ending, archived) => Call::Shelve {
