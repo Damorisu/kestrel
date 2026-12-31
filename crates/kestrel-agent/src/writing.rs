@@ -5,6 +5,16 @@ pub(crate) fn cut(text: &str, longest: usize) -> (&str, bool) {
     (text.get(..end).unwrap_or_default(), end < text.len())
 }
 
+pub fn picture(c: char) -> char {
+    match c {
+        '\n' | '\t' => c,
+        '\0'..='\u{1f}' => char::from_u32(0x2400 + u32::from(c)).unwrap_or(' '),
+        '\u{7f}' => '␡',
+        '\u{80}'..='\u{9f}' => char::REPLACEMENT_CHARACTER,
+        _ => c,
+    }
+}
+
 pub fn visible_chars(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     const ESCAPE: char = '\u{1b}';
     let mut chars = text.char_indices().peekable();
@@ -30,11 +40,7 @@ pub fn visible_chars(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
                 },
                 '\r' if matches!(chars.peek(), Some((_, '\n'))) => {}
                 '\r' => return Some((end, '\n')),
-                '\n' | '\t' => return Some((end, c)),
-                '\0'..='\u{1f}' => {
-                    return Some((end, char::from_u32(0x2400 + u32::from(c)).unwrap_or(' ')));
-                }
-                _ => return Some((end, c)),
+                _ => return Some((end, picture(c))),
             }
         }
     })

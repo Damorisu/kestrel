@@ -2,10 +2,10 @@ use super::Shell;
 use super::flow::{Kind, Log, Part, Record, TERMINAL};
 use super::places::{FIRST, NEW, Purpose, row as choice};
 use super::{FLOW_TAB, FlowView, Palette};
-use crate::daemon::{HIDDEN, mask};
 use crate::note::shorten;
 use kestrel_base::id::Id as Key;
 use kestrel_base::time::DateTime;
+use kestrel_guard::{HIDDEN, mask};
 use kestrel_proto::{Call, Space, Stage, Terminal, clean_command};
 use kestrel_ui::{Id, Measure, Result, Role, Row};
 

@@ -117,7 +117,7 @@ fn a_command_runs_in_its_folder_and_tells_how_it_ended() {
     };
     assert_eq!(asked.recv_timeout(SECOND), Ok(job));
     let terminals = seen(&mut wire).terminals;
-    let shown = "GH_TOKEN=••• make  'a b' $(id)";
+    let shown = "GH_TOKEN=•••";
     assert_eq!(terminals[0].command.as_deref(), Some(shown));
     assert_eq!(terminals[0].stage(), Stage::Opening);
     let home = &place.0;

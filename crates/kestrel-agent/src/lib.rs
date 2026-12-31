@@ -18,7 +18,7 @@ use kestrel_proto::{
 };
 use std::ffi::OsString;
 use std::path::Path;
-pub use writing::{bounded, is_key_line, prefix, visible_chars};
+pub use writing::{bounded, is_key_line, picture, prefix, visible_chars};
 
 pub const MAX_OUTPUT: usize = 16 << 10;
 pub const MAX_CALLS: usize = 1_000;

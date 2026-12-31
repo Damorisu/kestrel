@@ -1,6 +1,6 @@
-use crate::daemon::mask;
 use crate::link::Caller;
 use kestrel_base::id::Id;
+use kestrel_guard::mask;
 use kestrel_proto::{Call, Mode, Reply};
 use kestrel_sys::{process::Signal, signal::SignalPipe, terminal::take_terminal};
 use std::ffi::{OsStr, OsString};

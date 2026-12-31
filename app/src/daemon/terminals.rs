@@ -1,7 +1,7 @@
 use super::ghostty::{Job, Spot, is_handle};
-use super::mask::mask;
 use super::store::{load, save};
 use kestrel_base::id::Id;
+use kestrel_guard::mask;
 use kestrel_json::{Number, Object, Value};
 use kestrel_proto::{
     Ending, MAX_TERMINALS, Refusal, Space, Stage, Terminal, decode_terminals, encode_terminals,
