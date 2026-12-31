@@ -1,3 +1,5 @@
+use super::agents;
+use crate::talk::counted;
 use kestrel_ui::{Flow, FlowLink, FlowNode, Id, Pick, Result, Role, Row, Tree};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,6 +58,7 @@ pub(super) struct Record {
     pub(super) kind: Kind,
     pub(super) text: String,
     pub(super) tone: Role,
+    pub(super) count: u32,
 }
 
 #[derive(PartialEq, Eq)]
@@ -99,9 +102,34 @@ fn record(at: &str, (from, to): (u64, u64), kind: Kind, text: &str, tone: Role) 
         kind,
         text: text.to_owned(),
         tone,
+        count: 1,
     }
 }
 
+const fn width(ch: char) -> usize {
+    if ch < '\u{1100}' { 1 } else { 2 }
+}
+
+fn cut(name: &str, mut room: usize) -> String {
+    let mut kept = String::new();
+    for ch in name.chars() {
+        let Some(left) = room.checked_sub(width(ch)) else {
+            return format!("{}…", kept.trim_end());
+        };
+        room = left;
+        kept.push(ch);
+    }
+    kept
+}
+
+fn pair(from: &str, to: &str) -> String {
+    let spare = |name: &str| NAME.saturating_sub(name.chars().map(width).sum());
+    let (from, to) = (cut(from, NAME + spare(to)), cut(to, NAME + spare(from)));
+    format!("{from} → {to}")
+}
+
+const NAME: usize = 13;
+const RELATED: usize = 22;
 const SPACE: u64 = 101;
 const DESIGN: u64 = 102;
 const BUILD: u64 = 103;
@@ -130,7 +158,7 @@ pub(super) fn demo() -> Log {
         ),
         part(DESIGN, 1, "설계 담당", AGENT, "실행 중", Role::Focus),
         part(BUILD, 2, "구현 담당", HELPER, "실행 중", Role::Focus),
-        part(STUDY, 2, "조사 담당", HELPER, "권한 대기", Role::Warning),
+        part(STUDY, 2, "조사 담당", HELPER, "허용 대기", Role::Warning),
         part(TESTS, 3, "시험 터미널", TERMINAL, "실행 중", Role::Focus),
         part(SERVER, 3, "서버 터미널", TERMINAL, "실행 중", Role::Focus),
         part(
@@ -291,14 +319,14 @@ impl Log {
             let same =
                 |link: &&mut FlowLink| link.from == from && link.to == to && link.kind == kind;
             if let Some(link) = links.iter_mut().find(same) {
-                link.count += 1;
+                link.count = link.count.saturating_add(record.count);
                 (link.tone, link.last) = (record.tone, last);
             } else {
                 links.push(FlowLink {
                     from,
                     to,
                     kind: kind.to_owned(),
-                    count: 1,
+                    count: record.count,
                     tone: record.tone,
                     last,
                 });
@@ -332,7 +360,7 @@ impl Log {
                 enabled: true,
             };
             [
-                row(id * 2, 0, format!("{} {from} → {to}", record.at)),
+                row(id * 2, 0, format!("{} {}", record.at, pair(from, to))),
                 row(
                     id * 2 + 1,
                     1,
@@ -343,7 +371,9 @@ impl Log {
         records.iter().flat_map(row).collect()
     }
 
-    fn summary(&self, pick: Option<Pick>, records: usize) -> Summary {
+    fn summary(&self, pick: Option<Pick>, records: &[(u64, &Record)]) -> Summary {
+        let count = records.iter().map(|(_, record)| u64::from(record.count));
+        let count: u64 = count.sum();
         let (title, note) = match pick {
             None => {
                 let hint = if self.records.is_empty() { EMPTY } else { HINT };
@@ -356,7 +386,7 @@ impl Log {
             }
             Some(Pick::Pair { from, to }) => {
                 let (from, to) = (self.title(from.0), self.title(to.0));
-                (format!("{from} → {to}"), "보낸 쪽 → 받은 쪽".to_owned())
+                (pair(from, to), "보낸 쪽 → 받은 쪽".to_owned())
             }
         };
         let (center, only) = match pick {
@@ -373,14 +403,14 @@ impl Log {
                 return None;
             };
             let shown = only.is_none_or(|only| only == end);
-            let title = self.title(end.0);
-            shown.then(|| format!("{arrow} {title} · {} {}", link.kind, link.count))
+            let (title, count) = (cut(self.title(end.0), RELATED), counted(link.count.into()));
+            shown.then(|| format!("{arrow} {title} · {} {count}", link.kind))
         };
         Summary {
             title,
             note,
             relations: self.links().iter().filter_map(relation).collect(),
-            list: format!("명령 기록 {records}건"),
+            list: format!("명령 기록 {}건", counted(count)),
         }
     }
 }
@@ -391,7 +421,7 @@ impl FlowView {
         Ok(Self {
             flow: Flow::new(&log.nodes(), &log.links(), "보낸 쪽 → 받은 쪽", "합계")?,
             records: Tree::new(&log.rows(&records))?,
-            summary: log.summary(None, records.len()),
+            summary: log.summary(None, &records),
             shown: None,
             log,
         })
@@ -411,7 +441,7 @@ impl FlowView {
         } else {
             self.records = Tree::new(&rows)?;
         }
-        self.summary = self.log.summary(pick, records.len());
+        self.summary = self.log.summary(pick, &records);
         self.shown = pick;
         Ok(())
     }
@@ -425,7 +455,7 @@ impl FlowView {
 
     pub(super) fn node(&self) -> Option<Id> {
         match self.flow.picked()? {
-            Pick::Node(id) => Some(id),
+            Pick::Node(id) => Some(agents::owner(id)),
             Pick::Pair { .. } => None,
         }
     }
@@ -435,7 +465,7 @@ impl FlowView {
         if pick != self.shown {
             let records = self.log.picked(pick);
             self.records = Tree::new(&self.log.rows(&records))?;
-            self.summary = self.log.summary(pick, records.len());
+            self.summary = self.log.summary(pick, &records);
             self.shown = pick;
         }
         Ok(())

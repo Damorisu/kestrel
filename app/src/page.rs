@@ -1,9 +1,9 @@
-use super::reader::Pick;
+use crate::note::Pick;
 use kestrel_md::{Align, Block, Document, Inline, Kind, Part, Property, Span as Mark};
 use kestrel_md::{Task, parse, plain};
 use kestrel_ui::{
-    Face, Font, Measure, PieceKind, Rect, Result, Role, Span, Widths, WrappedRow, baseline,
-    mark_label, wrap,
+    Builder, Command, Face, Font, Measure, PieceKind, Point, Rect, Result, Rgba, Role, Span, Theme,
+    Widths, WrappedRow, baseline, mark_label, wrap,
 };
 use kestrel_vault::tags_of;
 
@@ -24,9 +24,13 @@ const BOX: f64 = 16.0;
 const BAR: f64 = 3.0;
 const CORNER: f64 = 8.0;
 const CHIP: f64 = 4.0;
+const LABEL: f64 = 64.0;
+const STATE: f64 = 128.0;
+const SIGN: f64 = 14.0;
+const TINT: u8 = 72;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Item {
+pub(crate) enum Item {
     Fill {
         area: Rect,
         radius: f64,
@@ -49,7 +53,7 @@ pub(super) enum Item {
 }
 
 impl Item {
-    pub(super) fn is_outside(&self, view: Rect) -> bool {
+    pub(crate) fn is_outside(&self, view: Rect) -> bool {
         let (left, top, bottom) = match self {
             Self::Fill { area, .. } => (area.x(), area.y(), area.bottom()),
             Self::Line { from, to, .. } => (from.0, from.1.min(to.1), from.1.max(to.1)),
@@ -59,10 +63,66 @@ impl Item {
     }
 }
 
+pub(crate) fn draw(
+    items: &[Item],
+    origin: Point,
+    view: Rect,
+    theme: &Theme,
+    out: &mut Builder,
+) -> Result<()> {
+    let at = |x: f64, y: f64| Point::new(x + origin.x(), y + origin.y());
+    let tinted = |color: Rgba| Rgba::new(color.r, color.g, color.b, TINT);
+    for item in items.iter().filter(|item| !item.is_outside(view)) {
+        if out.is_crowded() {
+            break;
+        }
+        out.push(match item {
+            Item::Fill {
+                area,
+                radius,
+                role,
+                tint,
+            } => {
+                let place = at(area.x(), area.y())?;
+                let color = theme.color(*role);
+                Command::Fill {
+                    rect: Rect::new(place.x(), place.y(), area.w(), area.h())?,
+                    radius: radius.min(area.w().min(area.h()) / 2.0),
+                    color: if *tint { tinted(color) } else { color },
+                }
+            }
+            Item::Line {
+                from,
+                to,
+                width,
+                role,
+            } => Command::Line {
+                from: at(from.0, from.1)?,
+                to: at(to.0, to.1)?,
+                width: *width,
+                color: theme.color(*role),
+            },
+            Item::Text {
+                x,
+                base,
+                font,
+                role,
+                text,
+            } => Command::Text {
+                origin: Point::new(x + origin.x(), (base + origin.y()).round())?,
+                font: *font,
+                color: theme.color(*role),
+                text: text.clone(),
+            },
+        })?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Hit {
-    pub(super) area: Rect,
-    pub(super) pick: usize,
+pub(crate) struct Hit {
+    pub(crate) area: Rect,
+    pub(crate) pick: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -90,19 +150,19 @@ struct Run {
     dress: Dress,
 }
 
-pub(super) struct Page<'a> {
+pub(crate) struct Page<'a> {
     known: &'a dyn Fn(&Pick) -> bool,
     measure: &'a dyn Measure,
     widths: Widths,
-    pub(super) y: f64,
-    pub(super) items: Vec<Item>,
-    pub(super) hits: Vec<Hit>,
-    pub(super) picks: Vec<Pick>,
-    pub(super) tops: Vec<(usize, f64)>,
+    pub(crate) y: f64,
+    pub(crate) items: Vec<Item>,
+    pub(crate) hits: Vec<Hit>,
+    pub(crate) picks: Vec<Pick>,
+    pub(crate) tops: Vec<(usize, f64)>,
 }
 
 impl<'a> Page<'a> {
-    pub(super) fn new(known: &'a dyn Fn(&Pick) -> bool, measure: &'a dyn Measure) -> Self {
+    pub(crate) fn new(known: &'a dyn Fn(&Pick) -> bool, measure: &'a dyn Measure) -> Self {
         Self {
             known,
             measure,
@@ -115,12 +175,109 @@ impl<'a> Page<'a> {
         }
     }
 
-    pub(super) fn document(&mut self, document: &Document, source: &str, width: f64) -> Result<()> {
+    pub(crate) fn document(&mut self, document: &Document, source: &str, width: f64) -> Result<()> {
         let properties = document.properties(source);
         if !properties.is_empty() {
             self.front(&properties, width)?;
         }
         self.blocks(&document.blocks, 0.0, width, GAP, Role::Text)
+    }
+
+    pub(crate) fn markdown(&mut self, text: &str, width: f64) -> Result<()> {
+        match parse(text) {
+            Ok(document) => self.blocks(&document.blocks, 0.0, width, GAP, Role::Text),
+            Err(_) => self.small(text, Role::Text, width),
+        }
+    }
+
+    pub(crate) fn small(&mut self, text: &str, role: Role, width: f64) -> Result<()> {
+        self.text(text, small(role)?, 0.0, width)
+    }
+
+    pub(crate) fn quote(&mut self, text: &str, width: f64) -> Result<()> {
+        let plate = self.plate(0.0, width)?;
+        let look = Look {
+            font: Font::new(Face::System, BODY_PT)?,
+            line: BODY_LINE,
+            role: Role::Text,
+        };
+        self.y += PAD - CELL_Y;
+        self.text(text, look, PAD, width - PAD * 2.0)?;
+        self.y += PAD - CELL_Y;
+        self.stretch(plate)
+    }
+
+    pub(crate) fn row(
+        &mut self,
+        label: &str,
+        what: &str,
+        (state, tone): (&str, Role),
+        width: f64,
+    ) -> Result<()> {
+        let top = self.y;
+        self.text(label, small(Role::Muted)?, 0.0, LABEL)?;
+        let mut below = std::mem::replace(&mut self.y, top);
+        let room = (width - LABEL - STATE).max(NARROW);
+        let look = Look {
+            line: SMALL_LINE,
+            ..mono()?
+        };
+        self.text(what, look, LABEL, room)?;
+        below = below.max(std::mem::replace(&mut self.y, top));
+        let run = Run {
+            text: state.to_owned(),
+            font: Font::new(Face::System, SMALL_PT)?,
+            dress: Dress::default(),
+        };
+        let place = (width - STATE).max(0.0);
+        self.paragraph(&[run], small(tone)?, place, STATE, Align::Right)?;
+        self.y = self.y.max(below);
+        Ok(())
+    }
+
+    pub(crate) fn sheet(&mut self, text: &str, is_patch: bool, width: f64) -> Result<()> {
+        let plate = self.plate(0.0, width)?;
+        self.y += PAD / 2.0;
+        self.lines(text, is_patch, (PAD, width - PAD * 2.0))?;
+        self.y += PAD / 2.0;
+        self.stretch(plate)
+    }
+
+    pub(crate) fn lines(
+        &mut self,
+        text: &str,
+        is_patch: bool,
+        (x, width): (f64, f64),
+    ) -> Result<()> {
+        if !is_patch {
+            return self.text(text, mono()?, x, width);
+        }
+        for line in text.split('\n') {
+            let (sign, rest) = match line.as_bytes().first() {
+                Some(b'+' | b'-' | b' ') => line.split_at(1),
+                _ => ("", line),
+            };
+            let role = match sign {
+                "+" => Some(Role::Focus),
+                "-" => Some(Role::Danger),
+                _ => None,
+            };
+            let (top, at) = (self.y, self.items.len());
+            self.text(sign, mono()?, x, SIGN)?;
+            self.y = top;
+            self.text(rest, mono()?, x + SIGN, (width - SIGN).max(NARROW))?;
+            if let Some(role) = role {
+                let area = Rect::new(x - CELL_Y, top, width + CELL_Y * 2.0, self.y - top)?;
+                let back = Item::Fill {
+                    area,
+                    radius: 0.0,
+                    role,
+                    tint: true,
+                };
+                self.items.insert(at, back);
+            }
+        }
+        Ok(())
     }
 
     fn front(&mut self, properties: &[Property], width: f64) -> Result<()> {
@@ -697,6 +854,22 @@ impl<'a> Page<'a> {
         }
         Ok(())
     }
+}
+
+fn mono() -> Result<Look> {
+    Ok(Look {
+        font: Font::new(Face::Mono, CODE_PT)?,
+        line: CODE_LINE,
+        role: Role::Text,
+    })
+}
+
+fn small(role: Role) -> Result<Look> {
+    Ok(Look {
+        font: Font::new(Face::System, SMALL_PT)?,
+        line: SMALL_LINE,
+        role,
+    })
 }
 
 fn value(property: &Property) -> Vec<Inline> {

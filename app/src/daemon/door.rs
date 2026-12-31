@@ -1,13 +1,15 @@
-use super::{Event, Judge, Member, QUEUE};
+use super::{Event, Judge, Member, Occupied, QUEUE};
 use kestrel_json::jsonl::Reader;
 use kestrel_proto::{Call, MAX_REQUEST, Refusal, answer, read_request};
 use kestrel_sys::peer::{Peer, identity};
+use std::collections::HashSet;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::AsFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::{
     Arc,
+    atomic::Ordering,
     mpsc::{Receiver, SyncSender, sync_channel},
 };
 use std::thread;
@@ -27,6 +29,7 @@ fn start(name: &str, run: impl FnOnce() + Send + 'static) -> io::Result<()> {
 pub(super) fn open(
     listener: UnixListener,
     judge: Judge,
+    occupied: Occupied,
     tell: SyncSender<Event>,
 ) -> io::Result<()> {
     let seats = Arc::new(());
@@ -40,9 +43,10 @@ pub(super) fn open(
                 continue;
             }
             let (seat, judge, tell) = (seats.clone(), judge.clone(), tell.clone());
+            let occupied = occupied.clone();
             let _ = start("visit", move || {
                 let _seat = seat;
-                visit(id, stream, &judge, &tell);
+                visit(id, stream, &judge, &occupied, &tell);
             });
         }
     })
@@ -65,15 +69,24 @@ fn greeting(mut stream: &UnixStream) -> Option<Vec<u8>> {
     Some(line)
 }
 
-fn visit(id: u64, mut stream: UnixStream, judge: &Judge, tell: &SyncSender<Event>) -> Option<()> {
+fn visit(
+    id: u64,
+    mut stream: UnixStream,
+    judge: &Judge,
+    occupied: &Occupied,
+    tell: &SyncSender<Event>,
+) -> Option<()> {
     let peer = identity(stream.as_fd()).ok()?;
     let peer = Some(peer).filter(Peer::is_same_user)?;
     stream.set_write_timeout(Some(WRITE)).ok()?;
     let (key, call) = read_request(&greeting(&stream)?)?;
     let admitted = match call {
-        Ok(Call::Hello { mode }) => judge(&peer, mode)
-            .map(|role| (mode, role))
-            .ok_or(Refusal::Stranger),
+        Ok(Call::Hello { mode }) => judge(&peer, mode).map(|role| (mode, role)).ok_or_else(|| {
+            match occupied.load(Ordering::Relaxed) {
+                true => Refusal::Busy,
+                false => Refusal::Stranger,
+            }
+        }),
         _ => Err(Refusal::Invalid),
     };
     let (mode, role) = match admitted {
@@ -91,6 +104,7 @@ fn visit(id: u64, mut stream: UnixStream, judge: &Judge, tell: &SyncSender<Event
         mode,
         role,
         watching: false,
+        following: HashSet::new(),
         outbox,
     };
     tell.send(Event::Joined(id, key, member)).ok()?;

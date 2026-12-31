@@ -10,7 +10,7 @@ pub(super) const SHOW_FLOW: u16 = 6;
 pub(super) const NEW_NOTE: u16 = 7;
 pub(super) const SWITCH_NOTE: u16 = 8;
 pub(super) const SEARCH_NOTES: u16 = 9;
-const NEW_AGENT: u16 = 10;
+pub(super) const NEW_AGENT: u16 = 10;
 pub(super) const CLOSE_TAB: u16 = 11;
 pub(super) const SAVE_NOTE: u16 = 12;
 pub(super) const READ_OR_EDIT: u16 = 13;
@@ -30,6 +30,18 @@ pub(super) const SHOW_TERMINAL: u16 = 26;
 pub(super) const MAKE_SPACE: u16 = 27;
 pub(super) const ARCHIVE_SPACE: u16 = 28;
 pub(super) const RESTORE_SPACE: u16 = 29;
+pub(super) const SEND: u16 = 30;
+pub(super) const HALT: u16 = 31;
+pub(super) const SHELVE: u16 = 32;
+pub(super) const UNSHELVE: u16 = 33;
+pub(super) const SHOW_ASK: u16 = 34;
+pub(super) const CHOOSE: u16 = 35;
+pub(super) const CAP: u16 = 36;
+pub(super) const MANNER: u16 = 37;
+pub(super) const KEEP_PROFILE: u16 = 38;
+pub(super) const ADD_PLAIN: u16 = 39;
+pub(super) const FORGET_PROFILE: u16 = 40;
+pub(super) const ERASE: u16 = 41;
 
 const OWN_IDS: u16 = 1000;
 
@@ -38,6 +50,7 @@ const FILE: &str = "파일";
 const EDIT: &str = "편집";
 const VIEW: &str = "보기";
 const SPACE: &str = "작업 공간";
+const AGENT: &str = "에이전트";
 const TERMINAL: &str = "터미널";
 const WINDOW: &str = "윈도우";
 
@@ -64,13 +77,6 @@ const fn shifted(
     }
 }
 
-const fn later(id: u16, menu: &'static str, title: &'static str, letter: &'static str) -> Binding {
-    Binding {
-        enabled: false,
-        ..key(id, menu, title, letter)
-    }
-}
-
 const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     Binding {
         modifiers: Modifiers::NONE,
@@ -78,7 +84,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 40] = [
+const BINDINGS: [Binding; 52] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -89,7 +95,6 @@ const BINDINGS: [Binding; 40] = [
     keyless(DROP_PROJECT, FILE, "프로젝트 빼기"),
     key(SWITCH_NOTE, FILE, "빠른 전환", "p"),
     keyless(FIND_TAG, FILE, "태그로 찾기"),
-    later(NEW_AGENT, FILE, "새 에이전트", "t"),
     key(SAVE_NOTE, FILE, "저장", "s"),
     keyless(RENAME, FILE, "이름 바꾸기…"),
     keyless(RELOCATE, FILE, "폴더로 옮기기…"),
@@ -115,6 +120,19 @@ const BINDINGS: [Binding; 40] = [
     shifted(MAKE_SPACE, SPACE, "작업 공간 만들기…", "n"),
     keyless(ARCHIVE_SPACE, SPACE, "작업 공간 보관"),
     keyless(RESTORE_SPACE, SPACE, "보관한 작업 공간 되살리기…"),
+    key(NEW_AGENT, AGENT, "새 에이전트", "t"),
+    keyless(CHOOSE, AGENT, "도구와 모델 고르기…"),
+    keyless(MANNER, AGENT, "방식…"),
+    keyless(CAP, AGENT, "토큰 상한…"),
+    key(SEND, AGENT, "지시 보내기", "\r"),
+    key(HALT, AGENT, "멈추기", "."),
+    key(SHOW_ASK, AGENT, "허용 요청 보기", "4"),
+    keyless(SHELVE, AGENT, "에이전트 보관"),
+    keyless(UNSHELVE, AGENT, "보관한 에이전트 되살리기…"),
+    keyless(ERASE, AGENT, "보관한 에이전트 지우기…"),
+    keyless(KEEP_PROFILE, AGENT, "프로필로 저장…"),
+    keyless(ADD_PLAIN, AGENT, "승인 없는 명령 추가…"),
+    keyless(FORGET_PROFILE, AGENT, "프로필 지우기…"),
     shifted(OPEN_TERMINAL, TERMINAL, "터미널 열기", "t"),
     key(RUN_COMMAND, TERMINAL, "명령 실행…", "r"),
     keyless(SHOW_TERMINAL, TERMINAL, "Ghostty에서 보기"),
@@ -141,6 +159,14 @@ pub(super) struct Usable {
     pub(super) versioned: bool,
     pub(super) extra: bool,
     pub(super) archived: bool,
+    pub(super) talk: bool,
+    pub(super) fresh: bool,
+    pub(super) agent: bool,
+    pub(super) asks: bool,
+    pub(super) profiles: bool,
+    pub(super) busy: bool,
+    pub(super) shelved: bool,
+    pub(super) ask: bool,
 }
 
 pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
@@ -154,9 +180,18 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             NEW_NOTE | TODAY | SWITCH_NOTE | FIND_TAG | SEARCH_NOTES | RESTORE => usable.vault,
             RENAME => usable.name,
             RELOCATE | DISCARD => usable.entry,
-            Binding::OPEN_PROJECT | Binding::CLONE_INTO => usable.link,
+            Binding::OPEN_PROJECT | Binding::CLONE_INTO | ADD_PLAIN => usable.link,
             DROP_PROJECT => usable.project,
-            OPEN_TERMINAL | RUN_COMMAND => usable.space,
+            OPEN_TERMINAL | RUN_COMMAND | NEW_AGENT => usable.space,
+            SEND => usable.talk,
+            CHOOSE => usable.fresh,
+            CAP | MANNER => usable.asks,
+            KEEP_PROFILE => usable.fresh || usable.agent,
+            FORGET_PROFILE => usable.profiles,
+            HALT => usable.busy,
+            SHOW_ASK => usable.ask,
+            SHELVE => usable.agent,
+            UNSHELVE | ERASE => usable.shelved,
             SHOW_TERMINAL => usable.terminal,
             MAKE_SPACE => usable.versioned,
             ARCHIVE_SPACE => usable.extra,
@@ -179,9 +214,8 @@ fn shortcut(binding: &Binding) -> String {
     ];
     let held = marks.iter();
     let held = held.filter(|(one, _)| binding.modifiers.contains(*one));
-    held.map(|(_, mark)| *mark)
-        .chain(binding.key.to_uppercase().chars())
-        .collect()
+    let key = binding.key.replace('\r', "↩").to_uppercase();
+    held.map(|(_, mark)| *mark).chain(key.chars()).collect()
 }
 
 pub(super) fn hint(id: u16) -> Option<(String, &'static str)> {

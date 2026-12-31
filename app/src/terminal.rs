@@ -3,7 +3,7 @@ use kestrel_base::id::Id;
 use kestrel_guard::mask;
 use kestrel_proto::{Call, Mode, Reply};
 use kestrel_sys::{process::Signal, signal::SignalPipe, terminal::take_terminal};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::io::{Write, stdin, stdout};
 use std::os::fd::AsFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -42,8 +42,7 @@ fn say(text: &str) {
     let _ = out.flush();
 }
 
-pub(crate) fn work(home: &Path, id: &OsStr, shell: &Path) -> Option<PathBuf> {
-    let id = Id::parse(id.to_str()?).ok()?;
+pub(crate) fn work(home: &Path, id: Id, shell: &Path) -> Option<PathBuf> {
     let caller = Caller::new(home.to_owned());
     let ask = |call| caller.join(Mode::Command).ok()?.ask(call).ok();
     let Reply::Begun { folder, command } = ask(Call::Begin { id })? else {
@@ -73,7 +72,7 @@ pub(crate) fn work(home: &Path, id: &OsStr, shell: &Path) -> Option<PathBuf> {
     Some(folder)
 }
 
-pub(crate) fn run(home: &Path, id: &OsStr) -> std::io::Error {
+pub(crate) fn run(home: &Path, id: Id) -> std::io::Error {
     let shell = shell();
     let mut last = plain(&shell);
     match work(home, id, &shell) {
@@ -89,6 +88,7 @@ pub(crate) fn run(home: &Path, id: &OsStr) -> std::io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
 
     #[test]
     fn a_signal_is_told_the_way_a_shell_tells_it() {

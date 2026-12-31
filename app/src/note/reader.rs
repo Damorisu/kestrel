@@ -1,8 +1,8 @@
-use super::page::{Hit, Item, Page};
+use crate::page::{Hit, Item, Page, draw};
 use kestrel_md::Document;
 use kestrel_ui::{
-    Builder, Command, Event, Measure, Point, PointerButton, PointerKind, Rect, Result, Rgba,
-    Scroll, Size, Theme,
+    Builder, Command, Event, Measure, Point, PointerButton, PointerKind, Rect, Result, Scroll,
+    Size, Theme,
 };
 
 const SIDE: f64 = 32.0;
@@ -10,7 +10,6 @@ const COLUMN: f64 = 720.0;
 const TOP: f64 = 24.0;
 const BOTTOM: f64 = 96.0;
 const STEP: f64 = 48.0;
-const TINT: u8 = 72;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Pick {
@@ -117,71 +116,16 @@ impl Reader {
 
     pub(super) fn paint(&self, area: Rect, theme: &Theme, out: &mut Builder) -> Result<()> {
         let origin = self.origin(area)?;
-        let shift = |rect: Rect| {
-            Rect::new(
-                rect.x() + origin.x(),
-                rect.y() + origin.y(),
-                rect.w(),
-                rect.h(),
-            )
-        };
         let (left, top) = (area.x() - origin.x(), area.y() - origin.y());
         let view = Rect::new(left, top, area.w(), area.h())?;
         out.push(Command::PushClip(area))?;
-        for item in self.items.iter().filter(|item| !item.is_outside(view)) {
-            if out.is_crowded() {
-                break;
-            }
-            out.push(match item {
-                Item::Fill {
-                    area,
-                    radius,
-                    role,
-                    tint,
-                } => Command::Fill {
-                    rect: shift(*area)?,
-                    radius: radius.min(area.w().min(area.h()) / 2.0),
-                    color: tinted(theme.color(*role), *tint),
-                },
-                Item::Line {
-                    from,
-                    to,
-                    width,
-                    role,
-                } => Command::Line {
-                    from: Point::new(from.0 + origin.x(), from.1 + origin.y())?,
-                    to: Point::new(to.0 + origin.x(), to.1 + origin.y())?,
-                    width: *width,
-                    color: theme.color(*role),
-                },
-                Item::Text {
-                    x,
-                    base,
-                    font,
-                    role,
-                    text,
-                } => Command::Text {
-                    origin: Point::new(x + origin.x(), (base + origin.y()).round())?,
-                    font: *font,
-                    color: theme.color(*role),
-                    text: text.clone(),
-                },
-            })?;
-        }
+        draw(&self.items, origin, view, theme, out)?;
         self.scroll.paint(area, theme, out)?;
         out.push(Command::PopClip)
     }
 }
 
-const fn tinted(color: Rgba, tint: bool) -> Rgba {
-    if tint {
-        Rgba::new(color.r, color.g, color.b, TINT)
-    } else {
-        color
-    }
-}
-
-fn column(area: Rect) -> Result<Rect> {
+pub(crate) fn column(area: Rect) -> Result<Rect> {
     let width = (area.w() - SIDE * 2.0).clamp(1.0, COLUMN);
     let x = area.x() + ((area.w() - width) / 2.0).max(0.0).floor();
     Rect::new(x, area.y(), width, area.h())

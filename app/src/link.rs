@@ -1,16 +1,19 @@
 use crate::daemon;
 use crate::launch::launch;
+use kestrel_base::id::Id as Key;
 use kestrel_json::{
     jsonl::Reader,
     rpc::{Id, Pending},
 };
 use kestrel_proto::{
-    Call, Incoming, MAX_REPLY, Mode, News, Overview, Refusal, Reply, Role, read_incoming, request,
+    Call, Incoming, MAX_REPLY, Mode, News, Overview, Refusal, Reply, Role, Timeline, read_incoming,
+    request,
 };
 use kestrel_sys::{
     peer::{Peer, identity},
     process::terminate,
 };
+use std::collections::VecDeque;
 use std::io::Write;
 use std::net::Shutdown;
 use std::os::fd::AsFd;
@@ -23,6 +26,7 @@ use std::time::{Duration, Instant};
 const REPLY: Duration = Duration::from_secs(10);
 const JOIN: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5_000 });
 const RETRY: Duration = Duration::from_millis(20);
+const MAX_UNANSWERED: usize = 1_000;
 const SETTLED: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +40,7 @@ pub(crate) struct Wire {
     stream: UnixStream,
     lines: Reader<UnixStream>,
     pending: Pending<Call>,
+    heard: VecDeque<News>,
     pub(crate) role: Role,
 }
 
@@ -55,6 +60,7 @@ impl Wire {
             lines: Reader::new(lines, MAX_REPLY).map_err(|_| Trouble::Broken)?,
             stream,
             pending: Pending::default(),
+            heard: VecDeque::new(),
             role: Role::Tool,
         };
         let Reply::Welcome(role) = wire.ask(Call::Hello { mode })? else {
@@ -65,24 +71,52 @@ impl Wire {
     }
 
     pub(crate) fn ask_patiently(&mut self, call: Call) -> Result<Reply, Trouble> {
-        let unlimited = self.stream.set_read_timeout(None);
-        unlimited.map_err(|_| Trouble::Broken)?;
-        self.ask(call)
+        self.ask_within(None, call)
     }
 
     pub(crate) fn ask(&mut self, call: Call) -> Result<Reply, Trouble> {
+        self.ask_within(Some(REPLY), call)
+    }
+
+    fn ask_within(&mut self, limit: Option<Duration>, call: Call) -> Result<Reply, Trouble> {
+        let limited = self.stream.set_read_timeout(limit);
+        limited.map_err(|_| Trouble::Broken)?;
         let asked = send(&self.stream, &mut self.pending, call)?;
         loop {
             let (id, result) = match hear(&mut self.lines).ok_or(Trouble::Broken)? {
                 Incoming::Answer(id, value) => (id, Ok(value)),
                 Incoming::Refused(Some(id), refusal) => (id, Err(refusal)),
                 Incoming::Refused(None, refusal) => return Err(Trouble::Refused(refusal)),
-                Incoming::News(_) => continue,
+                Incoming::News(news) => {
+                    self.keep(news);
+                    continue;
+                }
             };
             let call = self.pending.take(&id).filter(|_| id == asked);
             if let Some(call) = call {
                 let reply = result.and_then(|value| Reply::decode(&call, &value));
                 return reply.map_err(Trouble::Refused);
+            }
+        }
+    }
+
+    fn keep(&mut self, news: News) {
+        let is_overview = |news: &News| matches!(news, News::Overview(_));
+        if is_overview(&news) {
+            self.heard.retain(|old| !is_overview(old));
+        }
+        self.heard.push_back(news);
+    }
+
+    pub(crate) fn listen(&mut self) -> Result<News, Trouble> {
+        if let Some(news) = self.heard.pop_front() {
+            return Ok(news);
+        }
+        let unlimited = self.stream.set_read_timeout(None);
+        unlimited.map_err(|_| Trouble::Broken)?;
+        loop {
+            if let Incoming::News(news) = hear(&mut self.lines).ok_or(Trouble::Broken)? {
+                return Ok(news);
             }
         }
     }
@@ -168,7 +202,9 @@ pub(crate) enum Tie {
 pub(crate) enum Happening {
     Tie(Tie),
     Unreached,
+    Unsent(Call),
     Overview(Overview),
+    Moments(Key, Timeline),
     Answer(Call, Result<Reply, Refusal>),
 }
 
@@ -299,9 +335,11 @@ impl Worker {
     }
 
     fn ask(&mut self, call: Call) {
-        if let Some(joined) = &mut self.joined
-            && send(&joined.stream, &mut joined.pending, call).is_err()
-        {
+        let joined = self.joined.as_mut();
+        let Some(joined) = joined.filter(|joined| joined.pending.len() < MAX_UNANSWERED) else {
+            return self.say(Happening::Unsent(call));
+        };
+        if send(&joined.stream, &mut joined.pending, call).is_err() {
             self.lose();
         }
     }
@@ -314,7 +352,9 @@ impl Worker {
             Incoming::News(News::Overview(overview)) => {
                 return self.say(Happening::Overview(overview));
             }
-            Incoming::News(News::Moments(..)) => return,
+            Incoming::News(News::Moments(id, timeline)) => {
+                return self.say(Happening::Moments(id, timeline));
+            }
             Incoming::News(News::Stopping) => {
                 joined.parting = true;
                 return;
@@ -339,6 +379,8 @@ impl Worker {
         let _ = joined.stream.shutdown(Shutdown::Both);
         self.say(Happening::Tie(Tie::Apart));
         if !joined.pending.is_empty() {
+            let unsent = joined.pending.into_values().map(Happening::Unsent);
+            unsent.for_each(|unsent| self.say(unsent));
             self.say(Happening::Unreached);
         }
         if !joined.parting && joined.since.elapsed() >= SETTLED {

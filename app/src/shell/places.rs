@@ -1,8 +1,10 @@
+use super::choice::{Choice, cap_at, manner_at};
 use super::notes::{Outcome, reason};
+use super::profiles::Draft;
 use super::{Palette, Shell, regions::Area, spaces, terminals};
 use crate::note::{Notes, is_entry, shorten};
 use kestrel_base::id::Id as Key;
-use kestrel_proto::{Source, clean_name, clean_repository};
+use kestrel_proto::{Manner, Setup, Source, clean_name, clean_repository};
 use kestrel_ui::{Edit, EditState, Field, Id, Measure, Result, Role, Row};
 use kestrel_vault::{Entry, Error, Kind, Moved, clean_title, join, split};
 use std::time::Duration;
@@ -24,6 +26,15 @@ pub(super) enum Purpose {
     Branch(Key, Option<Vec<String>>),
     Clone(String),
     Archived,
+    Shelved,
+    Title(Key),
+    Doomed,
+    Erase(Key),
+    Choice(Vec<Choice>),
+    Manner(Option<Key>),
+    Cap(Option<Key>),
+    Draft(Draft),
+    Forget(Vec<String>),
 }
 
 pub(super) enum Place {
@@ -35,6 +46,15 @@ pub(super) enum Place {
     Space(Key, Source),
     Clone(String, String),
     Archived(Id),
+    Shelved(Id),
+    Titled(Key, String),
+    Doomed(Id),
+    Erased(Key),
+    Chosen(Setup),
+    Adapted(Option<Key>, Manner),
+    Capped(Option<Key>, Option<u64>),
+    Drafted(Draft, String),
+    Forgotten(String),
 }
 
 pub(super) fn row(id: Id, title: impl Into<String>, enabled: bool) -> Row {
@@ -84,6 +104,23 @@ impl Palette {
                 repository.map(|repository| Place::Clone(repository, folder))
             }
             Purpose::Archived => Some(Place::Archived(chosen)),
+            Purpose::Shelved => Some(Place::Shelved(chosen)),
+            Purpose::Title(id) => Some(Place::Titled(id, written)),
+            Purpose::Doomed => Some(Place::Doomed(chosen)),
+            Purpose::Erase(id) => (chosen == NEW).then_some(Place::Erased(id)),
+            Purpose::Choice(choices) => {
+                let mut choices = choices.into_iter().zip(FIRST..);
+                let choice = choices.find(|(_, id)| Id(*id) == chosen)?.0;
+                choice.setup.map(Place::Chosen)
+            }
+            Purpose::Manner(agent) => manner_at(chosen).map(|manner| Place::Adapted(agent, manner)),
+            Purpose::Cap(agent) => cap_at(chosen).map(|cap| Place::Capped(agent, cap)),
+            Purpose::Draft(draft) => Some(Place::Drafted(draft, written)),
+            Purpose::Forget(names) => {
+                let mut names = names.into_iter().zip(FIRST..);
+                let name = names.find(|(_, id)| Id(*id) == chosen);
+                name.map(|(name, _)| Place::Forgotten(name))
+            }
         }
     }
 }
@@ -134,6 +171,7 @@ impl Shell {
         let mut rows = palette.found();
         match palette.purpose {
             Purpose::Name(id) => rows = vec![self.naming(id, &palette.written())],
+            Purpose::Title(id) => rows = vec![self.describing(id, &palette.written())],
             Purpose::Folder(_) => rows.extend(self.new_folder(&palette.written())),
             Purpose::Command(ref recent) => {
                 let typed = terminals::typed(&palette.written(), !recent.is_empty());
@@ -147,7 +185,21 @@ impl Shell {
             Purpose::Clone(ref folder) => {
                 rows = vec![spaces::typed_repository(&palette.written(), folder)];
             }
-            Purpose::Open | Purpose::Restore(_) | Purpose::Template | Purpose::Archived => {}
+            Purpose::Draft(ref draft) => rows = vec![self.drafted(draft, &palette.written())],
+            Purpose::Open
+            | Purpose::Restore(_)
+            | Purpose::Template
+            | Purpose::Archived
+            | Purpose::Shelved
+            | Purpose::Doomed
+            | Purpose::Erase(_)
+            | Purpose::Manner(_)
+            | Purpose::Cap(_)
+            | Purpose::Forget(_) => {}
+            Purpose::Choice(_) => {
+                let unusable = palette.all.iter().filter(|row| !row.enabled);
+                rows.extend(unusable.cloned());
+            }
         }
         self.palette.as_mut().map_or(Ok(()), |p| p.list(rows))
     }
@@ -185,6 +237,9 @@ impl Shell {
     }
 
     pub(super) fn ask_name(&mut self, measure: &dyn Measure) -> Outcome<()> {
+        if let Some(agent) = self.agent_to_name().map(|agent| agent.id) {
+            return Ok(self.ask_title(agent, measure)?);
+        }
         let Some(id) = self.chosen_project().or_else(|| self.chosen()) else {
             return Ok(());
         };
@@ -268,6 +323,27 @@ impl Shell {
             Place::Archived(id) => {
                 self.restore_space(id);
                 Ok(())
+            }
+            Place::Shelved(id) => {
+                self.shelve(false, Some(id));
+                Ok(())
+            }
+            Place::Titled(id, written) => {
+                self.describe(id, &written);
+                Ok(())
+            }
+            Place::Doomed(id) => return self.ask_sure(id, measure),
+            Place::Erased(id) => {
+                self.erase(id);
+                return Ok(());
+            }
+            Place::Chosen(choice) => return self.settle_on(choice, measure),
+            Place::Adapted(agent, manner) => return self.set_manner(agent, manner, measure),
+            Place::Capped(agent, cap) => return self.set_cap(agent, cap, measure),
+            Place::Drafted(draft, written) => return self.go_on(draft, &written, measure),
+            Place::Forgotten(name) => {
+                self.forget(name);
+                return Ok(());
             }
         };
         self.tell(outcome)

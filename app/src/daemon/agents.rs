@@ -1,0 +1,1898 @@
+use super::Event;
+use super::agent::{Runner, Task, Told, check, forget, instruct, locate, sign_in, stand_by};
+use super::audit::{Decision, record};
+use super::fence::{Scratch, fence};
+use super::git::Git;
+use super::guard::{barred, guard, located};
+use super::secret::judge;
+use super::store::{append, load, save};
+use crate::reason::reason;
+use kestrel_agent::{
+    Adapter, Answer, Heard, Look, MAX_CALLS, Opening, Verdict, adapter, arguments, bounded, errand,
+    forgetting, is_session, signing_in, watch,
+};
+use kestrel_base::id::Id;
+use kestrel_guard::{mask_command, mask_next, mask_text};
+use kestrel_json::{Limits, Number, Value, parse_with, to_string};
+use kestrel_proto::{
+    Act, Agent, Ask, Checkup, Condition, Deed, End, Judge, MAX_AGENTS, MAX_ASKED, MAX_ASKS,
+    MAX_MOMENTS, Manner, Moment, Past, Provider, Refusal, Setup, Timeline, join_title,
+};
+use kestrel_sys::{
+    fs::Dir,
+    memory::{self, Pressure},
+    process::{ExitStatus, Signal},
+};
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::ffi::OsString;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::SyncSender;
+use std::thread;
+
+pub(super) const FOLDER: &str = "agents";
+const FILE: &str = "agent.json";
+const EVENTS: [&str; 2] = ["events.jsonl", "events.old.jsonl"];
+const MAX_LIVE: usize = 8;
+const MAX_TIGHT: usize = 3;
+const MAX_TOLD: usize = 16;
+const MAX_OUTSIDE: usize = 8;
+const MAX_TAIL: u64 = 2 << 20;
+const MAX_NEWS: usize = 1 << 20;
+const MAX_TITLE: usize = 60;
+const GREETING: u64 = if cfg!(test) { 1_500 } else { 30_000 };
+const LINGER: u64 = if cfg!(test) { 1_000 } else { 60_000 };
+const LEAVING: u64 = if cfg!(test) { 500 } else { 5_000 };
+const PATIENCE: u64 = if cfg!(test) { 2_000 } else { 30 * 60_000 };
+const SETTLING: u64 = if cfg!(test) { 500 } else { 5_000 };
+
+struct Kept {
+    shown: Agent,
+    session: Option<String>,
+    count: Option<u64>,
+    running: HashSet<String>,
+    unended: Unended,
+    changed: bool,
+}
+
+#[derive(Default)]
+struct Unended {
+    said: bool,
+    thought: bool,
+}
+
+const ARMED: &str =
+    "작업 폴더에 agy가 묻지 않고 실행하는 파일이 생겨 멈췄습니다 (.agents나 .gemini)";
+const DEAF: &str = "에이전트에게 답을 전하지 못해 멈췄습니다";
+const SPENT: &str = "토큰 상한을 넘어 멈췄습니다. 상한을 올리면 이어서 시킬 수 있습니다";
+const REACHED: &str = "토큰 상한에 닿았습니다. 상한을 올리면 이어서 시킬 수 있습니다";
+const ENTERING: &str = "브라우저에서 로그인하면 이어집니다";
+const SHELL: &str = "/bin/sh";
+const SCRIPT: &str = "exec 2>/dev/null; trap : TERM; /bin/zsh -c \"$1\" 2>&1; code=$?; trap '' TERM; kill 0; exit $code";
+
+pub(super) struct Order {
+    pub(super) space: Id,
+    pub(super) setup: Setup,
+    pub(super) text: String,
+}
+
+struct Queued {
+    id: Id,
+    folder: String,
+    texts: Vec<String>,
+}
+
+struct Outside {
+    runner: Runner,
+    printed: String,
+    leaving: Option<u64>,
+}
+
+struct Lasting {
+    since: u64,
+    heard: u64,
+}
+
+struct Live {
+    adapter: Box<dyn Adapter>,
+    runner: Runner,
+    outside: BTreeMap<u64, Outside>,
+    over: Option<(Option<ExitStatus>, String)>,
+    run: u64,
+    folder: String,
+    ready: bool,
+    waiting: Vec<String>,
+    told: usize,
+    used: u64,
+    since: u64,
+    lasting: Option<Lasting>,
+    rested: Option<u64>,
+    stopping: Option<u64>,
+    gone: Option<u64>,
+}
+
+pub(super) struct Agents {
+    home: PathBuf,
+    dir: Dir,
+    audit: Dir,
+    git: Git,
+    kept: Vec<Kept>,
+    live: BTreeMap<Id, Live>,
+    queue: VecDeque<Queued>,
+    runs: u64,
+    tell: SyncSender<Event>,
+    fresh: Vec<Fresh>,
+    checkups: Vec<Checkup>,
+    checking: usize,
+    entering: Option<(Provider, u64)>,
+    lapsed: Option<Provider>,
+}
+
+pub(super) struct Fresh {
+    pub(super) id: Id,
+    pub(super) timeline: Timeline,
+    size: usize,
+}
+
+struct Line {
+    number: u64,
+    moment: Moment,
+    size: usize,
+}
+
+fn limited(mut text: String, longest: usize) -> String {
+    text.truncate(text.floor_char_boundary(longest));
+    text
+}
+
+fn brief<'a>(mut lines: impl Iterator<Item = &'a str>) -> String {
+    let line = lines.find(|line| !line.trim().is_empty());
+    let line = line.unwrap_or_default().trim().replace('\t', " ");
+    let mut chars = line.chars();
+    let mut brief: String = chars.by_ref().take(MAX_TITLE).collect();
+    if chars.next().is_some() {
+        brief.push('…');
+    }
+    brief
+}
+
+fn title(text: &str) -> String {
+    let title = brief(mask_text(text).lines());
+    if title.is_empty() {
+        "지시".to_owned()
+    } else {
+        title
+    }
+}
+
+fn deed(deed: Deed, what: &str) -> String {
+    match deed {
+        Deed::Run => mask_command(what),
+        _ => mask_text(what),
+    }
+}
+
+pub(super) fn masked_ask(ask: Ask) -> Ask {
+    let what = limited(deed(ask.deed, &ask.what), MAX_ASKED);
+    Ask {
+        detail: limited(mask_text(&ask.detail), MAX_ASKED - what.len()),
+        what,
+        ..ask
+    }
+}
+
+fn judged(
+    audit: &Dir,
+    agent: &Agent,
+    asked: &Ask,
+    (allowed, judge, rule): (bool, Judge, &str),
+    now: u64,
+) -> Option<()> {
+    let shown = Ask {
+        detail: String::new(),
+        ..masked_ask(asked.clone())
+    };
+    let decision = Decision::Settled(&shown, allowed, judge, rule);
+    record(audit, agent, &decision, now)
+}
+
+fn masked(mut act: Act, unended: &mut Unended) -> Act {
+    match &mut act {
+        Act::Said(text) => *text = mask_next(text, &mut unended.said),
+        Act::Thought(text) => *text = mask_next(text, &mut unended.thought),
+        Act::Told(text) | Act::Trouble(text) | Act::Returned { text, .. } => {
+            *text = mask_text(text);
+        }
+        Act::Called {
+            deed: kind, what, ..
+        } => *what = deed(*kind, what),
+        Act::Changed { path, patch, .. } => {
+            *path = mask_text(path);
+            *patch = mask_text(patch);
+        }
+        Act::Asked(ask) => return Act::Asked(masked_ask(ask.clone())),
+        Act::Settled { .. } | Act::Turned { .. } => {}
+    }
+    bounded(act)
+}
+
+fn tail(dir: &Dir, name: &str) -> Option<(Vec<Line>, bool)> {
+    let mut file = dir.open_file(Path::new(name)).ok()?;
+    let length = file.metadata().ok()?.len();
+    let from = length.saturating_sub(MAX_TAIL);
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_TAIL).read_to_end(&mut bytes).ok()?;
+    let mut lines = bytes.split(|byte| *byte == b'\n');
+    if from > 0 {
+        lines.next();
+    }
+    let moments = lines.filter_map(|line| {
+        let value = parse_with(line, &Limits::default()).ok()?;
+        let Some(Value::Number(number)) = value.get("n") else {
+            return None;
+        };
+        Some(Line {
+            number: number.as_u64()?,
+            moment: Moment::decode(&value)?,
+            size: line.len(),
+        })
+    });
+    Some((moments.collect(), from > 0))
+}
+
+fn recorded(dir: &Dir) -> Vec<Line> {
+    let [new, old] = EVENTS;
+    let (new, cut) = tail(dir, new).unwrap_or_default();
+    if cut || new.len() >= MAX_MOMENTS {
+        return new;
+    }
+    let (mut all, _) = tail(dir, old).unwrap_or_default();
+    all.extend(new);
+    all
+}
+
+fn cause(refusal: Refusal) -> &'static str {
+    match refusal {
+        Refusal::Unusable => {
+            "작업 공간의 폴더를 열 수 없습니다. 폴더가 그 자리에 있는지 확인한 뒤 다시 보내세요"
+        }
+        Refusal::Unsaved => {
+            "기록할 폴더에 쓰지 못했습니다. 디스크에 남은 자리를 확인한 뒤 다시 보내세요"
+        }
+        Refusal::Unstarted => "프로그램을 실행하지 못했습니다. 다시 보내 보세요",
+        Refusal::Invalid => "명령에 넣을 수 없는 지시입니다. 지시를 고쳐 다시 보내세요",
+        _ => reason(refusal),
+    }
+}
+
+fn fate(status: Option<ExitStatus>, words: &str) -> String {
+    let how = match status {
+        Some(ExitStatus::Exited(code)) => format!("종료 {code}"),
+        Some(ExitStatus::Signaled(signal)) => format!("신호 {signal}"),
+        None => "까닭 모름".to_owned(),
+    };
+    let words = words.trim();
+    let gap = if words.is_empty() { "" } else { "\n" };
+    format!("({how}){gap}{words}")
+}
+
+fn seats(home: &Path) -> usize {
+    match pressure(home) {
+        Pressure::Normal => MAX_LIVE,
+        Pressure::Warning => MAX_TIGHT,
+        Pressure::Critical => 1,
+    }
+}
+
+fn pressure(home: &Path) -> Pressure {
+    if !cfg!(test) {
+        return memory::pressure().unwrap_or(Pressure::Normal);
+    }
+    [
+        ("critical", Pressure::Critical),
+        ("warning", Pressure::Warning),
+    ]
+    .into_iter()
+    .find(|(name, _)| home.join(name).exists())
+    .map_or(Pressure::Normal, |(_, pressure)| pressure)
+}
+
+impl Kept {
+    fn load(dir: &Dir, id: Id) -> Option<Self> {
+        let dir = dir.open_dir(Path::new(&id.to_string())).ok()?;
+        let saved = load(&dir, FILE)??;
+        let mut shown = Agent::decode(saved.get("agent")?)?;
+        let session = saved.get("session").and_then(Value::as_str);
+        let session = session.filter(|session| is_session(session));
+        shown.asks.clear();
+        let mut kept = Self {
+            session: session.map(str::to_owned),
+            count: None,
+            running: HashSet::new(),
+            unended: Unended::default(),
+            changed: false,
+            shown,
+        };
+        if kept.is_busy() {
+            kept.turn(Condition::Stopped, kept.shown.changed);
+        }
+        (kept.shown.id == id).then_some(kept)
+    }
+
+    fn save(&self, dir: &Dir) -> Option<()> {
+        let agent = Agent {
+            asks: Vec::new(),
+            ..self.shown.clone()
+        };
+        let session = self.session.clone().map_or(Value::Null, Value::String);
+        let members = [("agent", agent.encode()), ("session", session)];
+        let dir = dir.open_dir(Path::new(&self.shown.id.to_string())).ok()?;
+        save(&dir, FILE, members)
+    }
+
+    fn trace(&mut self, act: &Act, now: u64) {
+        let act = match act {
+            Act::Told(text) => Act::Told(brief(text.lines())),
+            Act::Asked(ask) => Act::Asked(Ask {
+                what: brief(ask.what.lines()),
+                detail: String::new(),
+                cut: false,
+                ..*ask
+            }),
+            Act::Settled { .. } => act.clone(),
+            Act::Called {
+                call,
+                deed: Deed::Run,
+                what,
+            } => {
+                if self.running.len() >= MAX_CALLS {
+                    self.running.clear();
+                }
+                self.running.insert(call.clone());
+                Act::Called {
+                    call: call.clone(),
+                    deed: Deed::Run,
+                    what: brief(what.lines()),
+                }
+            }
+            Act::Returned { call, text, failed } if self.running.remove(call) => Act::Returned {
+                call: call.clone(),
+                text: brief(text.lines().rev()),
+                failed: *failed,
+            },
+            _ => return,
+        };
+        self.changed |= !act.is_command();
+        self.shown.trace(Moment { at: now, act });
+    }
+
+    fn turn(&mut self, condition: Condition, now: u64) {
+        if self.shown.condition == condition {
+            return;
+        }
+        let end = match condition {
+            Condition::Resting => Some(End::Done),
+            Condition::Stopped => Some(End::Stopped),
+            Condition::Failed => Some(End::Failed),
+            _ => None,
+        };
+        if let Some(end) = end {
+            let old = self.shown.trail.iter().rev();
+            let old = old.take_while(|old| !matches!(old.act, Act::Turned { .. }));
+            let told = old.filter(|old| matches!(old.act, Act::Told(_))).last();
+            let act = Act::Turned {
+                end,
+                input: 0,
+                output: 0,
+                took: told.map_or(0, |told| now.saturating_sub(told.at)),
+            };
+            self.shown.trace(Moment { at: now, act });
+            self.running.clear();
+        }
+        self.shown.condition = condition;
+        self.shown.changed = now;
+        self.changed = true;
+    }
+
+    const fn is_busy(&self) -> bool {
+        self.shown.condition.is_busy()
+    }
+}
+
+impl Drop for Outside {
+    fn drop(&mut self) {
+        self.runner.signal(Signal::Kill);
+    }
+}
+
+impl Live {
+    fn is_leaving(&self) -> bool {
+        self.runner.is_closed() && self.stopping.is_some()
+    }
+
+    fn takes_answers(&self) -> bool {
+        let stays = self.over.is_none() && self.stopping.is_none();
+        let listens = !self.runner.is_closed() && !self.runner.is_gone();
+        stays && listens && (self.adapter.in_turn() || self.adapter.has_background())
+    }
+
+    fn call_back(&mut self, now: u64) {
+        let outside = self.outside.values_mut();
+        for one in outside.filter(|one| one.leaving.is_none()) {
+            one.runner.signal(Signal::Term);
+            one.leaving = Some(now);
+        }
+    }
+
+    fn leave(&mut self, now: u64) {
+        self.runner.signal(Signal::Term);
+        self.runner.close();
+        self.stopping = Some(now);
+        self.call_back(now);
+    }
+}
+
+impl Agents {
+    pub(super) fn open(
+        home: &Path,
+        (dir, audit): (Dir, Dir),
+        git: Git,
+        tell: SyncSender<Event>,
+        is_known: impl Fn(Id) -> bool,
+    ) -> Self {
+        let names = dir.entries().unwrap_or_default().into_iter();
+        let ids = names.filter_map(|entry| Id::parse(entry.name.to_str()?).ok());
+        let kept = ids.filter_map(|id| Kept::load(&dir, id));
+        let mut kept: Vec<_> = kept.filter(|one| is_known(one.shown.space)).collect();
+        kept.sort_by_key(|one| (one.shown.archived, std::cmp::Reverse(one.shown.changed)));
+        kept.truncate(MAX_AGENTS);
+        kept.sort_by_key(|one| one.shown.id);
+        Self {
+            home: home.to_owned(),
+            dir,
+            audit,
+            git,
+            kept,
+            live: BTreeMap::new(),
+            queue: VecDeque::new(),
+            runs: 0,
+            tell,
+            fresh: Vec::new(),
+            checkups: Vec::new(),
+            checking: 0,
+            entering: None,
+            lapsed: None,
+        }
+    }
+
+    pub(super) fn checkups(&self) -> &[Checkup] {
+        &self.checkups
+    }
+
+    pub(super) fn check(&mut self) {
+        if self.checking > 0 {
+            return;
+        }
+        for provider in Provider::ALL {
+            let (home, tell) = (self.home.clone(), self.tell.clone());
+            let builder = thread::Builder::new().name("check".to_owned());
+            let started = builder.spawn(move || {
+                let _ = tell.send(Event::Checked(check(&home, provider)));
+            });
+            self.checking += usize::from(started.is_ok());
+        }
+    }
+
+    pub(super) fn sign_in(&mut self, provider: Provider) -> Result<(), Refusal> {
+        let adapter = signing_in(provider).ok_or(Refusal::Invalid)?;
+        self.runs += 1;
+        let (home, tell, run) = (self.home.clone(), self.tell.clone(), self.runs);
+        let builder = thread::Builder::new().name("sign in".to_owned());
+        let started = builder.spawn(move || {
+            let _ = tell.send(Event::Entered(run, sign_in(&home, provider, adapter)));
+        });
+        started.map_err(|_| Refusal::Unstarted)?;
+        self.entering = Some((provider, run));
+        let mut checkups = self.checkups.iter_mut();
+        if let Some(checkup) = checkups.find(|checkup| checkup.provider == provider) {
+            checkup.trouble = Some(ENTERING.to_owned());
+        }
+        Ok(())
+    }
+
+    pub(super) fn entered(&mut self, run: u64, (checkup, entered): (Checkup, bool)) {
+        if self.entering == Some((checkup.provider, run)) {
+            self.entering = None;
+            self.lapsed = self.lapsed.filter(|_| !entered);
+            self.put(checkup);
+        }
+    }
+
+    pub(super) fn checked(&mut self, mut checkup: Checkup) {
+        self.checking = self.checking.saturating_sub(1);
+        let provider = Some(checkup.provider);
+        checkup.signed_out |= checkup.trouble.is_none() && self.lapsed == provider;
+        let entering = self.entering.map(|(provider, _)| provider);
+        if checkup.signed_out && entering == provider {
+            checkup.trouble = Some(ENTERING.to_owned());
+        }
+        self.put(checkup);
+    }
+
+    fn lapse(&mut self, id: Id) {
+        self.lapsed = self.agent(id).ok().map(|agent| agent.setup.provider);
+        let mut checkups = self.checkups.iter_mut();
+        let checkup = checkups.find(|checkup| Some(checkup.provider) == self.lapsed);
+        if let Some(checkup) = checkup {
+            checkup.signed_out = true;
+        }
+    }
+
+    fn put(&mut self, checkup: Checkup) {
+        self.checkups.retain(|old| old.provider != checkup.provider);
+        self.checkups.push(checkup);
+        let place = |checkup: &Checkup| {
+            let mut all = Provider::ALL.iter();
+            all.position(|provider| *provider == checkup.provider)
+        };
+        self.checkups.sort_by_key(place);
+    }
+
+    pub(super) fn all(&self) -> impl Iterator<Item = &Agent> {
+        self.kept.iter().map(|kept| &kept.shown)
+    }
+
+    pub(super) fn is_working(&self) -> bool {
+        self.kept.iter().any(Kept::is_busy)
+    }
+
+    pub(super) fn is_live(&self) -> bool {
+        !(self.live.is_empty() && self.queue.is_empty())
+    }
+
+    pub(super) fn save(&mut self) -> bool {
+        let mut saved = true;
+        for kept in self.kept.iter_mut().filter(|kept| kept.changed) {
+            kept.changed = kept.save(&self.dir).is_none();
+            saved &= !kept.changed;
+        }
+        saved
+    }
+
+    pub(super) fn has_fresh(&self) -> bool {
+        !self.fresh.is_empty()
+    }
+
+    pub(super) fn fresh(&mut self) -> Vec<Fresh> {
+        std::mem::take(&mut self.fresh)
+    }
+
+    fn kept(&mut self, id: Id) -> Result<&mut Kept, Refusal> {
+        let mut kept = self.kept.iter_mut();
+        kept.find(|kept| kept.shown.id == id)
+            .ok_or(Refusal::Missing)
+    }
+
+    pub(super) fn agent(&self, id: Id) -> Result<&Agent, Refusal> {
+        let mut all = self.all();
+        all.find(|agent| agent.id == id).ok_or(Refusal::Missing)
+    }
+
+    fn folder(&self, id: Id) -> Option<Dir> {
+        self.dir.open_dir(Path::new(&id.to_string())).ok()
+    }
+
+    pub(super) fn follow(&mut self, id: Id) -> Result<Timeline, Refusal> {
+        self.kept(id)?;
+        let dir = self.folder(id).ok_or(Refusal::Missing)?;
+        let mut timeline = Timeline::default();
+        let (mut size, mut after) = (0, None);
+        for line in recorded(&dir).into_iter().rev() {
+            size += line.size as u64;
+            let apart = after.is_some_and(|after| line.number.saturating_add(1) != after);
+            if apart || size > MAX_TAIL || timeline.moments.len() >= MAX_MOMENTS {
+                break;
+            }
+            after = Some(line.number);
+            timeline.first = line.number;
+            timeline.moments.push(line.moment);
+        }
+        timeline.moments.reverse();
+        Ok(timeline)
+    }
+
+    fn note(&mut self, id: Id, act: Act, now: u64) {
+        let Some(dir) = self.folder(id) else {
+            return;
+        };
+        let Ok(kept) = self.kept(id) else {
+            return;
+        };
+        let last = || recorded(&dir).last().map(|last| last.number);
+        let next = || last().map_or(0, |last| last.saturating_add(1));
+        let number = kept.count.unwrap_or_else(next);
+        kept.count = Some(number.saturating_add(1));
+        let act = masked(act, &mut kept.unended);
+        kept.trace(&act, now);
+        let moment = Moment { at: now, act };
+        let mut line = moment.encode();
+        let n = Value::Number(Number::from_u64(number));
+        line.insert("n".to_owned(), n);
+        let line = to_string(&Value::Object(line)).unwrap_or_default();
+        let _ = append(&dir, EVENTS, format!("{line}\n").as_bytes());
+        let size = line.len();
+        let fits = |last: &&mut Fresh| {
+            let many = last.timeline.moments.len() >= MAX_MOMENTS;
+            last.id == id && !many && last.size + size <= MAX_NEWS
+        };
+        if let Some(last) = self.fresh.last_mut().filter(fits) {
+            last.timeline.moments.push(moment);
+            last.size += size;
+            return;
+        }
+        let timeline = Timeline {
+            first: number,
+            moments: vec![moment],
+        };
+        self.fresh.push(Fresh { id, timeline, size });
+    }
+
+    pub(super) fn run(&mut self, order: Order, folder: &str, now: u64) -> Result<Id, Refusal> {
+        self.program(&order.setup, folder)?;
+        let full = self.kept.len() >= MAX_AGENTS;
+        let old = full.then(|| {
+            let old = self.kept.iter().filter(|kept| kept.shown.archived);
+            let old = old.min_by_key(|kept| kept.shown.changed);
+            old.map(|kept| kept.shown.id).ok_or(Refusal::Full)
+        });
+        let old = old.transpose()?;
+        let id = Id::new().map_err(|_| Refusal::Unstarted)?;
+        let name = id.to_string();
+        let name = Path::new(&name);
+        self.dir.create_dir(name).map_err(|_| Refusal::Unsaved)?;
+        self.kept.push(Kept {
+            shown: Agent {
+                id,
+                space: order.space,
+                setup: order.setup,
+                title: title(&order.text),
+                labels: Vec::new(),
+                condition: Condition::Starting,
+                opened: now,
+                changed: now,
+                model: None,
+                tokens: 0,
+                asks: Vec::new(),
+                trail: Vec::new(),
+                past: Past::default(),
+                archived: false,
+            },
+            session: None,
+            count: Some(0),
+            running: HashSet::new(),
+            unended: Unended::default(),
+            changed: true,
+        });
+        let entered = self.enter(id, folder, vec![order.text.clone()], now);
+        if let Err(refusal) = entered {
+            self.kept.pop();
+            let _ = self.dir.remove_dir(name);
+            return Err(refusal);
+        }
+        self.kept.retain(|kept| Some(kept.shown.id) != old);
+        self.note(id, Act::Told(order.text), now);
+        Ok(id)
+    }
+
+    fn has_room(&self) -> bool {
+        self.live.len() < seats(&self.home)
+    }
+
+    fn enter(&mut self, id: Id, folder: &str, texts: Vec<String>, now: u64) -> Result<(), Refusal> {
+        if self.queue.is_empty() && self.has_room() {
+            return self.start(id, folder, texts, now);
+        }
+        let setup = self.kept(id)?.shown.setup.clone();
+        self.program(&setup, folder)?;
+        self.queue.push_back(Queued {
+            id,
+            folder: folder.to_owned(),
+            texts,
+        });
+        self.kept(id)?.turn(Condition::Waiting, now);
+        Ok(())
+    }
+
+    fn unqueue(&mut self, id: Id, now: u64) {
+        let before = self.queue.len();
+        self.queue.retain(|queued| queued.id != id);
+        if self.queue.len() < before
+            && let Ok(kept) = self.kept(id)
+        {
+            kept.turn(Condition::Stopped, now);
+        }
+    }
+
+    fn call_in(&mut self, now: u64) {
+        let ready = self.live.values().all(|live| live.ready);
+        if self.queue.is_empty() || !ready || !self.has_room() {
+            return;
+        }
+        let Some(Queued { id, folder, texts }) = self.queue.pop_front() else {
+            return;
+        };
+        if let Err(refusal) = self.start(id, &folder, texts, now) {
+            let name = self.name(id);
+            let trouble = format!("{name} 시작하지 못했습니다. {}", cause(refusal));
+            self.fail(id, &trouble, now);
+        }
+    }
+
+    fn name(&mut self, id: Id) -> &'static str {
+        let provider = self.kept(id).map(|kept| kept.shown.setup.provider);
+        match provider {
+            Ok(Provider::Claude) => "claude를",
+            Ok(Provider::Agy) => "agy를",
+            Ok(Provider::Codex) => "codex를",
+            Ok(Provider::Plain) | Err(_) => "명령을",
+        }
+    }
+
+    fn program(&self, setup: &Setup, folder: &str) -> Result<PathBuf, Refusal> {
+        let folder = Path::new(folder);
+        Dir::open(folder).map_err(|_| Refusal::Unusable)?;
+        let program = locate(&self.home, setup)?;
+        guard(setup.provider, &self.home, folder)?;
+        Ok(program)
+    }
+
+    fn start(
+        &mut self,
+        id: Id,
+        folder: &str,
+        mut texts: Vec<String>,
+        now: u64,
+    ) -> Result<(), Refusal> {
+        let kept = self.kept(id)?;
+        let (session, shown) = (kept.session.clone(), kept.shown.clone());
+        let setup = &shown.setup;
+        let provider = setup.provider;
+        let program = self.program(setup, folder)?;
+        let dir = self.folder(id).ok_or(Refusal::Unsaved)?;
+        let place = Path::new(folder);
+        let instructions = match provider {
+            Provider::Claude => instruct(&self.home, place, &dir, &id.to_string()),
+            Provider::Agy | Provider::Codex | Provider::Plain => None,
+        };
+        let guarding = stand_by(&self.home, &self.dir, provider);
+        if guarding.is_none() && watch(provider).is_some() {
+            return Err(Refusal::Unsaved);
+        }
+        self.runs += 1;
+        let run = self.runs;
+        let scratch = (provider == Provider::Codex).then(|| Scratch::new(id, run));
+        let scratch = scratch.map(|scratch| scratch.ok_or(Refusal::Unsaved));
+        let scratch = scratch.transpose()?;
+        let fence = scratch.as_ref().map(|scratch| {
+            let fence = fence(&self.home, place, &program, scratch.path());
+            fence.ok_or(Refusal::Unsaved)
+        });
+        let fence = fence.transpose()?;
+        let opening = Opening {
+            home: self.home.to_str().ok_or(Refusal::Unusable)?,
+            folder,
+            session: session.as_deref(),
+            model: setup.model.as_deref(),
+            manner: setup.manner,
+            instructions: instructions.as_deref(),
+            watch: guarding.as_deref(),
+            fence: fence.as_ref(),
+        };
+        let errand = match &setup.command {
+            Some(command) if !texts.is_empty() => {
+                let errand = errand(command, &texts.remove(0)).ok_or(Refusal::Invalid)?;
+                let decision = Decision::Launched(command);
+                record(&self.audit, &shown, &decision, now).ok_or(Refusal::Unsaved)?;
+                Some(errand)
+            }
+            _ => None,
+        };
+        let tell = self.tell.clone();
+        let told = move |told| tell.send(Event::Agent(id, run, told)).is_ok();
+        let (arguments, input) = match errand {
+            Some(errand) => (errand.arguments, errand.input),
+            None => (arguments(provider, Some(&opening)), None),
+        };
+        let task = Task {
+            provider,
+            program: &program,
+            folder: place,
+            arguments: &arguments,
+            scratch,
+        };
+        let runner = Runner::start(&self.home, task, told);
+        let mut runner = runner.ok_or(Refusal::Unstarted)?;
+        let adapter = adapter(provider, now, Some(&opening));
+        let condition = if setup.is_plain() {
+            runner.hand(input);
+            Condition::Working
+        } else {
+            runner.write(&adapter.greet());
+            Condition::Starting
+        };
+        self.live.insert(
+            id,
+            Live {
+                adapter,
+                runner,
+                outside: BTreeMap::new(),
+                over: None,
+                run,
+                folder: folder.to_owned(),
+                ready: setup.is_plain(),
+                waiting: texts,
+                told: 0,
+                used: 0,
+                since: now,
+                lasting: None,
+                rested: None,
+                stopping: None,
+                gone: None,
+            },
+        );
+        self.kept(id)?.turn(condition, now);
+        Ok(())
+    }
+
+    pub(super) fn adapt(&mut self, id: Id, manner: Manner, now: u64) -> Result<(), Refusal> {
+        let kept = self.kept.iter_mut().find(|kept| kept.shown.id == id);
+        let kept = kept.ok_or(Refusal::Missing)?;
+        if kept.shown.setup.is_plain() {
+            return Err(Refusal::Invalid);
+        }
+        if kept.shown.setup.manner == manner {
+            return Ok(());
+        }
+        if kept.is_busy() {
+            return Err(Refusal::Working);
+        }
+        let decision = Decision::Adapted(manner);
+        record(&self.audit, &kept.shown, &decision, now).ok_or(Refusal::Unsaved)?;
+        kept.shown.setup.manner = manner;
+        kept.changed = true;
+        if let Some(live) = self.live.get_mut(&id) {
+            live.leave(now);
+        }
+        Ok(())
+    }
+
+    pub(super) fn cap(&mut self, id: Id, cap: Option<u64>, now: u64) -> Result<(), Refusal> {
+        let kept = self.kept.iter_mut().find(|kept| kept.shown.id == id);
+        let kept = kept.ok_or(Refusal::Missing)?;
+        if kept.shown.setup.is_plain() {
+            return Err(Refusal::Invalid);
+        }
+        if kept.shown.setup.cap != cap {
+            let decision = Decision::Capped(cap);
+            record(&self.audit, &kept.shown, &decision, now).ok_or(Refusal::Unsaved)?;
+            kept.shown.setup.cap = cap;
+            kept.changed = true;
+        }
+        self.stop_spent(id, now);
+        Ok(())
+    }
+
+    fn stop_spent(&mut self, id: Id, now: u64) {
+        let kept = self.kept.iter().find(|kept| kept.shown.id == id);
+        let over = kept.is_some_and(|kept| kept.is_busy() && kept.shown.is_spent());
+        let live = self.live.get(&id);
+        if over && live.is_none_or(|live| live.stopping.is_none()) {
+            self.note(id, Act::Trouble(SPENT.to_owned()), now);
+            let _ = self.halt(id, now);
+        }
+    }
+
+    pub(super) fn say(
+        &mut self,
+        id: Id,
+        folder: &str,
+        text: String,
+        now: u64,
+    ) -> Result<(), Refusal> {
+        let shown = &self.kept(id)?.shown;
+        let provider = shown.setup.provider;
+        if shown.is_spent() {
+            return Err(Refusal::Spent);
+        }
+        let mut queue = self.queue.iter_mut();
+        if let Some(queued) = queue.find(|queued| queued.id == id) {
+            let room = queued.texts.len() < MAX_TOLD;
+            room.then_some(()).ok_or(Refusal::Full)?;
+            queued.texts.push(text.clone());
+            self.note(id, Act::Told(text), now);
+        } else if let Some(live) = self.live.get_mut(&id) {
+            guard(provider, &self.home, Path::new(folder))?;
+            let ready = live.ready && !live.runner.is_closed();
+            let full = match ready {
+                true => live.told > MAX_TOLD,
+                false => live.waiting.len() >= MAX_TOLD,
+            };
+            if full {
+                return Err(Refusal::Full);
+            }
+            (live.rested, live.lasting) = (None, None);
+            if !ready {
+                live.waiting.push(text.clone());
+            } else if live.runner.write(&live.adapter.say(&text, now)) {
+                live.told += 1;
+            } else {
+                return Err(Refusal::Unstarted);
+            }
+            let condition = if ready || provider == Provider::Plain {
+                Condition::Working
+            } else {
+                Condition::Starting
+            };
+            self.kept(id)?.turn(condition, now);
+            self.note(id, Act::Told(text), now);
+        } else {
+            self.enter(id, folder, vec![text.clone()], now)?;
+            self.note(id, Act::Told(text), now);
+        }
+        let kept = self.kept(id)?;
+        kept.changed |= std::mem::take(&mut kept.shown.archived);
+        Ok(())
+    }
+
+    pub(super) fn settle(
+        &mut self,
+        id: Id,
+        ask: u64,
+        allowed: bool,
+        judge: Judge,
+        rule: &str,
+        now: u64,
+    ) -> Result<(), Refusal> {
+        let kept = self.kept.iter().find(|kept| kept.shown.id == id);
+        let agent = &kept.ok_or(Refusal::Missing)?.shown;
+        let asked = agent.asks.iter().find(|each| each.id == ask);
+        let asked = asked.ok_or(Refusal::Missing)?;
+        let cut = asked.cut;
+        if allowed && cut {
+            return Err(Refusal::Denied);
+        }
+        let live = self.live.get_mut(&id).ok_or(Refusal::Missing)?;
+        if allowed && !live.takes_answers() {
+            return Err(Refusal::Missing);
+        }
+        let kept = judged(&self.audit, agent, asked, (allowed, judge, rule), now);
+        if allowed && kept.is_none() {
+            return Err(Refusal::Unsaved);
+        }
+        let why = match judge {
+            Judge::Person if cut => {
+                "The user could not read the whole request, so it was refused. If it is still needed, ask again in smaller parts."
+            }
+            Judge::Person => "The user refused this request.",
+            Judge::Time => "Nobody answered this request in time. Do not repeat it.",
+            Judge::Rule => {
+                "Refused without asking the user: this is never allowed, or too many requests are waiting."
+            }
+            Judge::End => "Nobody answered this request: the work is being stopped.",
+        };
+        let answer = live.adapter.settle(ask, allowed, why);
+        let sent = match answer.ok_or(Refusal::Missing)? {
+            Answer::Reply(reply) => live.runner.write(&reply),
+            Answer::Run(command) => self.launch(id, ask, &command),
+        };
+        self.settled(id, ask, allowed && sent, judge, now);
+        if allowed && !sent {
+            self.report(id, ask, ("", None), now);
+        }
+        sent.then_some(()).ok_or(Refusal::Unstarted)
+    }
+
+    fn withdrawn(&mut self, id: Id, ask: u64, now: u64) {
+        if let Ok(agent) = self.agent(id)
+            && let Some(asked) = agent.asks.iter().find(|each| each.id == ask)
+        {
+            let _ = judged(&self.audit, agent, asked, (false, Judge::End, ""), now);
+        }
+        self.settled(id, ask, false, Judge::End, now);
+    }
+
+    fn launch(&mut self, id: Id, ask: u64, command: &str) -> bool {
+        let live = self.live.get_mut(&id);
+        let Some(live) = live.filter(|live| live.outside.len() < MAX_OUTSIDE) else {
+            return false;
+        };
+        let (run, tell) = (live.run, self.tell.clone());
+        let arguments = ["-c", SCRIPT, "kestrel", command].map(OsString::from);
+        let task = Task {
+            provider: Provider::Plain,
+            program: Path::new(SHELL),
+            folder: Path::new(&live.folder),
+            arguments: &arguments,
+            scratch: None,
+        };
+        let told = move |told| tell.send(Event::Outside((id, run, ask), told)).is_ok();
+        let Some(mut runner) = Runner::start(&self.home, task, told) else {
+            return false;
+        };
+        runner.hand(None);
+        let outside = Outside {
+            runner,
+            printed: String::new(),
+            leaving: None,
+        };
+        live.outside.insert(ask, outside);
+        true
+    }
+
+    pub(super) fn overhear(&mut self, (id, run, ask): (Id, u64, u64), told: Told, now: u64) {
+        let live = self.live.get_mut(&id).filter(|live| live.run == run);
+        let Some(live) = live else {
+            return;
+        };
+        match told {
+            Told::Heard(piece) => {
+                if let Some((one, piece)) = live.outside.get_mut(&ask).zip(piece.as_str()) {
+                    one.printed.push_str(piece);
+                    one.printed.push('\n');
+                }
+            }
+            Told::Ended(status, _) => self.came_back(id, ask, status, now),
+        }
+    }
+
+    fn came_back(&mut self, id: Id, ask: u64, status: Option<ExitStatus>, now: u64) {
+        let live = self.live.get_mut(&id);
+        let one = live.and_then(|live| Some((live.outside.remove(&ask)?, live)));
+        let Some((one, live)) = one else {
+            return;
+        };
+        if live.over.is_none() && !live.runner.is_closed() {
+            let code = match status {
+                Some(ExitStatus::Exited(code)) => Some(code),
+                _ => None,
+            };
+            self.report(id, ask, (&mask_text(&one.printed), code), now);
+        }
+        self.wind_up(id, now);
+    }
+
+    fn wind_up(&mut self, id: Id, now: u64) {
+        let live = self.live.get_mut(&id);
+        let live = live.filter(|live| live.outside.is_empty());
+        if let Some((status, words)) = live.and_then(|live| live.over.take()) {
+            self.ended(id, status, &words, now);
+        }
+    }
+
+    fn report(&mut self, id: Id, ask: u64, (printed, code): (&str, Option<i32>), now: u64) {
+        let live = self.live.get_mut(&id);
+        let heard = live.map(|live| live.adapter.report(ask, printed, code, now));
+        for heard in heard.unwrap_or_default() {
+            self.take(id, heard, now);
+        }
+    }
+
+    fn settled(&mut self, id: Id, ask: u64, allowed: bool, judge: Judge, now: u64) {
+        let Ok(kept) = self.kept(id) else {
+            return;
+        };
+        let before = kept.shown.asks.len();
+        kept.shown.asks.retain(|each| each.id != ask);
+        if kept.shown.asks.len() == before {
+            return;
+        }
+        kept.shown.changed = now;
+        let act = Act::Settled {
+            ask,
+            allowed,
+            judge,
+        };
+        self.note(id, act, now);
+    }
+
+    fn refuse_all(&mut self, id: Id, now: u64) {
+        let asks = self.kept(id).map(|kept| kept.shown.asks.clone());
+        for ask in asks.unwrap_or_default() {
+            let settled = self.settle(id, ask.id, false, Judge::End, "", now);
+            if settled.is_err() {
+                self.settled(id, ask.id, false, Judge::End, now);
+            }
+        }
+    }
+
+    pub(super) fn sweep(&mut self, now: u64) {
+        let idle = self.live.iter().filter(|(_, live)| !live.takes_answers());
+        for id in idle.map(|(id, _)| *id).collect::<Vec<_>>() {
+            self.refuse_all(id, now);
+            if let Some(live) = self.live.get_mut(&id) {
+                live.call_back(now);
+            }
+        }
+    }
+
+    pub(super) fn halt(&mut self, id: Id, now: u64) -> Result<(), Refusal> {
+        let busy = self.kept(id)?.is_busy();
+        self.unqueue(id, now);
+        if !busy || !self.live.contains_key(&id) {
+            return Ok(());
+        }
+        self.refuse_all(id, now);
+        let Some(live) = self.live.get_mut(&id) else {
+            return Ok(());
+        };
+        live.waiting.clear();
+        if live.stopping.is_none() {
+            live.stopping = Some(now);
+            let message = live.adapter.stop();
+            let listens = live.ready && !live.runner.is_closed();
+            let listens = listens && !live.adapter.has_background();
+            let write = |message| live.runner.write(&message);
+            if !listens || !message.is_none_or(write) {
+                live.leave(now);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn shelve(&mut self, id: Id, archived: bool, now: u64) -> Result<(), Refusal> {
+        let kept = self.kept(id)?;
+        if kept.shown.archived != archived {
+            kept.shown.archived = archived;
+            kept.shown.changed = now;
+            kept.shown.fold();
+            kept.changed = true;
+        }
+        if archived {
+            self.dismiss(id, now);
+        }
+        Ok(())
+    }
+
+    pub(super) fn describe(
+        &mut self,
+        id: Id,
+        title: String,
+        labels: Vec<String>,
+    ) -> Result<(), Refusal> {
+        let written = join_title(&title, &labels);
+        if mask_text(&written) != written {
+            return Err(Refusal::Invalid);
+        }
+        let kept = self.kept(id)?;
+        kept.shown.title = title;
+        kept.shown.labels = labels;
+        kept.changed = true;
+        Ok(())
+    }
+
+    pub(super) fn erase(&mut self, id: Id, now: u64) -> Result<(), Refusal> {
+        let shown = self.agent(id)?;
+        if !shown.archived || self.live.contains_key(&id) {
+            return Err(Refusal::Working);
+        }
+        let provider = shown.setup.provider;
+        record(&self.audit, shown, &Decision::Erased, now).ok_or(Refusal::Unsaved)?;
+        self.wipe(id).ok_or(Refusal::Unsaved)?;
+        let session = self.kept(id)?.session.take();
+        self.kept.retain(|kept| kept.shown.id != id);
+        if let Some(adapter) = session.and_then(|session| forgetting(provider, &session)) {
+            let home = self.home.clone();
+            let builder = thread::Builder::new().name("forget".to_owned());
+            let _ = builder.spawn(move || forget(&home, provider, adapter));
+        }
+        Ok(())
+    }
+
+    fn wipe(&self, id: Id) -> Option<()> {
+        let dir = self.folder(id)?;
+        let mut files = dir.entries().ok()?;
+        files.sort_by_key(|file| file.name == FILE);
+        for file in files {
+            dir.remove_file(Path::new(&file.name)).ok()?;
+        }
+        self.dir.remove_dir(Path::new(&id.to_string())).ok()
+    }
+
+    fn dismiss(&mut self, id: Id, now: u64) {
+        self.unqueue(id, now);
+        self.refuse_all(id, now);
+        if let Some(live) = self.live.get_mut(&id) {
+            live.waiting.clear();
+            live.leave(now);
+        }
+    }
+
+    pub(super) fn shelve_within(&mut self, space: Id, now: u64) {
+        let within = self.all().filter(|agent| agent.space == space);
+        for id in within.map(|agent| agent.id).collect::<Vec<_>>() {
+            let _ = self.shelve(id, true, now);
+        }
+    }
+
+    pub(super) fn keep(&mut self, is_known: impl Fn(Id) -> bool, now: u64) {
+        let lost = self.all().filter(|agent| !is_known(agent.space));
+        for id in lost.map(|agent| agent.id).collect::<Vec<_>>() {
+            let _ = self.shelve(id, true, now);
+            self.save();
+            self.kept.retain(|kept| kept.shown.id != id);
+        }
+    }
+
+    pub(super) fn close(&mut self, now: u64) {
+        let queued = self.queue.iter().map(|queued| queued.id);
+        for id in self.live.keys().copied().chain(queued).collect::<Vec<_>>() {
+            self.dismiss(id, now);
+        }
+    }
+
+    pub(super) fn kill(&mut self) {
+        for live in self.live.values_mut() {
+            live.runner.signal(Signal::Kill);
+            live.outside.clear();
+        }
+    }
+
+    pub(super) fn hear(&mut self, id: Id, run: u64, told: Told, now: u64) {
+        let provider = self.kept(id).map(|kept| kept.shown.setup.provider);
+        let live = self.live.get_mut(&id).filter(|live| live.run == run);
+        let (Ok(provider), Some(live)) = (provider, live) else {
+            return;
+        };
+        let (folder, git) = (&live.folder, &self.git);
+        let heard = match told {
+            Told::Ended(status, words) => {
+                live.over = Some((status, words));
+                return self.wind_up(id, now);
+            }
+            Told::Heard(_) if live.is_leaving() => return,
+            Told::Heard(message) => {
+                let open = live.takes_answers();
+                let guard = |look: &Look| match open {
+                    true if look.own => Verdict::Pass,
+                    true => judge(provider, folder, look, git),
+                    false => Verdict::Ask(String::new()),
+                };
+                live.adapter.hear(&message, now, &guard)
+            }
+        };
+        match heard {
+            Ok(heard) => {
+                let active = live.adapter.in_turn();
+                if active {
+                    live.rested = None;
+                    live.lasting = None;
+                    if let Some(kept) = self.kept(id).ok().filter(|kept| !kept.is_busy()) {
+                        kept.turn(Condition::Working, now);
+                    }
+                }
+                let acted = !heard.is_empty();
+                for heard in heard {
+                    self.take(id, heard, now);
+                }
+                if active {
+                    self.stop_spent(id, now);
+                }
+                if acted && self.guarded(id).is_err() {
+                    self.expel(id, ARMED, now);
+                }
+            }
+            Err(unfit) => self.expel(id, unfit.0, now),
+        }
+    }
+
+    fn guarded(&mut self, id: Id) -> Result<(), Refusal> {
+        let provider = self.kept(id)?.shown.setup.provider;
+        let live = self.live.get(&id).ok_or(Refusal::Missing)?;
+        guard(provider, &self.home, Path::new(&live.folder))
+    }
+
+    fn expel(&mut self, id: Id, why: &str, now: u64) {
+        if let Some(live) = self.live.get_mut(&id) {
+            live.waiting.clear();
+            live.leave(now);
+        }
+        if let Some(kept) = self.kept.iter().find(|kept| kept.shown.id == id) {
+            let _ = record(&self.audit, &kept.shown, &Decision::Expelled(why), now);
+        }
+        self.fail(id, why, now);
+    }
+
+    fn fail(&mut self, id: Id, why: &str, now: u64) {
+        self.note(id, Act::Trouble(why.to_owned()), now);
+        if let Ok(kept) = self.kept(id) {
+            kept.turn(Condition::Failed, now);
+        }
+    }
+
+    fn take(&mut self, id: Id, heard: Heard, now: u64) {
+        let Some(live) = self.live.get_mut(&id) else {
+            return;
+        };
+        match heard {
+            Heard::Known { .. } | Heard::Visit(_) => {}
+            Heard::SignedOut => self.lapse(id),
+            Heard::Ready => {
+                live.ready = true;
+                live.told += live.waiting.len();
+                for text in std::mem::take(&mut live.waiting) {
+                    let message = live.adapter.say(&text, now);
+                    live.runner.write(&message);
+                }
+                if let Ok(kept) = self.kept(id) {
+                    kept.turn(Condition::Working, now);
+                }
+            }
+            Heard::Session { id: session, model } => {
+                (live.rested, live.lasting) = (None, None);
+                let model = kestrel_proto::clean_name(&model).map(str::to_owned);
+                if let Ok(kept) = self.kept(id)
+                    && (kept.session.as_ref() != Some(&session) || kept.shown.model != model)
+                {
+                    kept.session = Some(session);
+                    kept.shown.model = model;
+                    kept.changed = true;
+                }
+            }
+            Heard::Reply(message) => {
+                if !live.runner.write(&message) {
+                    self.expel(id, DEAF, now);
+                }
+            }
+            Heard::Withdrawn(ask) => self.withdrawn(id, ask, now),
+            Heard::Used(used) => {
+                let stopping = live.stopping.is_some();
+                if self.spend(id, used)
+                    && (stopping || self.kept(id).is_ok_and(|kept| !kept.is_busy()))
+                {
+                    self.note(id, Act::Trouble(REACHED.to_owned()), now);
+                }
+                self.stop_spent(id, now);
+            }
+            Heard::Ask(ask) => self.asked(id, ask, now),
+            Heard::Act(act) => self.acted(id, act, now),
+        }
+    }
+
+    fn asked(&mut self, id: Id, ask: Ask, now: u64) {
+        let number = ask.id;
+        let waiting: usize = self.all().map(|agent| agent.asks.len()).sum();
+        let Some(live) = self.live.get(&id) else {
+            return;
+        };
+        let folder = live.folder.clone();
+        let Ok(kept) = self.kept(id) else {
+            return;
+        };
+        let setup = kept.shown.setup.clone();
+        let ask = located(setup.provider, ask, &folder);
+        kept.shown.asks.push(ask.clone());
+        kept.shown.changed = now;
+        let crowded = "기다리는 요청이 많아 묻지 않고 거부했습니다";
+        let why = barred(&setup, &ask, &folder, &self.home);
+        let why = why.or((waiting >= MAX_ASKS).then_some(crowded));
+        self.note(id, Act::Asked(ask), now);
+        if let Some(why) = why {
+            let _ = self.settle(id, number, false, Judge::Rule, why, now);
+            self.note(id, Act::Trouble(why.to_owned()), now);
+        }
+    }
+
+    fn spend(&mut self, id: Id, used: u64) -> bool {
+        let kept = self.kept.iter_mut().find(|kept| kept.shown.id == id);
+        let Some((live, kept)) = self.live.get_mut(&id).zip(kept) else {
+            return false;
+        };
+        let spent = kept.shown.is_spent();
+        let more = used.saturating_sub(live.used);
+        live.used += more;
+        kept.shown.tokens = kept.shown.tokens.saturating_add(more);
+        kept.changed |= more > 0;
+        !spent && kept.shown.is_spent()
+    }
+
+    fn acted(&mut self, id: Id, act: Act, now: u64) {
+        let mut reached = match act {
+            Act::Turned { input, output, .. } => self.spend(id, input.saturating_add(output)),
+            _ => false,
+        };
+        let Some(live) = self.live.get_mut(&id) else {
+            return;
+        };
+        let Some(kept) = self.kept.iter_mut().find(|kept| kept.shown.id == id) else {
+            return;
+        };
+        if let Act::Turned { end, .. } = act {
+            let goes_on = end == End::Done && live.adapter.has_background();
+            reached &= !goes_on;
+            live.rested = (!goes_on).then_some(now);
+            live.lasting = goes_on.then_some(Lasting {
+                since: now,
+                heard: now,
+            });
+            live.stopping = None;
+            live.told = 0;
+            live.used = 0;
+            let condition = match end {
+                End::Done if goes_on => Condition::Working,
+                End::Done => Condition::Resting,
+                End::Stopped => Condition::Stopped,
+                End::Failed => Condition::Failed,
+            };
+            kept.turn(condition, now);
+        } else if !matches!(act, Act::Trouble(_)) {
+            if live.rested.take().is_some() {
+                live.lasting = Some(Lasting {
+                    since: now,
+                    heard: now,
+                });
+            }
+            if let Some(lasting) = &mut live.lasting {
+                lasting.heard = now;
+            }
+            kept.turn(Condition::Working, now);
+        }
+        if reached {
+            self.note(id, Act::Trouble(REACHED.to_owned()), now);
+        }
+        self.note(id, act, now);
+        self.stop_spent(id, now);
+    }
+
+    fn conclude(&mut self, id: Id, status: Option<ExitStatus>, words: &str, now: u64) {
+        let is_plain = |kept: &&mut Kept| kept.shown.setup.is_plain() && kept.is_busy();
+        let busy = self.kept(id).ok().filter(is_plain).is_some();
+        let Some(live) = self.live.get(&id).filter(|_| busy) else {
+            return;
+        };
+        let took = now.saturating_sub(live.since);
+        let end = match status {
+            _ if live.stopping.is_some() => End::Stopped,
+            Some(ExitStatus::Exited(0)) => End::Done,
+            _ => End::Failed,
+        };
+        if end == End::Failed {
+            let trouble = format!("명령이 실패했습니다 {}", fate(status, words));
+            self.note(id, Act::Trouble(trouble), now);
+        }
+        let turned = Act::Turned {
+            end,
+            input: 0,
+            output: 0,
+            took,
+        };
+        self.acted(id, turned, now);
+    }
+
+    fn ended(&mut self, id: Id, status: Option<ExitStatus>, words: &str, now: u64) {
+        self.refuse_all(id, now);
+        self.conclude(id, status, words, now);
+        let Some(live) = self.live.remove(&id) else {
+            return;
+        };
+        let Ok(kept) = self.kept(id) else {
+            return;
+        };
+        let name = kept.shown.setup.provider.name();
+        if live.runner.is_closed() && !live.waiting.is_empty() {
+            let entered = self.enter(id, &live.folder, live.waiting, now);
+            if let Err(refusal) = entered {
+                let name = self.name(id);
+                let trouble = format!("{name} 다시 시작하지 못했습니다. {}", cause(refusal));
+                self.fail(id, &trouble, now);
+            }
+            return;
+        } else if !kept.is_busy() {
+            return;
+        } else if live.stopping.is_some() {
+            kept.turn(Condition::Stopped, now);
+            return;
+        }
+        let trouble = format!("{name}가 일하다 끝났습니다 {}", fate(status, words));
+        self.fail(id, &trouble, now);
+    }
+
+    pub(super) fn refuse_late(&mut self, now: u64) {
+        let late = |ask: &&Ask| now.saturating_sub(ask.at) >= PATIENCE;
+        let late = self.all().flat_map(|agent| {
+            let late = agent.asks.iter().filter(late);
+            late.map(|ask| (agent.id, ask.id))
+        });
+        for (id, ask) in late.collect::<Vec<_>>() {
+            let _ = self.settle(id, ask, false, Judge::Time, "", now);
+        }
+    }
+
+    pub(super) fn look(&mut self, now: u64) {
+        self.refuse_late(now);
+        let since = |then: u64| now.saturating_sub(then);
+        let (mut gone, mut unready, mut lost) = (Vec::new(), Vec::new(), Vec::new());
+        let (wanted, mut over) = (!self.queue.is_empty(), Vec::new());
+        for (id, live) in &mut self.live {
+            for (ask, one) in &mut live.outside {
+                let gone = one.runner.is_gone();
+                if gone {
+                    one.leaving.get_or_insert(now);
+                }
+                match one.leaving.is_some_and(|then| since(then) >= LEAVING) {
+                    true if gone => lost.push((*id, *ask, one.runner.collect())),
+                    true => one.runner.signal(Signal::Kill),
+                    false => {}
+                }
+            }
+            if live.runner.is_gone() {
+                let first = *live.gone.get_or_insert(now);
+                if since(first) >= LEAVING {
+                    gone.push((*id, live.runner.collect()));
+                }
+                continue;
+            }
+            let deaf = live.stopping.is_some_and(|then| since(then) >= LEAVING);
+            if live.runner.is_closed() {
+                if deaf {
+                    live.runner.signal(Signal::Kill);
+                }
+                continue;
+            }
+            let late = !live.ready && since(live.since) >= GREETING;
+            if late {
+                live.waiting.clear();
+                unready.push(*id);
+            }
+            let quiet = |lasting: &&Lasting| since(lasting.heard) >= SETTLING;
+            let lasting = live.lasting.as_ref().filter(quiet);
+            if let Some(lasting) = lasting.filter(|_| !live.adapter.has_background()) {
+                over.push((*id, since(lasting.since)));
+            }
+            let idle = |then| wanted || since(then) >= LINGER;
+            let idle = live.rested.is_some_and(idle);
+            if late || deaf || idle {
+                live.leave(now);
+            }
+        }
+        for id in unready {
+            let name = self.kept(id).map(|kept| kept.shown.setup.provider.name());
+            let name = name.unwrap_or_default();
+            self.fail(id, &format!("{name}가 제때 준비하지 못했습니다"), now);
+        }
+        for (id, took) in over {
+            let turned = Act::Turned {
+                end: End::Done,
+                input: 0,
+                output: 0,
+                took,
+            };
+            self.acted(id, turned, now);
+        }
+        for (id, ask, status) in lost {
+            self.came_back(id, ask, status, now);
+        }
+        for (id, status) in gone {
+            self.ended(id, status, "", now);
+        }
+        self.call_in(now);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::tests::Place;
+    use kestrel_agent::{Guard, MAX_OUTPUT, Unfit};
+    use std::fs;
+    use std::sync::{
+        Arc, Mutex,
+        mpsc::{Receiver, sync_channel},
+    };
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct Said {
+        turn: bool,
+        background: bool,
+        answers: Vec<(u64, bool)>,
+        reports: Vec<(u64, String)>,
+        verdicts: Vec<Verdict>,
+    }
+
+    struct Stub(Arc<Mutex<Said>>);
+
+    impl Adapter for Stub {
+        fn greet(&self) -> Value {
+            Value::Null
+        }
+
+        fn say(&mut self, _: &str, _: u64) -> Value {
+            Value::Null
+        }
+
+        fn stop(&mut self) -> Option<Value> {
+            None
+        }
+
+        fn settle(&mut self, ask: u64, allowed: bool, _: &str) -> Option<Answer> {
+            self.0.lock().unwrap().answers.push((ask, allowed));
+            Some(match allowed {
+                true => Answer::Run("sleep 30".into()),
+                false => Answer::Reply(Value::Null),
+            })
+        }
+
+        fn report(&mut self, ask: u64, printed: &str, _: Option<i32>, _: u64) -> Vec<Heard> {
+            let reports = &mut self.0.lock().unwrap().reports;
+            reports.push((ask, printed.to_owned()));
+            Vec::new()
+        }
+
+        fn hear(&mut self, _: &Value, _: u64, guard: &Guard) -> Result<Vec<Heard>, Unfit> {
+            let looks = [("글.md", false), (".env", true)].map(|(what, own)| Look {
+                deed: Deed::Read,
+                what,
+                place: "/",
+                own,
+            });
+            self.0.lock().unwrap().verdicts = looks.iter().map(guard).collect();
+            Ok(Vec::new())
+        }
+
+        fn in_turn(&self) -> bool {
+            self.0.lock().unwrap().turn
+        }
+
+        fn has_background(&self) -> bool {
+            self.0.lock().unwrap().background
+        }
+    }
+
+    struct Desk {
+        agents: Agents,
+        id: Id,
+        said: Arc<Mutex<Said>>,
+        _events: Receiver<Event>,
+        _place: Place,
+    }
+
+    impl Desk {
+        fn new() -> Self {
+            let place = Place::new();
+            let home = &place.0;
+            let dirs = [FOLDER, "audit"].map(|name| {
+                fs::create_dir(home.join(name)).unwrap();
+                Dir::open(&home.join(name)).unwrap()
+            });
+            let (tell, events) = sync_channel(64);
+            let mut agents = Agents::open(home, dirs.into(), Git::new(home), tell, |_| true);
+            let id = Id::new().unwrap();
+            agents.dir.create_dir(Path::new(&id.to_string())).unwrap();
+            let shown = Agent {
+                id,
+                space: id,
+                setup: Setup::usual(Provider::Codex),
+                title: "일".into(),
+                labels: Vec::new(),
+                condition: Condition::Working,
+                opened: 1,
+                changed: 1,
+                model: None,
+                tokens: 0,
+                asks: Vec::new(),
+                trail: Vec::new(),
+                past: Past::default(),
+                archived: false,
+            };
+            agents.kept.push(Kept {
+                shown,
+                session: None,
+                count: Some(0),
+                running: HashSet::new(),
+                unended: Unended::default(),
+                changed: false,
+            });
+            let task = Task {
+                provider: Provider::Plain,
+                program: Path::new("/bin/cat"),
+                folder: home,
+                arguments: &[],
+                scratch: None,
+            };
+            let said = Arc::<Mutex<Said>>::default();
+            let live = Live {
+                adapter: Box::new(Stub(said.clone())),
+                runner: Runner::start(home, task, |_| true).unwrap(),
+                outside: BTreeMap::new(),
+                over: None,
+                run: 1,
+                folder: home.to_str().unwrap().to_owned(),
+                ready: true,
+                waiting: Vec::new(),
+                told: 0,
+                used: 0,
+                since: 1,
+                lasting: None,
+                rested: None,
+                stopping: None,
+                gone: None,
+            };
+            agents.live.insert(id, live);
+            Self {
+                agents,
+                id,
+                said,
+                _events: events,
+                _place: place,
+            }
+        }
+
+        fn ask(&mut self, id: u64) {
+            let shown = &mut self.agents.kept(self.id).unwrap().shown;
+            shown.asks.push(Ask {
+                id,
+                at: 1,
+                deed: Deed::Run,
+                what: "make".into(),
+                detail: String::new(),
+                cut: false,
+            });
+        }
+
+        fn allow(&mut self, ask: u64) -> Result<(), Refusal> {
+            self.agents.settle(self.id, ask, true, Judge::Person, "", 5)
+        }
+
+        fn live(&mut self) -> &mut Live {
+            self.agents.live.get_mut(&self.id).unwrap()
+        }
+    }
+
+    #[test]
+    fn a_request_is_allowed_only_while_there_is_work() {
+        let ends: [Option<fn(&mut Live)>; 5] = [
+            None,
+            Some(|live| live.over = Some((None, String::new()))),
+            Some(|live| live.stopping = Some(5)),
+            Some(|live| live.runner.close()),
+            Some(|live| {
+                live.runner.signal(Signal::Kill);
+                while !live.runner.is_gone() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }),
+        ];
+        let works = [(true, false), (false, true), (true, true), (false, false)];
+        for (works, ends) in works.into_iter().flat_map(|w| ends.map(|ends| (w, ends))) {
+            let mut desk = Desk::new();
+            desk.said.lock().unwrap().turn = true;
+            desk.ask(1);
+            desk.ask(2);
+            assert_eq!(desk.allow(1), Ok(()));
+            desk.agents.sweep(5);
+            assert!(
+                desk.live()
+                    .outside
+                    .values()
+                    .all(|one| one.leaving.is_none())
+            );
+            {
+                let said = &mut desk.said.lock().unwrap();
+                (said.turn, said.background) = works;
+            }
+            if let Some(ends) = ends {
+                ends(desk.live());
+            }
+            let open = works != (false, false) && ends.is_none();
+            let told = Told::Heard(Value::Null);
+            desk.agents.hear(desk.id, 1, told, 5);
+            let verdict = match open {
+                true => Verdict::Pass,
+                false => Verdict::Ask(String::new()),
+            };
+            assert_eq!(desk.said.lock().unwrap().verdicts, vec![verdict; 2]);
+            let expected = if open { Ok(()) } else { Err(Refusal::Missing) };
+            assert_eq!(desk.allow(2), expected);
+            desk.agents.sweep(6);
+            assert_eq!(desk.said.lock().unwrap().answers, [(1, true), (2, open)]);
+            assert!(desk.agents.agent(desk.id).unwrap().asks.is_empty());
+            let left: Vec<_> = desk
+                .live()
+                .outside
+                .values()
+                .map(|one| one.leaving)
+                .collect();
+            assert_eq!(left, if open { vec![None; 2] } else { vec![Some(6)] });
+        }
+    }
+
+    #[test]
+    fn a_key_split_over_writings_is_never_recorded() {
+        let [begins, ends] = ["BEGIN", "END"].map(|edge| format!("-----{edge} PRIVATE KEY-----"));
+        let said = |text: &str| Act::Said(text.to_owned());
+        let thought = |text: &str| Act::Thought(text.to_owned());
+        let turned = || Act::Turned {
+            end: End::Done,
+            input: 0,
+            output: 0,
+            took: 0,
+        };
+        let mut desk = Desk::new();
+        for (act, shown) in [
+            (said(&begins), said("•••")),
+            (thought("MIIabc"), thought("MIIabc")),
+            (said("MIIabc"), said("•••")),
+            (thought(&begins), thought("•••")),
+            (said(&ends), said("•••")),
+            (said("MIIabc"), said("MIIabc")),
+            (thought("MIIabc"), thought("•••")),
+            (turned(), turned()),
+            (thought("MIIabc"), thought("•••")),
+            (thought("MIIabc\n끝"), thought("•••\n끝")),
+            (thought("MIIabc"), thought("MIIabc")),
+        ] {
+            desk.agents.acted(desk.id, act, 2);
+            let last = desk.agents.fresh.last().unwrap();
+            assert_eq!(last.timeline.moments.last().unwrap().act, shown);
+        }
+    }
+
+    #[test]
+    fn only_so_many_commands_run_outside_at_once() {
+        let mut desk = Desk::new();
+        desk.said.lock().unwrap().turn = true;
+        let most = MAX_OUTSIDE as u64;
+        for ask in 1..=most + 2 {
+            desk.ask(ask);
+        }
+        for ask in 1..=most {
+            assert_eq!(desk.allow(ask), Ok(()));
+        }
+        assert_eq!(desk.allow(most + 1), Err(Refusal::Unstarted));
+        let unstarted = [(most + 1, String::new())];
+        assert_eq!(desk.said.lock().unwrap().reports, unstarted);
+        assert_eq!(desk.live().outside.len(), MAX_OUTSIDE);
+        desk.agents.came_back(desk.id, 1, None, 6);
+        assert_eq!(desk.allow(most + 2), Ok(()));
+    }
+
+    #[test]
+    fn json_is_masked_before_either_end_is_kept() {
+        let size = 200 << 10;
+        let half = (MAX_OUTPUT - 64) / 2;
+        let value = "synthetic123".repeat(10);
+        let check = |start: String, value: &str, is_named: bool| {
+            let rest = size - start.len() - value.len() - 10;
+            let text = format!(r#"{start}"{value}","b":"{}"}}"#, "y".repeat(rest));
+            assert_eq!(text.len(), size);
+            let expected = match is_named {
+                true => start + "•••",
+                false => text.replace(value, "•••"),
+            };
+            let act = Act::Returned {
+                call: "c".into(),
+                text,
+                failed: false,
+            };
+            let Act::Returned { text, .. } = masked(act, &mut Unended::default()) else {
+                panic!()
+            };
+            if expected.len() <= MAX_OUTPUT {
+                return assert_eq!(text, expected);
+            }
+            assert!(text.len() <= MAX_OUTPUT);
+            let (head, tail) = text.split_once("\n… 1줄 줄임 …\n").unwrap();
+            let left = expected.floor_char_boundary(half);
+            let right = expected.ceil_char_boundary(expected.len() - half);
+            assert_eq!((head, tail), (&expected[..left], &expected[right..]));
+        };
+        for edge in [half, MAX_OUTPUT, size / 2, size - MAX_OUTPUT, size - half] {
+            for at in edge - 150..=edge + 50 {
+                let start = |name: &str| format!(r#"{{"a":"{}","{name}":"#, "x".repeat(at));
+                check(start("id"), &format!("ghp_{value}"), false);
+                check(start("token"), &value, true);
+            }
+        }
+    }
+}

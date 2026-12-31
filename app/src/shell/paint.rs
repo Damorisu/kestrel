@@ -16,14 +16,14 @@ const DOT: f64 = 6.0;
 const RADIUS: f64 = 6.0;
 const PALETTE_RADIUS: f64 = 10.0;
 
-struct Painter<'a> {
-    theme: Theme,
-    measure: &'a dyn Measure,
-    out: Builder,
+pub(super) struct Painter<'a> {
+    pub(super) theme: Theme,
+    pub(super) measure: &'a dyn Measure,
+    pub(super) out: Builder,
 }
 
 impl Painter<'_> {
-    fn fill(&mut self, rect: Rect, radius: f64, role: Role) -> Result<()> {
+    pub(super) fn fill(&mut self, rect: Rect, radius: f64, role: Role) -> Result<()> {
         self.out.push(Command::Fill {
             rect,
             radius: radius.min(rect.w().min(rect.h()) * 0.5),
@@ -31,14 +31,14 @@ impl Painter<'_> {
         })
     }
 
-    fn framed(&mut self, rect: Rect, radius: f64, edge: Role, face: Role) -> Result<()> {
+    pub(super) fn framed(&mut self, rect: Rect, radius: f64, edge: Role, face: Role) -> Result<()> {
         self.fill(rect, radius, edge)?;
         let (w, h) = ((rect.w() - 2.0).max(0.0), (rect.h() - 2.0).max(0.0));
         let inner = Rect::new(rect.x() + 1.0, rect.y() + 1.0, w, h)?;
         self.fill(inner, radius - 1.0, face)
     }
 
-    fn rule(&mut self, area: Rect, y: f64) -> Result<()> {
+    pub(super) fn rule(&mut self, area: Rect, y: f64) -> Result<()> {
         self.fill(Rect::new(area.x(), y, area.w(), 1.0)?, 0.0, Role::Track)
     }
 
@@ -46,7 +46,7 @@ impl Painter<'_> {
         Ok(self.measure.metrics(font, text)?.width.ceil())
     }
 
-    fn text(
+    pub(super) fn text(
         &mut self,
         area: Rect,
         text: &str,
@@ -56,6 +56,35 @@ impl Painter<'_> {
     ) -> Result<()> {
         let color = self.theme.color(role);
         Label::new(text, font)?.draw(area, centered, color, self.measure, &mut self.out)
+    }
+
+    pub(super) fn fitting<'t>(
+        &self,
+        area: Rect,
+        [long, short]: [&'t str; 2],
+        font: Font,
+    ) -> Result<&'t str> {
+        let fits = self.width(long, font)? <= area.w();
+        Ok(if fits { long } else { short })
+    }
+
+    pub(super) fn marked(&mut self, area: Rect, text: &str, font: Font, tone: Role) -> Result<()> {
+        if tone != Role::Warning {
+            return self.text(area, text, font, tone, false);
+        }
+        let y = area.y() + (area.h() - DOT) / 2.0;
+        let dot = Rect::new(area.x(), y, DOT.min(area.w()), DOT)?;
+        self.fill(dot, DOT / 2.0, tone)?;
+        let x = (area.x() + DOT + GAP).min(area.right());
+        let area = Rect::new(x, area.y(), area.right() - x, area.h())?;
+        self.text(area, text, font, Role::Text, false)
+    }
+
+    pub(super) fn centered(&self, area: Rect, text: &str, font: Font) -> Result<Rect> {
+        let width = DOT + GAP + self.width(text, font)?.ceil();
+        let width = width.min(area.w());
+        let x = area.x() + ((area.w() - width) / 2.0).floor();
+        Rect::new(x, area.y(), width, area.h())
     }
 
     fn inline(&mut self, area: Rect, parts: &[(&str, Face, Role)]) -> Result<()> {
@@ -75,7 +104,7 @@ impl Painter<'_> {
         Ok(())
     }
 
-    fn widget(&mut self, widget: &dyn Widget, area: Rect) -> Result<()> {
+    pub(super) fn widget(&mut self, widget: &dyn Widget, area: Rect) -> Result<()> {
         if area.w() <= 0.0 || area.h() <= 0.0 {
             return Ok(());
         }
@@ -83,12 +112,12 @@ impl Painter<'_> {
     }
 }
 
-fn line(area: Rect, y: f64, height: f64) -> Result<Rect> {
+pub(super) fn line(area: Rect, y: f64, height: f64) -> Result<Rect> {
     let y = y.clamp(area.y(), area.bottom());
     Rect::new(area.x(), y, area.w(), height.min(area.bottom() - y))
 }
 
-fn inset(area: Rect, x: f64) -> Result<Rect> {
+pub(super) fn inset(area: Rect, x: f64) -> Result<Rect> {
     let x = x.min(area.w() / 2.0);
     Rect::new(area.x() + x, area.y(), area.w() - x * 2.0, area.h())
 }
@@ -102,6 +131,7 @@ impl Shell {
     ) -> Result<DisplayList> {
         let mut panes = self.panes;
         panes.fit(size.w())?;
+        self.read_ask(&panes, measure)?;
         let regions = self.regions(&panes, size)?;
         let area = |area| regions.get(area);
         let mut p = Painter {
@@ -120,6 +150,7 @@ impl Shell {
         }
         p.rule(area(Area::Toolbar), area(Area::Toolbar).bottom() - 1.0)?;
         p.rule(area(Area::Status), area(Area::Status).y())?;
+        self.paint_ask(&mut p, &regions)?;
         let title = if self.demo {
             vec![
                 ("솔개", Face::Emphasis, Role::Text),
@@ -135,10 +166,12 @@ impl Shell {
             vec![("프로젝트 없음", Face::System, Role::Muted)]
         };
         p.inline(area(Area::Title), &title)?;
+        self.crew(&mut p, area(Area::ToolbarSpace))?;
         p.widget(&self.sidebar_button, area(Area::SidebarButton))?;
         p.widget(&self.palette_button, area(Area::PaletteButton))?;
         p.widget(&self.context_button, area(Area::ContextButton))?;
         p.widget(&self.tree, area(Area::Tree))?;
+        p.widget(&self.agent_button, area(Area::AgentButton))?;
         p.widget(&self.terminal_button, area(Area::TerminalButton))?;
         p.widget(&panes.sidebar, area(Area::SidebarBar))?;
         p.widget(&panes.context, area(Area::ContextBar))?;
@@ -152,13 +185,15 @@ impl Shell {
             }
             note.paint(page, &p.theme, measure, &mut p.out)?;
             p.widget(&self.context.tree, area(Area::Records))?;
+        } else if let Some(talk) = self.talk() {
+            self.paint_talk(&mut p, talk, &regions)?;
         } else if let Some(view) = self.open_flow() {
             p.widget(&view.flow, area(Area::Page))?;
             p.widget(&view.records, area(Area::Records))?;
         } else if let Some(finder) = self.finder() {
             p.widget(&finder.field, area(Area::SearchField))?;
             p.widget(&finder.tree, area(Area::Found))?;
-            context(&mut p, area(Area::Context))?;
+            context(&mut p, area(Area::Rest), self.card.is_some())?;
             if self.asking().is_some() {
                 let view = finder.field.view(area(Area::SearchField), measure)?;
                 self.editor.set(Some(view));
@@ -166,7 +201,7 @@ impl Shell {
         } else {
             self.start_page(&mut p, area(Area::Page))?;
             p.widget(&self.open_button, area(Area::OpenButton))?;
-            context(&mut p, area(Area::Context))?;
+            context(&mut p, area(Area::Rest), self.card.is_some())?;
         }
         if let Some(about) = self.about() {
             summary(&mut p, area(Area::Summary), &about)?;
@@ -195,6 +230,29 @@ impl Shell {
                 .set(Some(palette.field.view(area(Area::Field), measure)?));
         }
         p.out.finish()
+    }
+
+    fn crew(&self, p: &mut Painter<'_>, area: Rect) -> Result<()> {
+        let busy = self
+            .projects
+            .agents()
+            .iter()
+            .filter(|one| one.condition.is_busy());
+        let (busy, asks) = (busy.count(), self.projects.asks().len());
+        if busy + asks == 0 {
+            return Ok(());
+        }
+        let font = Font::new(Face::System, FONT_PT)?;
+        let told = format!("에이전트 {busy} · 허용 대기 {asks}");
+        let area = inset(area, GAP)?;
+        let (role, mark) = if asks > 0 {
+            (Role::Warning, DOT + GAP)
+        } else {
+            (Role::Muted, 0.0)
+        };
+        let width = (p.width(&told, font)? + mark).min(area.w());
+        let place = Rect::new(area.right() - width, area.y(), width, area.h())?;
+        p.marked(place, &told, font, role)
     }
 
     fn status(&self, p: &mut Painter<'_>, area: Rect) -> Result<()> {
@@ -279,11 +337,15 @@ impl Shell {
     }
 }
 
-fn context(p: &mut Painter<'_>, area: Rect) -> Result<()> {
+fn context(p: &mut Painter<'_>, area: Rect, asking: bool) -> Result<()> {
     let inner = inset(area, GAP * 2.0)?;
-    let titles = ["권한 대기", "백링크", "개요", "태그", "속성"];
+    let sections = [
+        ("허용 요청", "없음"),
+        ("백링크 · 개요 · 태그 · 속성", "노트를 열면 보입니다"),
+    ];
+    let sections = sections.into_iter().skip(usize::from(asking));
     let mut y = area.y() + GAP;
-    for (index, title) in titles.into_iter().enumerate() {
+    for (index, (title, told)) in sections.enumerate() {
         if area.w() <= 0.0 || y + SECTION > area.bottom() {
             return Ok(());
         }
@@ -301,7 +363,7 @@ fn context(p: &mut Painter<'_>, area: Rect) -> Result<()> {
         let font = Font::new(Face::System, FONT_PT)?;
         p.text(
             line(inner, y + GAP + LINE, LINE)?,
-            "없음",
+            told,
             font,
             Role::Muted,
             false,
@@ -311,14 +373,17 @@ fn context(p: &mut Painter<'_>, area: Rect) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn summary_height(summary: &Summary) -> f64 {
-    let relations = summary.relations.len() as f64;
-    let caption = if summary.list.is_empty() {
+const fn caption(summary: &Summary) -> f64 {
+    if summary.list.is_empty() {
         1.0
     } else {
         GAP * 2.0 + LINE
-    };
-    GAP * 2.0 + LINE * 2.0 + relations * RELATION + caption
+    }
+}
+
+pub(super) fn summary_height(summary: &Summary) -> f64 {
+    let relations = summary.relations.len() as f64;
+    GAP * 2.0 + LINE * 2.0 + relations * RELATION + caption(summary)
 }
 
 fn summary(p: &mut Painter<'_>, area: Rect, summary: &Summary) -> Result<()> {
@@ -347,7 +412,15 @@ fn summary(p: &mut Painter<'_>, area: Rect, summary: &Summary) -> Result<()> {
         false,
     )?;
     y += LINE;
-    for relation in &summary.relations {
+    let rows = ((area.bottom() - caption(summary) - y) / RELATION).max(0.0) as usize;
+    let all = summary.relations.len();
+    let shown = if all > rows {
+        rows.saturating_sub(1)
+    } else {
+        all
+    };
+    let hidden = (shown < all && rows > 0).then(|| format!("그 밖에 {}개", all - shown));
+    for relation in summary.relations.iter().take(shown).chain(&hidden) {
         p.text(
             line(inner, y, RELATION)?,
             relation,

@@ -9,13 +9,14 @@ use kestrel_proto::{
 use kestrel_sys::fs::{Dir, Kind};
 use kestrel_text::hangul::to_nfc;
 use std::fs::canonicalize;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const FILE: &str = "projects.json";
 const PROJECTS: &str = "projects";
 const VERSION: i64 = 1;
 const MAX_BYTES: usize = 4 << 20;
+const MAX_LINES: u64 = 8 << 20;
 const MAX_HEAD: u64 = 4 << 10;
 const MAX_NAME: usize = 100;
 const FIRST_SPACE: &str = "기본";
@@ -62,6 +63,26 @@ pub(super) fn save<const N: usize>(
     atomic::write(dir, Path::new(name), text.as_bytes()).ok()
 }
 
+pub(super) fn append(dir: &Dir, [name, old]: [&str; 2], line: &[u8]) -> Option<()> {
+    let path = Path::new(name);
+    let mut file = dir.open_or_create(path).ok()?;
+    let mut length = file.seek(SeekFrom::End(0)).ok()?;
+    if length >= MAX_LINES {
+        dir.rename(path, dir, Path::new(old)).ok()?;
+        file = dir.create_file(path).ok()?;
+        length = 0;
+    }
+    let mut last = *b"\n";
+    if length > 0 {
+        file.seek(SeekFrom::End(-1)).ok()?;
+        file.read_exact(&mut last).ok()?;
+    }
+    if last != *b"\n" {
+        file.write_all(b"\n").ok()?;
+    }
+    file.write_all(line).ok()
+}
+
 fn load_projects(dir: &Dir) -> Option<Vec<Project>> {
     match load(dir, FILE)? {
         None => Some(Vec::new()),
@@ -77,7 +98,7 @@ fn save_projects(dir: &Dir, projects: &[Project]) -> Option<()> {
     save(dir, FILE, [(PROJECTS, encode_projects(&projects))])
 }
 
-fn read(dir: &Dir, name: &str) -> Option<String> {
+pub(super) fn read(dir: &Dir, name: &str) -> Option<String> {
     let mut text = String::new();
     let file = dir.open_file(Path::new(name)).ok()?;
     file.take(MAX_HEAD).read_to_string(&mut text).ok()?;

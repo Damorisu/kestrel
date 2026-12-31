@@ -115,8 +115,14 @@ pub enum InputReply {
     CharacterIndex(usize),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Route {
+    Key,
+    Menu,
+}
+
 thread_local! {
-    static PRESSED: Cell<bool> = const { Cell::new(false) };
+    static PRESSED: Cell<Option<Route>> = const { Cell::new(None) };
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -258,14 +264,18 @@ pub(super) extern "C" fn moved(this: Id, _: Id, _: Raw) {
     })
 }
 
-fn while_pressed<R>(by_hand: bool, answer: impl FnOnce() -> R) -> R {
-    PRESSED.set(by_hand);
+fn while_pressed<R>(route: Route, by_hand: bool, answer: impl FnOnce() -> R) -> R {
+    PRESSED.set(by_hand.then_some(route));
     let answered = answer();
-    PRESSED.set(false);
+    PRESSED.set(None);
     answered
 }
-pub(super) fn take_press() -> bool {
-    PRESSED.take()
+pub(super) fn take_press(route: Route) -> bool {
+    let pressed = PRESSED.get() == Some(route);
+    if pressed {
+        PRESSED.set(None);
+    }
+    pressed
 }
 fn is_by_hand(event: Id, kind: usize) -> bool {
     let pressed = match kind {
@@ -359,7 +369,7 @@ pub(super) extern "C" fn event(this: Id, sel: Id, raw: Raw) {
                             .and_then(|cls| required(object_arg(cls, c"arrayWithObject:", e)))
                         {
                             let interpret = || set(this, c"interpretKeyEvents:", array.as_ptr());
-                            return while_pressed(by_hand, interpret);
+                            return while_pressed(Route::Key, by_hand, interpret);
                         }
                     }
                     _ => {}
@@ -383,7 +393,9 @@ pub(super) extern "C" fn equivalent(_: Id, _: Id, raw: Raw) -> bool {
             return false;
         };
         let by_hand = is_by_hand(e, unsigned(e, c"type"));
-        while_pressed(by_hand, || query(menu, c"performKeyEquivalent:", e))
+        while_pressed(Route::Menu, by_hand, || {
+            query(menu, c"performKeyEquivalent:", e)
+        })
     })
 }
 
@@ -419,7 +431,7 @@ pub(super) extern "C" fn mark(this: Id, _: Id, text: Raw, selected: Range16, rep
 }
 pub(super) extern "C" fn command(this: Id, _: Id, sel: Raw) {
     callback(|| {
-        let by_hand = take_press();
+        let by_hand = take_press(Route::Key);
         request(this, || {
             let name = unsafe { sel_getName(required(sel)?) };
             if name.is_null() {
@@ -537,4 +549,19 @@ fn invalid_geometry_and_range() {
         }),
         Err(Error::Invalid(_))
     ));
+}
+
+#[test]
+fn a_press_serves_one_command_on_its_own_route() {
+    let taken = while_pressed(Route::Key, true, || {
+        [Route::Menu, Route::Key, Route::Key].map(take_press)
+    });
+    assert_eq!(taken, [false, true, false]);
+    let after_another = while_pressed(Route::Menu, true, || {
+        while_pressed(Route::Key, false, || ());
+        take_press(Route::Menu)
+    });
+    assert!(!after_another);
+    while_pressed(Route::Key, true, || ());
+    assert!(!take_press(Route::Key));
 }

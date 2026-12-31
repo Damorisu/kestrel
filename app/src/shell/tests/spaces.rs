@@ -206,7 +206,12 @@ fn a_repository_is_cloned_into_a_chosen_folder() {
     assert_eq!(tied.sees(Area::Status), told);
     tied.shell
         .clone_repository("https://github.com/o/r.git".to_owned(), "/작업".to_owned());
-    tied.happen([Happening::Tie(Tie::Apart), Happening::Tie(Tie::Joined)]);
+    let lost = tied.asks().remove(0);
+    tied.happen([
+        Happening::Tie(Tie::Apart),
+        Happening::Unsent(lost),
+        Happening::Tie(Tie::Joined),
+    ]);
     assert!(tied.sees(Area::Status).starts_with("데몬 연결됨|"));
 }
 

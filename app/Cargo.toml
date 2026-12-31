@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+kestrel-agent = { path = "../crates/kestrel-agent" }
 kestrel-base = { path = "../crates/kestrel-base" }
 kestrel-edit = { path = "../crates/kestrel-edit" }
 kestrel-guard = { path = "../crates/kestrel-guard" }

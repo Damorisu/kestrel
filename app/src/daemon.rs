@@ -1,20 +1,33 @@
+mod agent;
+mod agents;
+mod audit;
 mod door;
+mod fence;
 mod ghostty;
 mod git;
+mod guard;
 mod log;
+mod profiles;
 mod role;
+mod secret;
 mod store;
 mod terminals;
 #[cfg(test)]
 mod tests;
 
 use crate::state::{ROOT, private};
+use crate::turn::Turn;
+use agents::{Agents, Order, masked_ask};
 use ghostty::{Job, Spot};
 use git::{Found, Git, Work};
 use kestrel_base::id::Id as Key;
 use kestrel_json::rpc::Id;
-use kestrel_proto::{Call, Mode, News, Overview, Refusal, Reply, Role, Status, answer, notice};
+use kestrel_proto::{
+    Agent, Ask, Call, Checkup, Condition, Judge as Judged, Mode, News, Overview, Refusal, Reply,
+    Role, Status, answer, notice,
+};
 use kestrel_sys::{
+    apple::{ask_for_notices, notify},
     fs::Dir,
     lock::LockFile,
     peer::{Peer, own_code},
@@ -24,13 +37,15 @@ use kestrel_sys::{
 };
 use log::Log;
 pub(crate) use log::path as log_path;
-use std::collections::BTreeMap;
+use profiles::{Profiles, is_sound};
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{Permissions, set_permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
+    atomic::{AtomicBool, Ordering},
     mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
 };
 use std::thread;
@@ -38,6 +53,7 @@ use std::time::{Duration, Instant, SystemTime};
 use store::Store;
 use terminals::Terminals;
 
+pub(crate) use agent::locate;
 pub(crate) use log::file as log_file;
 
 const LOCK: &str = "kestreld.lock";
@@ -50,10 +66,22 @@ const HANDOVER: Duration = Duration::from_secs(4);
 const REST: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3 });
 const RETRY: Duration = Duration::from_millis(20);
 const PACE: Duration = Duration::from_millis(500);
+const BEAT: Duration = Duration::from_millis(30);
 
 type Failure = &'static str;
 type Judge = Arc<dyn Fn(&Peer, Mode) -> Option<Role> + Send + Sync>;
+type Occupied = Arc<AtomicBool>;
 type Hand = Box<dyn FnMut(&Job) -> Result<Option<Spot>, Refusal> + Send>;
+type Herald = Box<dyn FnMut(Cry) -> bool + Send>;
+
+enum Cry {
+    Ready,
+    Turned {
+        agent: Key,
+        told: &'static str,
+        title: String,
+    },
+}
 
 struct Errand {
     from: u64,
@@ -67,14 +95,21 @@ struct Member {
     mode: Mode,
     role: Role,
     watching: bool,
+    following: HashSet<Key>,
     outbox: SyncSender<Arc<str>>,
 }
 
 enum Event {
+    #[cfg(test)]
+    Clock(Option<u64>),
     Joined(u64, Id, Member),
     Called(u64, Id, Result<Call, Refusal>),
     Done(Errand, Result<Option<Spot>, Refusal>),
     Worked(u64, Id, Result<Found, Refusal>),
+    Agent(Key, u64, agent::Told),
+    Outside((Key, u64, u64), agent::Told),
+    Checked(Checkup),
+    Entered(u64, (Checkup, bool)),
     Left(u64),
     Turned(Refusal),
     Stop,
@@ -82,14 +117,19 @@ enum Event {
 
 struct Daemon {
     store: Store,
+    profiles: Profiles,
     terminals: Terminals,
+    agents: Agents,
+    occupied: Occupied,
     errands: SyncSender<Errand>,
+    herald: Herald,
     git: Git,
     tell: SyncSender<Event>,
     working: usize,
     log: Log,
     started: u64,
     looked: Instant,
+    told: Instant,
     members: BTreeMap<u64, Member>,
     shown: Overview,
 }
@@ -98,7 +138,16 @@ pub(crate) fn socket(home: &Path) -> PathBuf {
     home.join(ROOT).join("run").join(SOCKET)
 }
 
+#[cfg(test)]
+thread_local! {
+    static CLOCK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 pub(crate) fn now() -> u64 {
+    #[cfg(test)]
+    if let Some(at) = CLOCK.get() {
+        return at;
+    }
     let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     since.map_or(0, |since| since.as_millis() as u64)
 }
@@ -121,8 +170,16 @@ pub(crate) fn run(home: &Path) -> Result<(), Failure> {
     });
     waiting.map_err(|_| "cannot start a thread")?;
     let judge = move |peer: &Peer, mode| role::judge(peer, mode, &own);
-    let hand = Box::new(ghostty::perform);
-    serve(home, Arc::new(judge), hand, tell, &events)
+    let (hand, herald) = (Box::new(ghostty::perform), Box::new(cry_out));
+    serve(home, Arc::new(judge), (hand, herald), tell, &events)
+}
+
+fn cry_out(cry: Cry) -> bool {
+    let sent = match cry {
+        Cry::Ready => ask_for_notices(),
+        Cry::Turned { agent, told, title } => notify(&agent.to_string(), told, &title),
+    };
+    sent.is_ok()
 }
 
 fn employ(mut hand: Hand, tell: SyncSender<Event>) -> std::io::Result<SyncSender<Errand>> {
@@ -157,12 +214,14 @@ fn succeed(home: &Path, run: &Dir) -> Result<LockFile, Failure> {
 fn serve(
     home: &Path,
     judge: Judge,
-    hand: Hand,
+    (hand, herald): (Hand, Herald),
     tell: SyncSender<Event>,
     events: &Receiver<Event>,
 ) -> Result<(), Failure> {
     let folder = |name| private(home, name).map_err(|_| "cannot use ~/.kestrel privately");
     let (run, state, own) = (folder("run")?, folder("state")?, folder("state")?);
+    let (agents, audit) = (folder(agents::FOLDER)?, folder(audit::FOLDER)?);
+    let root = Dir::open(&home.join(ROOT)).map_err(|_| "cannot use ~/.kestrel privately")?;
     let _lock = succeed(home, &run)?;
     let log = Log::open(home).ok_or("cannot write its log")?;
     let _ = run.remove_file(Path::new(SOCKET));
@@ -170,17 +229,28 @@ fn serve(
     let listener = UnixListener::bind(&path).map_err(|_| "cannot open its socket")?;
     set_permissions(&path, Permissions::from_mode(0o600)).map_err(|_| "cannot open its socket")?;
     let errands = employ(hand, tell.clone()).map_err(|_| "cannot start a thread")?;
-    door::open(listener, judge, tell.clone()).map_err(|_| "cannot start a thread")?;
+    let occupied = Occupied::default();
+    let seen = occupied.clone();
+    door::open(listener, judge, seen, tell.clone()).map_err(|_| "cannot start a thread")?;
+    let store = Store::open(home, state);
+    let is_known = |space| store.space(space).is_some();
+    let git = Git::new(home);
+    let agents = Agents::open(home, (agents, audit), git.clone(), tell.clone(), is_known);
     let mut daemon = Daemon {
-        store: Store::open(home, state),
+        store,
+        profiles: Profiles::open(home, root),
         terminals: Terminals::open(own),
+        agents,
+        occupied,
         errands,
-        git: Git::new(home),
+        herald,
+        git,
         tell,
         working: 0,
         log,
         started: now(),
         looked: Instant::now(),
+        told: Instant::now(),
         members: BTreeMap::new(),
         shown: Overview::default(),
     };
@@ -195,11 +265,13 @@ fn serve(
 impl Daemon {
     fn serve(&mut self, events: &Receiver<Event>) {
         loop {
-            let busy = self.terminals.is_opening() || self.working > 0;
+            let busy = self.terminals.is_opening() || self.working > 0 || self.agents.is_live();
             let alone = self.members.is_empty() && !busy;
             let rest = match alone {
                 true => REST,
-                false if self.terminals.is_live() => PACE,
+                false if self.agents.has_fresh() => BEAT,
+                false if self.terminals.is_live() || self.agents.is_live() => PACE,
+                false if self.is_stale() => PACE,
                 false => Duration::MAX,
             };
             match events.recv_timeout(rest) {
@@ -211,16 +283,34 @@ impl Daemon {
                 Err(RecvTimeoutError::Timeout) if !alone => {}
                 Err(_) => return,
             }
-            if self.looked.elapsed() >= PACE {
+            self.agents.sweep(now());
+            #[cfg(test)]
+            let automatic = CLOCK.get().is_none();
+            #[cfg(not(test))]
+            let automatic = true;
+            if automatic && self.looked.elapsed() >= PACE {
                 self.terminals.look(now());
+                self.agents.look(now());
                 self.looked = Instant::now();
                 self.publish();
+            } else if self.agents.has_fresh() && self.told.elapsed() >= BEAT {
+                if self.is_pressing() {
+                    self.publish();
+                } else {
+                    self.pass_on();
+                }
             }
         }
     }
 
     fn take(&mut self, event: Event) -> bool {
         match event {
+            #[cfg(test)]
+            Event::Clock(at) => {
+                CLOCK.set(at);
+                self.agents.look(now());
+                self.publish();
+            }
             Event::Joined(id, key, member) => {
                 let (mode, role) = (member.mode, member.role);
                 self.log.note(format_args!("joined {id} {mode:?} {role:?}"));
@@ -238,6 +328,16 @@ impl Daemon {
             }
             Event::Done(errand, result) => self.done(errand, result),
             Event::Worked(from, key, result) => self.worked(from, key, result),
+            Event::Agent(id, run, told) => self.agents.hear(id, run, told, now()),
+            Event::Outside(whose, told) => self.agents.overhear(whose, told, now()),
+            Event::Checked(checkup) => {
+                self.agents.checked(checkup);
+                self.publish();
+            }
+            Event::Entered(run, found) => {
+                self.agents.entered(run, found);
+                self.publish();
+            }
             Event::Left(id) => self.leave(id),
             Event::Turned(refusal) => self.log.note(format_args!("turned away: {refusal}")),
             Event::Stop => return true,
@@ -314,6 +414,7 @@ impl Daemon {
 
     fn close(&mut self, events: &Receiver<Event>) {
         self.git.halt();
+        self.agents.close(now());
         let until = Instant::now() + FAREWELL;
         let farewell: Arc<str> = notice(&News::Stopping).into();
         let mut waiting: Vec<u64> = self.members.keys().copied().collect();
@@ -321,14 +422,18 @@ impl Daemon {
             self.send(*id, farewell.clone());
         }
         self.members.clear();
-        while !waiting.is_empty() || self.working > 0 {
+        while !waiting.is_empty() || self.working > 0 || self.agents.is_live() {
             match events.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok(Event::Left(id)) => waiting.retain(|each| *each != id),
                 Ok(Event::Worked(..)) => self.working -= 1,
+                Ok(Event::Agent(id, run, told)) => self.agents.hear(id, run, told, now()),
+                Ok(Event::Outside(whose, told)) => self.agents.overhear(whose, told, now()),
                 Ok(_) => {}
-                Err(_) => return,
+                Err(_) => break,
             }
         }
+        self.agents.kill();
+        self.agents.save();
     }
 
     fn leave(&mut self, id: u64) {
@@ -344,25 +449,104 @@ impl Daemon {
         }
     }
 
+    fn cry(&mut self, cry: Cry) {
+        if !(self.herald)(cry) {
+            self.log.note(format_args!("a notice was not sent"));
+        }
+    }
+
+    fn cry_turns(&mut self) {
+        let agents = self.agents.all().filter_map(|agent| {
+            let before = self.shown.agents.iter().find(|old| old.id == agent.id)?;
+            let told = Turn::of(before, agent)?.told();
+            let (agent, title) = (agent.id, agent.title.clone());
+            Some(Cry::Turned { agent, told, title })
+        });
+        for cry in agents.collect::<Vec<_>>() {
+            self.cry(cry);
+        }
+    }
+
+    fn is_pressing(&self) -> bool {
+        fn state(agent: &Agent) -> (Key, Condition, &[Ask]) {
+            (agent.id, agent.condition, &agent.asks)
+        }
+        let shown = self.shown.agents.iter();
+        !self.agents.all().map(state).eq(shown.map(state))
+    }
+
+    fn is_stale(&self) -> bool {
+        self.shown.projects != self.store.projects()
+            || !self.terminals.all().eq(&self.shown.terminals)
+            || !self.agents.all().eq(&self.shown.agents)
+            || self.agents.checkups() != self.shown.checkups
+            || self.profiles.all() != self.shown.profiles
+    }
+
     fn publish(&mut self) {
         if !self.terminals.save() {
             self.log.note(format_args!("terminals are not saved"));
         }
-        let same = self.shown.projects == self.store.projects()
-            && self.terminals.all().eq(&self.shown.terminals);
-        if same {
-            return;
+        if !self.agents.save() {
+            self.log.note(format_args!("agents are not saved"));
         }
-        self.shown = Overview {
-            projects: self.store.projects().to_vec(),
-            terminals: self.terminals.all().cloned().collect(),
-            ..Overview::default()
-        };
-        let line: Arc<str> = notice(&News::Overview(self.shown.clone())).into();
-        let watching = self.members.iter().filter(|(_, member)| member.watching);
-        for id in watching.map(|(id, _)| *id).collect::<Vec<_>>() {
-            self.send(id, line.clone());
+        let working = self.agents.is_working();
+        self.occupied.store(working, Ordering::Relaxed);
+        if self.is_stale() {
+            self.cry_turns();
+            self.shown = Overview {
+                projects: self.store.projects().to_vec(),
+                terminals: self.terminals.all().cloned().collect(),
+                agents: self.agents.all().cloned().collect(),
+                checkups: self.agents.checkups().to_vec(),
+                profiles: self.profiles.all().to_vec(),
+            };
+            for is_app in [true, false] {
+                let wants = |member: &Member| {
+                    let app = member.role == Role::App;
+                    member.watching && app == is_app
+                };
+                if self.members.values().any(wants) {
+                    let news = News::Overview(self.shown_to(is_app));
+                    self.spread(&news, wants);
+                }
+            }
         }
+        self.pass_on();
+    }
+
+    fn shown_to(&self, is_app: bool) -> Overview {
+        let mut shown = self.shown.clone();
+        let agents = shown.agents.iter_mut().filter(|_| !is_app);
+        for ask in agents.flat_map(|agent| &mut agent.asks) {
+            *ask = masked_ask(ask.clone());
+        }
+        shown
+    }
+
+    fn pass_on(&mut self) {
+        self.told = Instant::now();
+        for fresh in self.agents.fresh() {
+            let id = fresh.id;
+            let news = News::Moments(id, fresh.timeline);
+            self.spread(&news, |member| member.following.contains(&id));
+        }
+    }
+
+    fn spread(&mut self, news: &News, wants: impl Fn(&Member) -> bool) {
+        let wanting = self.members.iter().filter(|(_, member)| wants(member));
+        let wanting: Vec<_> = wanting.map(|(id, _)| *id).collect();
+        if !wanting.is_empty() {
+            let line: Arc<str> = notice(news).into();
+            wanting
+                .into_iter()
+                .for_each(|id| self.send(id, line.clone()));
+        }
+    }
+
+    fn place(&self, space: Key) -> Result<String, Refusal> {
+        let (space, _) = self.store.space(space).ok_or(Refusal::Missing)?;
+        Ok(space.path.clone())
     }
 
     fn answer(
@@ -396,7 +580,7 @@ impl Daemon {
                 if let Some(member) = self.members.get_mut(&from) {
                     member.watching = true;
                 }
-                Reply::Overview(self.shown.clone())
+                Reply::Overview(self.shown_to(role == Role::App))
             }
             Call::Look => {
                 self.store.look();
@@ -411,6 +595,8 @@ impl Daemon {
                 self.store.remove(id)?;
                 let store = &self.store;
                 self.terminals.keep(|space| store.space(space).is_some());
+                self.agents
+                    .keep(|space| store.space(space).is_some(), now());
                 Reply::Done
             }
             Call::Clone { repository, path } => {
@@ -435,6 +621,9 @@ impl Daemon {
             }
             Call::Archive { id, archived } => {
                 self.store.archive(id, archived)?;
+                if archived {
+                    self.agents.shelve_within(id, now());
+                }
                 Reply::Done
             }
             Call::Open { space, command } => {
@@ -463,7 +652,79 @@ impl Daemon {
                 self.terminals.finish(id, pid, code, now())?;
                 Reply::Done
             }
-            _ => return Err(Refusal::Unknown),
+            Call::Check => {
+                self.agents.check();
+                Reply::Done
+            }
+            Call::SignIn { provider } => {
+                self.agents.sign_in(provider)?;
+                Reply::Done
+            }
+            Call::Run { space, setup, text } => {
+                if !is_sound(&setup) {
+                    return Err(Refusal::Invalid);
+                }
+                let folder = self.place(space)?;
+                let order = Order { space, setup, text };
+                let id = self.agents.run(order, &folder, now())?;
+                self.cry(Cry::Ready);
+                Reply::Added(id)
+            }
+            Call::Cap { id, cap } => {
+                self.agents.cap(id, cap, now())?;
+                Reply::Done
+            }
+            Call::Manner { id, manner } => {
+                self.agents.adapt(id, manner, now())?;
+                Reply::Done
+            }
+            Call::Say { id, text } => {
+                let agent = self.agents.agent(id)?;
+                if agent.setup.is_plain() && role != Role::App {
+                    return Err(Refusal::Denied);
+                }
+                let folder = self.place(agent.space)?;
+                self.agents.say(id, &folder, text, now())?;
+                Reply::Done
+            }
+            Call::Halt { id } => {
+                self.agents.halt(id, now())?;
+                Reply::Done
+            }
+            Call::Shelve { id, archived } => {
+                self.agents.shelve(id, archived, now())?;
+                Reply::Done
+            }
+            Call::Describe { id, title, labels } => {
+                self.agents.describe(id, title, labels)?;
+                Reply::Done
+            }
+            Call::Erase { id } => {
+                self.agents.erase(id, now())?;
+                Reply::Done
+            }
+            Call::Follow { id } => {
+                let timeline = self.agents.follow(id)?;
+                if let Some(member) = self.members.get_mut(&from) {
+                    member.following.insert(id);
+                }
+                Reply::Timeline(timeline)
+            }
+            Call::Settle { id, ask, allowed } => {
+                let now = now();
+                self.agents.refuse_late(now);
+                self.agents
+                    .settle(id, ask, allowed, Judged::Person, "", now)?;
+                Reply::Done
+            }
+            Call::Keep { profile } => {
+                self.profiles.keep(profile)?;
+                Reply::Done
+            }
+            Call::Forget { name } => {
+                self.profiles.forget(&name)?;
+                Reply::Done
+            }
         }))
     }
 }

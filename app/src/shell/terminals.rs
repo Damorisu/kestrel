@@ -1,12 +1,13 @@
-use super::Shell;
 use super::flow::{Kind, Log, Part, Record, TERMINAL};
 use super::places::{FIRST, NEW, Purpose, row as choice};
 use super::{FLOW_TAB, FlowView, Palette};
+use super::{Shell, agents};
 use crate::note::shorten;
+use crate::talk::{counted, length};
 use kestrel_base::id::Id as Key;
 use kestrel_base::time::DateTime;
 use kestrel_guard::{HIDDEN, mask};
-use kestrel_proto::{Call, Space, Stage, Terminal, clean_command};
+use kestrel_proto::{Agent, Call, Space, Stage, Terminal, clean_command};
 use kestrel_ui::{Id, Measure, Result, Role, Row};
 
 const MAX_RECENT: usize = 20;
@@ -25,15 +26,6 @@ fn state(terminal: &Terminal) -> (&'static str, Role) {
     }
 }
 
-fn length(milliseconds: u64) -> String {
-    let seconds = milliseconds / 1_000;
-    match (seconds / 3_600, seconds / 60 % 60, seconds % 60) {
-        (0, 0, seconds) => format!("{seconds}초"),
-        (0, minutes, seconds) => format!("{minutes}분 {seconds}초"),
-        (hours, minutes, _) => format!("{hours}시간 {minutes}분"),
-    }
-}
-
 fn outcome(terminal: &Terminal) -> Option<(String, Role)> {
     let ended = terminal.ended?;
     let (told, tone) = match ended.code {
@@ -45,7 +37,13 @@ fn outcome(terminal: &Terminal) -> Option<(String, Role)> {
     Some((format!("{told} · {}", length(took)), tone))
 }
 
-fn clock(milliseconds: u64) -> String {
+pub(super) fn day(milliseconds: u64) -> String {
+    let local = DateTime::local((milliseconds / 1_000).cast_signed(), 0);
+    let date = local.map(|local| format!("{} ", local.date));
+    format!("{}{}", date.unwrap_or_default(), clock(milliseconds))
+}
+
+pub(super) fn clock(milliseconds: u64) -> String {
     let local = DateTime::local((milliseconds / 1_000).cast_signed(), 0);
     local.map_or_else(
         |_| String::new(),
@@ -57,20 +55,20 @@ fn title(terminal: &Terminal) -> String {
     format!("터미널 {}", terminal.number)
 }
 
-fn space_part(title: &str, space: &Space, id: Id) -> Part {
+fn space_part(title: &str, space: &Space, tokens: u64, id: Id) -> Part {
     let branch = space.branch.iter().filter(|branch| *branch != title);
     let branch = branch.map(|branch| format!(" · {branch}"));
-    let (state, tone) = if space.missing {
-        ("열 수 없음", Role::Danger)
-    } else {
-        ("열림", Role::Muted)
+    let (state, tone) = match tokens {
+        _ if space.missing => ("열 수 없음".to_owned(), Role::Danger),
+        0 => ("열림".to_owned(), Role::Muted),
+        tokens => (format!("토큰 {}", counted(tokens)), Role::Muted),
     };
     Part {
         id: id.0,
         column: 0,
         title: shorten(title),
         kind: shorten(&format!("작업 공간{}", branch.collect::<String>())),
-        state: state.to_owned(),
+        state,
         tone,
     }
 }
@@ -91,6 +89,7 @@ fn records(terminal: &Terminal, (space, id): (Id, Id)) -> impl Iterator<Item = (
         kind,
         text,
         tone,
+        count: 1,
     };
     let told = terminal.ended.zip(outcome(terminal));
     let told = told.map(|(ended, (text, tone))| {
@@ -101,6 +100,7 @@ fn records(terminal: &Terminal, (space, id): (Id, Id)) -> impl Iterator<Item = (
             kind: Kind::Outcome,
             text,
             tone,
+            count: 1,
         };
         (ended.at, told)
     });
@@ -109,33 +109,53 @@ fn records(terminal: &Terminal, (space, id): (Id, Id)) -> impl Iterator<Item = (
 
 pub(super) fn log(
     project: &str,
-    spaces: &[&Space],
+    spaces: &[(&Space, u64)],
     terminals: &[&Terminal],
+    crew: &[&Agent],
     id: impl Fn(Key) -> Option<Id>,
 ) -> Log {
     let alone = spaces.len() == 1;
-    let spaces = spaces.iter().filter_map(|space| {
+    let rank = |space: Key| spaces.iter().position(|(one, _)| one.id == space);
+    let mut crew = crew.to_vec();
+    crew.sort_by_cached_key(|agent| rank(agent.space));
+    let rooms = spaces.iter().filter_map(|(space, tokens)| {
         let title = if alone { project } else { &space.name };
-        Some(space_part(title, space, id(space.id)?))
+        Some(space_part(title, space, *tokens, id(space.id)?))
     });
     let parts = terminals.iter().filter_map(|terminal| {
         let (state, tone) = state(terminal);
-        Some(Part {
+        let part = Part {
             id: id(terminal.id)?.0,
             column: 1,
             title: title(terminal),
             kind: TERMINAL.to_owned(),
             state: state.to_owned(),
             tone,
-        })
+        };
+        Some((terminal.space, part))
     });
-    let ends = |terminal: &Terminal| id(terminal.space).zip(id(terminal.id));
+    let agents = crew.iter().filter_map(|agent| {
+        let part = agents::part(agent, id(agent.id)?);
+        Some((agent.space, part))
+    });
+    let mut within: Vec<_> = agents.chain(parts).collect();
+    within.sort_by_cached_key(|(space, _)| rank(*space));
+    let within = within.into_iter().map(|(_, part)| part);
+    let shells = crew.iter();
+    let shells = shells.filter_map(|agent| agents::shell(agent, id(agent.id)?));
+    let shells = (1_usize..).zip(shells).map(|(number, shell)| Part {
+        title: format!("셸 {number}"),
+        ..shell
+    });
+    let ends = |space, one| id(space).zip(id(one));
     let told = terminals.iter();
-    let told = told.filter_map(|terminal| Some(records(terminal, ends(terminal)?)));
-    let mut told: Vec<_> = told.flatten().collect();
+    let told = told.filter_map(|one| Some(records(one, ends(one.space, one.id)?)));
+    let asked = crew.iter();
+    let asked = asked.filter_map(|one| Some(agents::records(one, ends(one.space, one.id)?)));
+    let mut told: Vec<_> = told.flatten().chain(asked.flatten()).collect();
     told.sort_by_key(|(at, _)| *at);
     Log {
-        parts: spaces.chain(parts).collect(),
+        parts: rooms.chain(within).chain(shells).collect(),
         records: told.into_iter().map(|(_, record)| record).collect(),
     }
 }

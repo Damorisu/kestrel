@@ -1,8 +1,15 @@
+mod agents;
+mod codex;
 mod commands;
+mod crew;
+mod errands;
+mod profiles;
+mod providers;
+mod secret;
 mod spaces;
 mod terminals;
 
-use super::{Event, Hand, LOCK, QUEUE, REST, serve, socket, succeed};
+use super::{Cry, Event, Hand, Herald, LOCK, QUEUE, REST, now, serve, socket, succeed};
 use crate::link::{Caller, Happening, Link, Step, Tie, Trouble, Wire};
 use crate::state::private;
 use kestrel_base::id::Id;
@@ -20,15 +27,15 @@ use std::process::Command;
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering::Relaxed},
-    mpsc::{SyncSender, sync_channel},
+    mpsc::{SyncSender, channel, sync_channel},
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-struct Place(PathBuf);
+pub(super) struct Place(pub(super) PathBuf);
 
 impl Place {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static LAST: AtomicU32 = AtomicU32::new(0);
         let name = format!("kd-{}-{}", std::process::id(), LAST.fetch_add(1, Relaxed));
         let place = std::env::temp_dir().join(name);
@@ -69,10 +76,14 @@ impl Place {
     }
 
     fn start_by(&self, judge: fn(Mode) -> Option<Role>, hand: Hand) -> Running {
+        self.start_heard(judge, (hand, Box::new(|_| true)))
+    }
+
+    fn start_heard(&self, judge: fn(Mode) -> Option<Role>, hands: (Hand, Herald)) -> Running {
         let (tell, events) = sync_channel(QUEUE);
         let (home, own) = (self.0.clone(), tell.clone());
         let judge = Arc::new(move |_: &_, mode| judge(mode));
-        let daemon = thread::spawn(move || serve(&home, judge, hand, own, &events));
+        let daemon = thread::spawn(move || serve(&home, judge, hands, own, &events));
         let until = Instant::now() + Duration::from_secs(5);
         while UnixStream::connect(socket(&self.0)).is_err() {
             assert!(!daemon.is_finished() && Instant::now() < until);
@@ -98,6 +109,15 @@ struct Running(
 );
 
 impl Running {
+    fn advance(&self, at: impl Into<Option<u64>>) {
+        self.0.send(Event::Clock(at.into())).unwrap();
+    }
+
+    fn message(&self, id: Id, line: &str) {
+        let message = super::agent::Told::Heard(kestrel_json::parse(line.as_bytes()).unwrap());
+        self.0.send(Event::Agent(id, 1, message)).unwrap();
+    }
+
     fn stop(mut self) {
         let _ = self.0.send(Event::Stop);
         self.1.take().unwrap().join().unwrap().unwrap();
@@ -425,26 +445,6 @@ fn a_tool_is_denied_everything_but_the_status() {
 }
 
 #[test]
-fn a_role_is_weighed_before_the_call_is_known() {
-    let settle = |judge: fn(Mode) -> Option<Role>| {
-        let place = Place::new();
-        let running = place.start_with(judge);
-        let settle = Call::Settle {
-            id: Id::new().unwrap(),
-            ask: 1,
-            allowed: true,
-        };
-        let told = place.join(Mode::Window).ask(settle);
-        running.stop();
-        told
-    };
-    let denied = settle(|_| Some(Role::Client));
-    assert_eq!(denied, Err(Trouble::Refused(Refusal::Denied)));
-    let unknown = settle(|_| Some(Role::App));
-    assert_eq!(unknown, Err(Trouble::Refused(Refusal::Unknown)));
-}
-
-#[test]
 fn another_program_is_turned_away() {
     let place = Place::new();
     let running = place.start_with(|_| None);
@@ -601,14 +601,54 @@ fn a_window_follows_the_daemon_as_it_stops_and_starts() {
     assert_eq!(next(&link), Happening::Tie(Tie::Joining));
     assert_eq!(next(&link), Happening::Tie(Tie::Apart));
     assert_eq!(next(&link), Happening::Unreached);
-    let running = place.start();
     let call = Call::Remove { id };
+    link.tell(Step::Ask(call.clone()));
+    assert_eq!(next(&link), Happening::Tie(Tie::Joining));
+    assert_eq!(next(&link), Happening::Tie(Tie::Apart));
+    assert_eq!(next(&link), Happening::Unreached);
+    assert_eq!(next(&link), Happening::Unsent(call.clone()));
+    let running = place.start();
     link.tell(Step::Ask(call.clone()));
     assert_eq!([next(&link), next(&link)], joined);
     assert_eq!(next(&link), Happening::Overview(listed));
     assert_eq!(next(&link), Happening::Overview(Overview::default()));
     assert_eq!(next(&link), Happening::Answer(call, Ok(Reply::Done)));
     running.stop();
+}
+
+#[test]
+fn a_silent_daemon_is_not_asked_without_end() {
+    let place = Place::new();
+    fs::create_dir_all(place.0.join(".kestrel/run")).unwrap();
+    let listener = UnixListener::bind(socket(&place.0)).unwrap();
+    let link = Link::start(place.0.clone()).unwrap();
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut lines = Reader::new(stream.try_clone().unwrap(), MAX_REQUEST).unwrap();
+    let empty = Reply::Overview(Overview::default());
+    for reply in [Reply::Welcome(Role::App), empty] {
+        let asked = lines.next_line().unwrap().unwrap();
+        let (key, _) = read_request(&asked.bytes).unwrap();
+        let line = answer(Some(key), &Ok(reply));
+        stream.write_all(line.as_bytes()).unwrap();
+    }
+    assert_eq!(next(&link), Happening::Tie(Tie::Joining));
+    assert_eq!(next(&link), Happening::Tie(Tie::Joined));
+    assert_eq!(next(&link), Happening::Overview(Overview::default()));
+    let call = Call::Remove {
+        id: Id::new().unwrap(),
+    };
+    for _ in 0..1_000 {
+        link.tell(Step::Ask(call.clone()));
+        lines.next_line().unwrap().unwrap();
+    }
+    link.tell(Step::Ask(Call::Watch));
+    assert_eq!(next(&link), Happening::Unsent(Call::Watch));
+    drop((stream, lines));
+    assert_eq!(next(&link), Happening::Tie(Tie::Apart));
+    for _ in 0..1_000 {
+        assert_eq!(next(&link), Happening::Unsent(call.clone()));
+    }
+    assert_eq!(next(&link), Happening::Unreached);
 }
 
 #[test]
@@ -644,7 +684,9 @@ fn a_connection_that_breaks_is_made_again_only_after_it_had_settled() {
     assert_eq!(next(&link), Happening::Overview(Overview::default()));
     assert_eq!(next(&link), apart());
     assert_eq!([next(&link), next(&link)], joined);
-    assert_eq!([next(&link), next(&link)], [apart(), Happening::Unreached]);
+    assert_eq!(next(&link), apart());
+    assert_eq!(next(&link), Happening::Unsent(Call::Watch));
+    assert_eq!(next(&link), Happening::Unreached);
     let quiet = link.happened.recv_timeout(Duration::from_millis(600));
     assert!(quiet.is_err(), "{quiet:?}");
 }
