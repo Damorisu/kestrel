@@ -190,6 +190,15 @@ impl Query {
         query
     }
 
+    pub fn phrase(text: &str) -> Self {
+        let pieces: Vec<Piece> = pieces(text).collect();
+        let group = group(&pieces, true);
+        Self {
+            groups: (!group.is_empty()).then_some(group).into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
     pub const fn has_words(&self) -> bool {
         !self.groups.is_empty()
     }
@@ -198,7 +207,7 @@ impl Query {
         &self.filters
     }
 
-    pub fn marks(&self, text: &str) -> Vec<usize> {
+    fn places(&self, text: &str) -> Vec<Vec<usize>> {
         let pieces: Vec<Piece> = pieces(text).collect();
         let starts = |group: &Group| -> Vec<usize> {
             let fits = |at: &usize| {
@@ -210,16 +219,20 @@ impl Query {
             let starts = starts.filter_map(|at| pieces.get(at));
             starts.map(|piece| piece.place.start).collect()
         };
-        let mut marks: Vec<Vec<usize>> = self.groups.iter().map(starts).collect();
-        if marks.last().is_some_and(Vec::is_empty) {
-            marks.extend(
-                self.typed
-                    .iter()
-                    .map(starts)
-                    .find(|marks| !marks.is_empty()),
-            );
+        let mut places: Vec<Vec<usize>> = self.groups.iter().map(starts).collect();
+        if let Some(last) = places.last_mut().filter(|places| places.is_empty()) {
+            let mut typed = self.typed.iter().map(starts);
+            *last = typed.find(|places| !places.is_empty()).unwrap_or_default();
         }
-        let mut marks = marks.concat();
+        places
+    }
+
+    pub fn fits(&self, text: &str) -> bool {
+        !self.has_words() || self.places(text).iter().all(|places| !places.is_empty())
+    }
+
+    pub fn marks(&self, text: &str) -> Vec<usize> {
+        let mut marks = self.places(text).concat();
         marks.sort_unstable();
         marks.dedup();
         marks

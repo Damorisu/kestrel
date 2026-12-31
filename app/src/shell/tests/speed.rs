@@ -1,6 +1,6 @@
 use super::notes::{Folder, example, look_around, rewrite, vault};
 use super::*;
-use crate::shell::commands::READ_OR_EDIT;
+use crate::shell::commands::{READ_OR_EDIT, SHOW_TASKS};
 use kestrel_base::{
     rng::Rng,
     speed::{best, is_within},
@@ -191,7 +191,8 @@ fn speed_ten_thousand_notes_are_found_soon() {
         std::fs::create_dir(folder.0.join(format!("묶음 {group}"))).unwrap();
         for note in 0..100 {
             let text = format!("# 노트 {note}\n\n[[노트 {group}]]를 본다. #묶음{group}\n")
-                + &"합성 문장을 이어 적은 본문이다. ".repeat(20);
+                + &"합성 문장을 이어 적은 본문이다. ".repeat(20)
+                + &format!("\n\n- [ ] 노트 {group}-7을 옮겨 적기\n- [x] 끝낸 일 {note}\n");
             folder.write(&format!("묶음 {group}/노트 {group}-{note}.md"), &text);
         }
     }
@@ -209,4 +210,17 @@ fn speed_ten_thousand_notes_are_found_soon() {
     });
     assert!(is_within("listing a note", listing.min().unwrap(), REPLY));
     assert_eq!(shell.notes.as_ref().unwrap().count(), 10_005);
+    command(&mut shell, SHOW_TASKS);
+    let sifting = best(20, || typed(&mut shell, "옮"));
+    assert!(is_within("sifting 20,000 tasks", sifting, REPLY * 2));
+    let notes = shell.notes.as_ref().unwrap();
+    let id = notes.find("노트 5-7").unwrap();
+    shell.open_note(id, &Fixed).unwrap();
+    let clock = Instant::now();
+    look_around(&mut shell);
+    let mentions = Duration::from_millis(300);
+    assert!(is_within("finding mentions", clock.elapsed(), mentions));
+    let note = shell.note().unwrap();
+    let (places, _) = shell.notes.as_ref().unwrap().mentions(note).unwrap();
+    assert_eq!(places.len(), 99);
 }

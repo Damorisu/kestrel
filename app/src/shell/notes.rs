@@ -2,7 +2,7 @@ use super::commands::{
     CLOSE_TAB, DISCARD, NEW_NOTE, READ_OR_EDIT, REDO, RELOCATE, RENAME, RESTORE, SAVE_NOTE,
     SWITCH_NOTE, TEMPLATE, TODAY, UNDO, Usable,
 };
-use super::{Palette, SEARCH_TAB, START_TAB, START_TITLE, Shell, regions::Area};
+use super::{Palette, START_TAB, START_TITLE, Shell, regions::Area};
 use super::{context::Goal, flow::Summary};
 use crate::note::{Note, Notes, Pick, Saved, shorten};
 use crate::state;
@@ -341,9 +341,8 @@ impl Shell {
             TODAY => self.open_today(measure)?,
             TEMPLATE => self.ask_template(measure)?,
             CLOSE_TAB => {
-                if self.finder().is_some() {
-                    self.finder = None;
-                    self.close_tab(SEARCH_TAB, measure)?;
+                if let Some(tab) = self.close_finder() {
+                    self.close_tab(tab, measure)?;
                 } else if let Some(id) = self.note().map(|note| note.id) {
                     self.close_note(id, measure)?;
                 } else if let Some(id) = self.leave_talk() {
@@ -557,7 +556,7 @@ impl Shell {
         self.keep_talks(&old)?;
         self.flow = None;
         self.show_project()?;
-        self.finder = None;
+        self.finders.clear();
         self.start = true;
         if let Some(home) = &self.home
             && state::remember_vault(home, path).is_none()

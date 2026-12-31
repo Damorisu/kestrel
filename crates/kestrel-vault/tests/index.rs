@@ -266,6 +266,93 @@ fn tags_and_properties_pick_the_expected_notes() {
     }
 }
 
+fn told(meta: &Meta, text: &str) -> Vec<String> {
+    let state = |task: &kestrel_vault::Task| {
+        let mark = &text[task.at - 1..task.at + 2];
+        assert_eq!(mark != "[ ]", task.done, "{mark}");
+        format!("{} {}", if task.done { "끝" } else { "할" }, task.text)
+    };
+    meta.tasks.iter().map(state).collect()
+}
+
+#[test]
+fn tasks_keep_their_state_and_their_words() {
+    let text = "---\n목록: \"- [ ] 속성\"\n---\n\
+                - [ ] **굵은** 일과 [[자료|링크]]\n  이어진 줄\n  - [x] 안쪽\n    1. [X] 번호\n\
+                - [-] 아니다\n- [ ]붙은 것\n- 보통\n\n```\n- [ ] 코드\n```\n\n> - [ ] 인용\n\n\
+                > [!note] 알림\n> - [x] 알림 속\n\n`- [ ] 글`\n\n* [ ] 별\n";
+    let expected = [
+        "할 굵은 일과 링크 이어진 줄",
+        "끝 안쪽",
+        "끝 번호",
+        "할 인용",
+        "끝 알림 속",
+        "할 별",
+    ];
+    assert_eq!(told(&Meta::read("가.md", text), text), expected);
+    let many = "- [ ] 일\n".repeat(10_001);
+    assert_eq!(Meta::read("가.md", &many).tasks.len(), 10_000);
+    let long = format!("- [ ] {}\n", "가".repeat(200));
+    assert_eq!(Meta::read("가.md", &long).tasks[0].text.len(), 240);
+}
+
+#[test]
+fn random_vaults_have_every_task_once() {
+    for seed in 0..60 {
+        let mut rng = Rng::from_seed(seed);
+        let folder = Temp::new();
+        let mut expected = Vec::new();
+        for note in 0..8 {
+            let (mut text, mut tasks, mut depth) = (String::new(), Vec::new(), 0);
+            for line in 0..rng.below(20) {
+                let done = rng.below(2) == 1;
+                let task = format!("[{}] 일 {line}", if done { "x" } else { " " });
+                let kept = format!("{} 일 {line}", if done { "끝" } else { "할" });
+                match rng.below(6) {
+                    0 => text += &format!("\n글 {task}\n\n"),
+                    1 => text += &format!("\n```\n- {task}\n```\n\n"),
+                    2 => {
+                        text += &format!("\n글\n\n> - {task}\n\n글\n\n");
+                        tasks.push(kept);
+                    }
+                    _ => {
+                        let deeper = if text.ends_with("\n\n") || text.is_empty() {
+                            0
+                        } else {
+                            rng.below(depth + 2)
+                        };
+                        text += &format!("{}- {task}\n", "  ".repeat(deeper as usize));
+                        tasks.push(kept);
+                        depth = deeper;
+                    }
+                }
+            }
+            let path = format!("{note}.md");
+            folder.write(&path, &text);
+            if !tasks.is_empty() {
+                expected.push((path, tasks));
+            }
+        }
+        let vault = folder.vault();
+        let mut index = Index::default();
+        index.list(vault.scan().unwrap());
+        let look = |path: &str, _: &str, meta| {
+            index.put(path, meta);
+            true
+        };
+        Watch::new(folder.vault()).look(&mut { look }).unwrap();
+        let found = index.tasks().map(|(entry, tasks)| {
+            let text = vault.read(&entry.path).unwrap();
+            let meta = Meta {
+                tasks: tasks.to_vec(),
+                ..Meta::default()
+            };
+            (entry.path.clone(), told(&meta, &text))
+        });
+        assert_eq!(found.collect::<Vec<_>>(), expected, "{seed}");
+    }
+}
+
 #[test]
 fn links_match_a_plain_search_in_random_vaults() {
     let names = ["가", "나", "다", "라", "마"];

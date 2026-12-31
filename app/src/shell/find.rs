@@ -1,11 +1,15 @@
-use super::{SEARCH_TAB, START_TAB, Shell, context::Goal, regions::Area};
+use super::context::{Fold, Goal, refold};
+use super::{SEARCH_TAB, START_TAB, Shell, TASKS_TAB, regions::Area};
 use crate::note::{Answer, MAX_PLACES, Notes};
 use kestrel_ui::{Edit, EditState, Event, Field, Id, Measure, Rect, Result, Row, Tree, Widget};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const REFRESH: Duration = Duration::from_millis(500);
-const LINE_SHIFT: u32 = 4;
+const LINE_SHIFT: u32 = 23;
+const TODO: Id = Id(1);
+const DONE: Id = Id(2);
+const MAX_TASKS: usize = 5_000;
 const HELP: [(&str, &str); 5] = [
     ("낱말 여러 개", "모두 들어 있는 노트"),
     ("\"흐름 화면\"", "이어진 구절"),
@@ -15,8 +19,10 @@ const HELP: [(&str, &str); 5] = [
 ];
 
 pub(super) struct Finder {
+    tab: Id,
     pub(super) field: Field,
     pub(super) tree: Tree,
+    folds: [Fold; 2],
     spots: HashMap<Id, (Id, Option<usize>)>,
     texts: u64,
     asked: Instant,
@@ -33,6 +39,10 @@ fn told(id: usize, title: &str, detail: &str) -> Row {
     }
 }
 
+fn line(note: Id, at: usize) -> Id {
+    Id((note.0 << LINE_SHIFT) + 2 + at as u64)
+}
+
 fn help() -> Vec<Row> {
     let rows = HELP.iter().enumerate();
     rows.map(|(id, (title, detail))| told(id, title, detail))
@@ -40,11 +50,13 @@ fn help() -> Vec<Row> {
 }
 
 impl Finder {
-    fn new() -> Result<Self> {
+    fn new(tab: Id, hint: &str) -> Result<Self> {
         let field = Field::new(Area::SearchField.id(), EditState::default());
         Ok(Self {
-            field: field.with_hint("노트 제목과 내용에서 찾기")?,
+            tab,
+            field: field.with_hint(hint)?,
             tree: Tree::new(&help())?,
+            folds: [(TODO, false), (DONE, true)],
             spots: HashMap::new(),
             texts: 0,
             asked: Instant::now(),
@@ -73,8 +85,8 @@ impl Finder {
             let note = row.id;
             self.spots.insert(note, (note, None));
             rows.push(row);
-            for (line, (at, text)) in (1..).zip(&place.lines) {
-                let id = Id((note.0 << LINE_SHIFT) + line);
+            for (at, text) in &place.lines {
+                let id = line(note, *at);
                 self.spots.insert(id, (note, Some(*at)));
                 rows.push(Row {
                     id,
@@ -91,12 +103,96 @@ impl Finder {
         }
         self.tree.update(&rows, |_| true)
     }
+
+    fn list_tasks(&mut self, notes: &Notes) -> Result<()> {
+        let found = notes.tasks(self.field.state().text());
+        let mut rows = Vec::new();
+        self.spots.clear();
+        for (section, title, done) in [(TODO, "할 일", false), (DONE, "끝낸 일", true)] {
+            let tasks = found.iter().flat_map(|(_, tasks)| tasks);
+            let count = tasks.filter(|task| task.done == done).count();
+            let detail = match count {
+                0 if !notes.indexed => "찾는 중".to_owned(),
+                0 => "없음".to_owned(),
+                count => count.to_string(),
+            };
+            rows.push(Row {
+                id: section,
+                depth: 0,
+                title: title.to_owned(),
+                detail,
+                enabled: count > 0,
+            });
+            let mut room = MAX_TASKS;
+            for (row, tasks) in &found {
+                let note = row.id;
+                let tasks = tasks.iter().filter(|task| task.done == done);
+                let mut tasks = tasks.take(room).peekable();
+                if tasks.peek().is_none() {
+                    continue;
+                }
+                let id = Id((note.0 << LINE_SHIFT) + u64::from(done));
+                self.spots.insert(id, (note, None));
+                rows.push(Row {
+                    id,
+                    depth: 1,
+                    ..row.clone()
+                });
+                for task in tasks {
+                    let id = line(note, task.at);
+                    self.spots.insert(id, (note, Some(task.at)));
+                    let title = match task.text.as_str() {
+                        "" => "(빈 할 일)",
+                        text => text,
+                    };
+                    rows.push(Row {
+                        id,
+                        depth: 2,
+                        title: title.to_owned(),
+                        detail: String::new(),
+                        enabled: true,
+                    });
+                    room -= 1;
+                }
+            }
+            if count > MAX_TASKS {
+                let id = Id(section.0 + DONE.0);
+                let title = format!("외 {}개", count - MAX_TASKS);
+                rows.push(Row {
+                    id,
+                    depth: 1,
+                    title,
+                    detail: String::new(),
+                    enabled: false,
+                });
+            }
+        }
+        let fresh = std::mem::take(&mut self.fresh) || self.tree.selected().is_none();
+        refold(&mut self.tree, &rows, fresh, &mut self.folds)?;
+        let mut open = false;
+        let first = rows.iter().find(|row| {
+            if row.depth == 0 {
+                open = self.tree.is_open(row.id) == Some(true);
+            }
+            open && row.depth == 2
+        });
+        match first.filter(|_| fresh) {
+            Some(first) => self.tree.show(first.id),
+            None => Ok(()),
+        }
+    }
 }
 
 impl Shell {
     pub(super) fn finder(&self) -> Option<&Finder> {
-        let shown = self.tabs.selected() == Some(SEARCH_TAB);
-        self.finder.as_ref().filter(|_| shown)
+        let shown = self.tabs.selected();
+        self.finders.iter().find(|finder| Some(finder.tab) == shown)
+    }
+
+    pub(super) fn finder_mut(&mut self) -> Option<&mut Finder> {
+        let shown = self.tabs.selected();
+        let mut finders = self.finders.iter_mut();
+        finders.find(|finder| Some(finder.tab) == shown)
     }
 
     pub(super) fn asking(&self) -> Option<&Finder> {
@@ -104,23 +200,38 @@ impl Shell {
         self.finder().filter(|_| typing && !self.is_moving())
     }
 
-    pub(super) fn open_search(&mut self, measure: &dyn Measure) -> Result<()> {
+    pub(super) fn open_finder(&mut self, tab: Id, measure: &dyn Measure) -> Result<()> {
         self.signal(false, measure)?;
-        if self.finder.is_none() {
-            self.finder = Some(Finder::new()?);
-            self.tabs.put(SEARCH_TAB, "검색")?;
+        if !self.finders.iter().any(|finder| finder.tab == tab) {
+            let (title, hint) = if tab == TASKS_TAB {
+                ("할 일", "할 일 거르기")
+            } else {
+                ("검색", "노트 제목과 내용에서 찾기")
+            };
+            self.finders.push(Finder::new(tab, hint)?);
+            self.tabs.put(tab, title)?;
         }
         if std::mem::take(&mut self.start) {
             self.tabs.close(START_TAB)?;
         }
-        self.tabs.select(SEARCH_TAB)?;
+        self.tabs.select(tab)?;
         self.focus = Area::SearchField;
         self.signal(self.active, measure)?;
-        self.fill_search(Edit::SelectAll, measure)
+        self.fill_search(Edit::SelectAll, measure)?;
+        if tab == TASKS_TAB {
+            self.search(false)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn close_finder(&mut self) -> Option<Id> {
+        let tab = self.finder()?.tab;
+        self.finders.retain(|finder| finder.tab != tab);
+        Some(tab)
     }
 
     pub(super) fn fill_search(&mut self, edit: Edit, measure: &dyn Measure) -> Result<()> {
-        if let Some(finder) = &mut self.finder {
+        if let Some(finder) = self.finder_mut() {
             let edit = Event::Edit(edit);
             finder.field.event(&edit, Rect::ZERO, measure)?;
         }
@@ -128,14 +239,20 @@ impl Shell {
     }
 
     pub(super) fn search(&mut self, fresh: bool) -> Result<()> {
-        let Some((finder, notes)) = self.finder.as_mut().zip(self.notes.as_mut()) else {
+        let shown = self.tabs.selected();
+        let mut finders = self.finders.iter_mut();
+        let finder = finders.find(|finder| Some(finder.tab) == shown);
+        let Some((finder, notes)) = finder.zip(self.notes.as_mut()) else {
             return Ok(());
         };
-        let state = finder.field.state();
-        notes.ask(state.text());
         finder.fresh |= fresh;
         finder.texts = notes.texts;
         finder.asked = Instant::now();
+        if finder.tab == TASKS_TAB {
+            return finder.list_tasks(notes);
+        }
+        let state = finder.field.state();
+        notes.ask(state.text());
         if state.text().trim().is_empty() {
             finder.tree = Tree::new(&help())?;
             finder.spots.clear();
@@ -144,7 +261,9 @@ impl Shell {
     }
 
     pub(super) fn list_found(&mut self) -> Result<bool> {
-        let Some((finder, notes)) = self.finder.as_mut().zip(self.notes.as_mut()) else {
+        let mut finders = self.finders.iter_mut();
+        let finder = finders.find(|finder| finder.tab == SEARCH_TAB);
+        let Some((finder, notes)) = finder.zip(self.notes.as_mut()) else {
             return Ok(false);
         };
         let Some(answer) = notes.answer() else {
@@ -157,17 +276,21 @@ impl Shell {
     pub(super) fn keep_found(&mut self, now: Instant) -> Result<()> {
         let texts = self.notes.as_ref().map(|notes| notes.texts);
         let stale = self.finder().is_some_and(|finder| {
-            let asked = !finder.field.state().text().trim().is_empty();
+            let blank = finder.field.state().text().trim().is_empty();
+            let asked = finder.tab == TASKS_TAB || !blank;
             asked && Some(finder.texts) != texts && now >= finder.asked + REFRESH
         });
         if stale { self.search(false) } else { Ok(()) }
     }
 
     pub(super) fn open_found(&mut self, id: Id, measure: &dyn Measure) -> Result<()> {
-        let spots = self.finder.as_ref().map(|finder| &finder.spots);
-        match spots.and_then(|spots| spots.get(&id)).copied() {
-            Some((note, at)) => self.visit(note, at.map(Goal::At), measure),
-            None => Ok(()),
+        let Some(finder) = self.finder_mut() else {
+            return Ok(());
+        };
+        if let Some((note, at)) = finder.spots.get(&id).copied() {
+            return self.visit(note, at.map(Goal::At), measure);
         }
+        let _ = finder.tree.toggle(id);
+        Ok(())
     }
 }

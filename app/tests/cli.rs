@@ -24,7 +24,7 @@ usage: kestrel <command>\n\
 \x20        agents [folder] | send <agent> <text> | halt <agent> | wait <agent>\n\
 \x20        logs <agent> [--follow] | inspect <agent> | archive <agent> | restore <agent>\n\
 \x20        describe <agent> <title [#label]...>\n\
-\x20      kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view shell|palette|note|edit|search|agent] [--theme light|dark]\n";
+\x20      kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view shell|palette|note|edit|search|tasks|agent] [--theme light|dark]\n";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct TempDir(PathBuf);

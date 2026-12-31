@@ -1,6 +1,6 @@
 use super::notes::{Folder, look_around, shown, vault};
 use super::*;
-use crate::shell::commands::{CLOSE_TAB, DISCARD, READ_OR_EDIT};
+use crate::shell::commands::{CLOSE_TAB, DISCARD, READ_OR_EDIT, SAVE_NOTE};
 use std::fs;
 
 const ORDER: &str =
@@ -174,7 +174,113 @@ fn the_search_tab_opens_once_and_closes_with_its_vault() {
     let mut empty = Shell::new(false).unwrap();
     show(&empty, 960.0, 600.0);
     command(&mut empty, SEARCH_NOTES);
-    assert!(empty.finder.is_none());
+    assert!(empty.finders.is_empty());
+}
+
+fn gathered() -> (Folder, Shell) {
+    let folder = Folder::with_notes();
+    folder.write("자료.md", "- [x] 모으기\n- [ ] 나누기\n  - [ ] 표 #일\n");
+    fs::create_dir(folder.0.join("템플릿")).unwrap();
+    folder.write("템플릿/회의.md", "- [ ] 안건\n");
+    let mut shell = vault(&folder);
+    command(&mut shell, SHOW_TASKS);
+    assert_eq!(shown(&shell, Area::Found), "찾는 중|할 일|찾는 중|끝낸 일");
+    look_around(&mut shell);
+    let later = Instant::now() + Duration::from_secs(1);
+    shell.on_tick(later).unwrap();
+    (folder, shell)
+}
+
+#[test]
+fn every_task_is_gathered_and_opens_in_its_note() {
+    let (folder, mut shell) = gathered();
+    let all = "3|할 일|회의|첫 모임|장소 정하기|자료|나누기|표 #일|1|끝낸 일";
+    assert_eq!(shown(&shell, Area::Found), all);
+    press(&mut shell, NamedKey::Enter, Modifiers::NONE);
+    assert_eq!(shell.note().unwrap().title, "첫 모임");
+    press_text(&mut shell, Area::Tabs, "할 일");
+    press_text(&mut shell, Area::Found, "끝낸 일");
+    assert_eq!(shown(&shell, Area::Found), format!("{all}|자료|모으기"));
+    press_text(&mut shell, Area::Found, "나누기");
+    command(&mut shell, READ_OR_EDIT);
+    command(&mut shell, SHOW_TASKS);
+    press_text(&mut shell, Area::Found, "표 #일");
+    let editor = &shell.writing().unwrap().editor;
+    assert!(editor.text()[editor.selection().start..].starts_with(" ] 표"));
+    command(&mut shell, READ_OR_EDIT);
+    let at = editor_at(&shell, " ] 나누기");
+    shell.note_mut().unwrap().check(at).unwrap();
+    command(&mut shell, SAVE_NOTE);
+    look_around(&mut shell);
+    command(&mut shell, SHOW_TASKS);
+    let done = "2|할 일|회의|첫 모임|장소 정하기|자료|표 #일|2|끝낸 일|자료|모으기|나누기";
+    assert_eq!(shown(&shell, Area::Found), done);
+    assert!(folder.read("자료.md").contains("- [x] 나누기"));
+}
+
+fn editor_at(shell: &Shell, text: &str) -> usize {
+    shell.note().unwrap().editor.text().find(text).unwrap()
+}
+
+#[test]
+fn tasks_are_sifted_by_words_and_filters() {
+    let (_folder, mut shell) = gathered();
+    for (query, expected) in [
+        ("표", "1|할 일|자료|표 #일|없음|끝낸 일"),
+        ("자료 모으", "없음|할 일|1|끝낸 일"),
+        ("첫", "1|할 일|회의|첫 모임|장소 정하기|없음|끝낸 일"),
+        ("tag:일", "2|할 일|자료|나누기|표 #일|1|끝낸 일"),
+        (
+            "path:회의/",
+            "1|할 일|회의|첫 모임|장소 정하기|없음|끝낸 일",
+        ),
+        ("안건", "없음|할 일|없음|끝낸 일"),
+    ] {
+        assert_eq!(find(&mut shell, query), expected, "{query}");
+    }
+    find(&mut shell, "모으");
+    press_text(&mut shell, Area::Found, "끝낸 일");
+    command(&mut shell, SHOW_TASKS);
+    for (query, expected) in [
+        ("모으기", "없음|할 일|1|끝낸 일|자료|모으기"),
+        ("표", "1|할 일|자료|표 #일|없음|끝낸 일"),
+        ("모으", "없음|할 일|1|끝낸 일|자료|모으기"),
+    ] {
+        assert_eq!(find(&mut shell, query), expected, "{query}");
+    }
+    press(&mut shell, NamedKey::Enter, Modifiers::NONE);
+    assert_eq!(shell.note().unwrap().title, "자료");
+    command(&mut shell, SEARCH_NOTES);
+    assert_eq!(shown(&shell, Area::Tabs), "할 일|자료|검색");
+    assert_eq!(find(&mut shell, "참고"), "찾은 노트가 없습니다");
+    command(&mut shell, CLOSE_TAB);
+    command(&mut shell, SHOW_TASKS);
+    assert_eq!(shell.copied().as_deref(), Some("모으"));
+    command(&mut shell, CLOSE_TAB);
+    assert_eq!(shown(&shell, Area::Tabs), "자료");
+}
+
+#[test]
+fn a_long_list_of_tasks_says_how_many_are_left_out() {
+    let folder = Folder::new();
+    folder.write("많음.md", &"- [ ] 일\n".repeat(4_000));
+    folder.write("하나 더.md", &"- [ ] 일\n- [x] 끝\n".repeat(1_500));
+    let mut shell = vault(&folder);
+    look_around(&mut shell);
+    command(&mut shell, SHOW_TASKS);
+    let finder = shell.finder().unwrap();
+    assert!(shown(&shell, Area::Found).starts_with("5500|할 일|많음|일|일|"));
+    assert_eq!(finder.tree.is_open(kestrel_ui::Id(2)), Some(false));
+    for key in [
+        NamedKey::Left,
+        NamedKey::Left,
+        NamedKey::Down,
+        NamedKey::Left,
+    ] {
+        press(&mut shell, key, Modifiers::NONE);
+    }
+    let folded = "5500|할 일|많음|하나 더|외 500개|1500|끝낸 일";
+    assert_eq!(shown(&shell, Area::Found), folded);
 }
 
 #[test]

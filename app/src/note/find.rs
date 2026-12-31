@@ -3,12 +3,13 @@ use super::{
     lookout::{Ask, Quick},
 };
 use kestrel_search::{Filter, Index, Query};
-use kestrel_vault::{Entry, excerpt, fold};
+use kestrel_ui::Row;
+use kestrel_vault::{Entry, Task, excerpt, fold, templates};
 use std::collections::HashSet;
 
 pub(crate) const MAX_PLACES: usize = 50;
 const MAX_LINES: usize = 3;
-const MAX_READ: usize = 4 << 20;
+pub(super) const MAX_READ: usize = 4 << 20;
 
 #[derive(Debug)]
 pub(super) struct Request {
@@ -19,6 +20,7 @@ pub(super) struct Request {
 pub(crate) struct Place {
     pub(crate) path: String,
     pub(crate) lines: Vec<(usize, String)>,
+    pub(crate) more: usize,
 }
 
 pub(crate) struct Answer {
@@ -43,21 +45,28 @@ impl Finding {
     }
 }
 
-fn lines(query: &Query, text: &str) -> Vec<(usize, String)> {
-    let mut lines: Vec<(usize, String)> = Vec::new();
-    let (mut line, mut seen) = (0, None);
-    for at in query.marks(text) {
-        let passed = text.get(line..at).unwrap_or_default();
-        line += passed.rfind(['\n', '\r']).map_or(0, |end| end + 1);
-        if seen.replace(line) == Some(line) {
-            continue;
+impl Place {
+    pub(super) fn new(path: &str, text: &str, marks: Vec<usize>, most: usize) -> Self {
+        let (mut line, mut seen) = (0, None);
+        let mut place = Self {
+            path: path.to_owned(),
+            lines: Vec::new(),
+            more: 0,
+        };
+        for at in marks {
+            let passed = text.get(line..at).unwrap_or_default();
+            line += passed.rfind(['\n', '\r']).map_or(0, |end| end + 1);
+            if seen.replace(line) == Some(line) {
+                continue;
+            }
+            if place.lines.len() < most {
+                place.lines.push((at, excerpt(text, line, at)));
+            } else {
+                place.more += 1;
+            }
         }
-        if lines.len() == MAX_LINES {
-            break;
-        }
-        lines.push((at, excerpt(text, line, at)));
+        place
     }
-    lines
 }
 
 pub(super) fn answer(
@@ -74,10 +83,7 @@ pub(super) fn answer(
         let text = read(path).filter(|text| text.len() <= room);
         let text = text.unwrap_or_default();
         room -= text.len();
-        Place {
-            path: (*path).to_owned(),
-            lines: lines(&request.query, &text),
-        }
+        Place::new(path, &text, request.query.marks(&text), MAX_LINES)
     };
     Answer {
         places: found.names.iter().take(MAX_PLACES).map(place).collect(),
@@ -120,10 +126,8 @@ impl Notes {
         } else if let Some(within) = within {
             let notes = self.index.notes().map(|entry| &entry.path);
             let places = notes.filter(|path| within.contains(*path));
-            let places = places.take(MAX_PLACES).map(|path| Place {
-                path: path.clone(),
-                lines: Vec::new(),
-            });
+            let places = places.take(MAX_PLACES);
+            let places = places.map(|path| Place::new(path, "", Vec::new(), 0));
             self.finding.answer = Some(Answer {
                 places: places.collect(),
                 count: within.len(),
@@ -153,6 +157,25 @@ impl Notes {
         self.finding.busy = false;
         self.finding.answer = self.finding.wanted.then_some(answer);
         self.ask_next();
+    }
+
+    pub(crate) fn tasks(&self, text: &str) -> Vec<(Row, Vec<&Task>)> {
+        let query = Query::parse(text);
+        let within = self.within(query.filters());
+        let drafts = templates(self.index.entries()).map(|entry| &entry.path);
+        let drafts: HashSet<&String> = drafts.collect();
+        let mut found = Vec::new();
+        for (entry, tasks) in self.index.tasks() {
+            let path = &entry.path;
+            if drafts.contains(path) || within.as_ref().is_some_and(|paths| !paths.contains(path)) {
+                continue;
+            }
+            let fits = |task: &&Task| query.fits(&format!("{}\n{}", entry.title, task.text));
+            let tasks: Vec<&Task> = tasks.iter().filter(fits).collect();
+            let row = self.place_row(path).filter(|_| !tasks.is_empty());
+            found.extend(row.map(|row| (row, tasks)));
+        }
+        found
     }
 
     pub(crate) fn answer(&mut self) -> Option<Answer> {

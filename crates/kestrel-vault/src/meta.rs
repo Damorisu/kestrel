@@ -1,10 +1,11 @@
 use crate::address::local;
 use crate::path::stem;
-use kestrel_md::{Document, Part, Property, Span, Value, parse};
+use kestrel_md::{Block, Document, Item, Kind, Part, Property, Span, Value, parse, plain};
 use kestrel_text::hangul::to_nfc;
 use std::collections::HashSet;
 
 const MAX_LINKS: usize = 10_000;
+const MAX_TASKS: usize = 10_000;
 const MAX_TAGS: usize = 1_000;
 const MAX_PROPERTIES: usize = 200;
 const TEXT_BYTES: usize = 240;
@@ -24,9 +25,17 @@ pub struct Link {
     pub text: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Task {
+    pub at: usize,
+    pub done: bool,
+    pub text: String,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Meta {
     pub links: Vec<Link>,
+    pub tasks: Vec<Task>,
     pub tags: Vec<String>,
     pub properties: Vec<Property>,
 }
@@ -105,8 +114,13 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn inlines(&mut self, document: &Document, shift: usize, body: bool) {
         document.visit(&mut |part| {
-            let Part::Inline(inline) = part else {
-                return;
+            let inline = match part {
+                Part::Inline(inline) => inline,
+                Part::Block(Block {
+                    kind: Kind::List { items, .. },
+                    ..
+                }) => return self.tasks(items),
+                Part::Block(_) => return,
             };
             let at = inline.source.start + shift;
             match &inline.span {
@@ -140,6 +154,24 @@ impl Reader<'_> {
             line: self.line,
             text: excerpt(self.text, self.line, at),
         });
+    }
+
+    fn tasks(&mut self, items: &[Item]) {
+        let room = MAX_TASKS - self.meta.tasks.len();
+        let task = |item: &Item| {
+            let task = item.task?;
+            let text = match item.blocks.first().map(|block| &block.kind) {
+                Some(Kind::Paragraph(text)) => plain(text),
+                _ => String::new(),
+            };
+            Some(Task {
+                at: task.at,
+                done: task.done,
+                text: cut(text.trim(), TEXT_BYTES).to_owned(),
+            })
+        };
+        let tasks = items.iter().filter_map(task).take(room);
+        self.meta.tasks.extend(tasks);
     }
 
     fn tag(&mut self, name: &str) {
@@ -202,6 +234,7 @@ impl Meta {
         };
         reader.front(document);
         reader.inlines(document, 0, true);
+        reader.meta.tasks.sort_unstable_by_key(|task| task.at);
         reader.meta
     }
 
@@ -210,6 +243,8 @@ impl Meta {
             let (Target::Name(name) | Target::Path(name)) = &link.target;
             size_of::<Link>() + name.len() + link.text.len()
         });
+        let tasks = self.tasks.iter();
+        let tasks = tasks.map(|task| size_of::<Task>() + task.text.len());
         let tags = self.tags.iter().map(|tag| size_of::<String>() + tag.len());
         let properties = self.properties.iter().map(|property| {
             let value = match &property.value {
@@ -219,6 +254,7 @@ impl Meta {
             };
             size_of::<Property>() + property.name.len() + value
         });
-        links.chain(tags).chain(properties).sum()
+        let texts = links.chain(tasks).chain(tags);
+        texts.chain(properties).sum()
     }
 }

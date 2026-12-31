@@ -15,6 +15,8 @@
 - `remove(name)`과 `retain(keep)`은 노트를 뺀다. 뺀 노트의 자리는 살아 있는 것보다 많아지면 한꺼번에 치운다.
 - `find(&self, query: &Query, within: &dyn Fn(&str) -> bool) -> Found`: 질의의 말이 모두 있고 `within`이 참인 노트의 `name`을 가까운 순서로 모두 `names`에 담는다. 말이 없는 질의는 비어 있다. `grown`은 이어질 글자로 찾았다는 뜻이다.
 - `Query::parse(text: &str) -> Query`: 어떤 글이든 받는다. 앞의 `MAX_QUERY_BYTES`(1,024바이트)까지만 본다.
+  - `Query::phrase(text: &str) -> Query`는 글 전체를 닫은 따옴표 안의 구절 하나로 본다. 거르는 말은 없다.
+  - `fits(&self, text: &str) -> bool`: 모든 말이 이 글에 있는지. 말이 없으면 참이다. `find`와 같은 규칙으로 맞춘다.
   - `has_words()`는 찾을 말이 있는지, `filters() -> &[Filter]`는 거르는 말이다. 거르는 일은 부르는 쪽이 `within`으로 한다.
   - `marks(&self, text: &str) -> Vec<usize>`: 글에서 맞은 자리의 바이트 위치를 앞에서부터 준다. `find`와 같은 규칙으로 맞춘다.
 - `rank(query: &str, names) -> Vec<usize>`: 이름 찾기. 맞는 이름의 번호를 가까운 순서로 준다.
