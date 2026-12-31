@@ -65,6 +65,7 @@ const SAYINGS: [(&str, Refusal); 21] = [
     ("Could not read from remote", Refusal::Unseen),
     ("does not appear to be a git", Refusal::Unseen),
 ];
+const MOMENT: Duration = Duration::from_secs(1);
 const GLANCE: Duration = Duration::from_secs(30);
 const CHECKOUT: Duration = Duration::from_secs(600);
 const DOWNLOAD: Duration = Duration::from_secs(1_800);
@@ -236,6 +237,12 @@ impl Git {
         } else {
             Err(refusal(status, &read(err).unwrap_or_default()))
         }
+    }
+
+    pub(super) fn uncommitted(&self, folder: &Path) -> Result<String, Refusal> {
+        let whole = "--ignore-submodules=all";
+        let args = ["diff-index", "--name-only", "-z", whole, "HEAD", "--"];
+        self.run(folder, MOMENT, &args)
     }
 
     fn shared(&self, folder: &Path) -> Result<PathBuf, Refusal> {

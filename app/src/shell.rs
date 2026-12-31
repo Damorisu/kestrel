@@ -1,11 +1,16 @@
+mod agents;
+mod asks;
+mod choice;
 mod commands;
 mod context;
+mod crew;
 mod daily;
 mod find;
 mod flow;
 mod notes;
 mod paint;
 mod places;
+mod profiles;
 mod projects;
 mod regions;
 mod spaces;
@@ -15,26 +20,30 @@ mod tests;
 
 use crate::args::View;
 use crate::note::Notes;
+use crate::talk::Talk;
 use commands::{
-    ARCHIVE_SPACE, DROP_PROJECT, FIND_TAG, GO_BODY, GO_TOOLBAR, MAKE_SPACE, OPEN_PALETTE,
-    OPEN_TERMINAL, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SHOW_FLOW, SHOW_TERMINAL, SWITCH_NOTE,
-    TOGGLE_CONTEXT, TOGGLE_SIDEBAR,
+    ADD_PLAIN, ARCHIVE_SPACE, CAP, CHOOSE, DROP_PROJECT, ERASE, FIND_TAG, FORGET_PROFILE, GO_BODY,
+    GO_TOOLBAR, HALT, KEEP_PROFILE, MAKE_SPACE, MANNER, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL,
+    RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SHELVE, SHOW_ASK, SHOW_FLOW, SHOW_TERMINAL,
+    SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
 };
 use context::{Context, Goal};
 use find::Finder;
 use flow::FlowView;
 use kestrel_base::time::{Date, DateTime};
 use kestrel_macos::{Binding, Client, EditorSnapshot, Error, Result};
+use kestrel_proto::Agent;
 use kestrel_search::rank;
 use kestrel_ui::{
     Action, Button, Capture, DisplayList, Edit, EditState, Event, Face, Field, FieldView, Font, Id,
-    Key, KeyEvent, KeyState, Label, Measure, NamedKey, PointerKind, Rect, Role, Row, Size, Tabs,
-    Target, Targets, Tree, Widget,
+    Key, KeyEvent, KeyState, Label, Measure, NamedKey, PointerButton, PointerEvent, PointerKind,
+    Rect, Role, Row, Size, Tabs, Target, Targets, Tree, Widget,
 };
 use places::Purpose;
 use projects::Projects;
-use regions::{Area, Body, Panes, Regions, regions};
+use regions::{Area, Body, Foot, Panes, Regions, Shape, regions};
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -42,15 +51,17 @@ const FONT_PT: f64 = 13.0;
 const FLOW_TAB: Id = Id(1);
 const START_TAB: Id = Id(2);
 const SEARCH_TAB: Id = Id(3);
+const AGENT_TAB: Id = Id(4);
 const START_TITLE: &str = "시작";
 const DEMO_QUERY: &str = "조합";
 const MAX_FOUND: usize = 200;
 const LONGEST_MOVE: Duration = Duration::from_secs(60);
-const FOCUS_ORDER: [Area; 13] = [
+const FOCUS_ORDER: [Area; 24] = [
     Area::SidebarButton,
     Area::PaletteButton,
     Area::ContextButton,
     Area::Tree,
+    Area::AgentButton,
     Area::TerminalButton,
     Area::SidebarBar,
     Area::Tabs,
@@ -58,7 +69,17 @@ const FOCUS_ORDER: [Area; 13] = [
     Area::Page,
     Area::SearchField,
     Area::Found,
+    Area::Feed,
+    Area::Composer,
+    Area::Choice,
+    Area::Manner,
+    Area::Cap,
+    Area::Halt,
+    Area::Send,
     Area::ContextBar,
+    Area::AskText,
+    Area::Allow,
+    Area::Refuse,
     Area::Records,
 ];
 const OVERLAY: [Area; 3] = [Area::Scrim, Area::Field, Area::Results];
@@ -100,6 +121,12 @@ impl Palette {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Press {
+    Pointer(Option<PointerButton>),
+    Key(Key),
+}
+
 pub(crate) struct Shell {
     demo: bool,
     panes: Panes,
@@ -107,7 +134,13 @@ pub(crate) struct Shell {
     palette_button: Button,
     context_button: Button,
     open_button: Button,
+    agent_button: Button,
     terminal_button: Button,
+    choice_button: Button,
+    manner_button: Button,
+    cap_button: Button,
+    send_button: Button,
+    halt_button: Button,
     tree: Tree,
     tabs: Tabs,
     start: bool,
@@ -121,12 +154,19 @@ pub(crate) struct Shell {
     home: Option<PathBuf>,
     vault: Option<PathBuf>,
     projects: Projects,
+    talks: Vec<Talk>,
+    card: Option<asks::Card>,
+    by_hand: bool,
+    armed: Option<Press>,
+    aimed: Option<Id>,
+    pressed: bool,
     frame: Option<String>,
     palette: Option<Palette>,
     focus: Area,
     active: bool,
     capture: Capture,
     notice: Option<(Role, String)>,
+    unseen: HashSet<kestrel_base::id::Id>,
     requested: Option<u16>,
     clock: fn() -> kestrel_base::Result<Date>,
     size: Cell<Option<Size>>,
@@ -159,7 +199,13 @@ impl Shell {
             palette_button: button(Area::PaletteButton, "명령 팔레트")?,
             context_button: button(Area::ContextButton, "맥락")?,
             open_button: wide(Area::OpenButton, Binding::OPEN_FOLDER)?,
+            agent_button: wide(Area::AgentButton, NEW_AGENT)?,
             terminal_button: wide(Area::TerminalButton, OPEN_TERMINAL)?,
+            choice_button: button(Area::Choice, "")?,
+            manner_button: button(Area::Manner, "")?,
+            cap_button: button(Area::Cap, "")?,
+            send_button: button(Area::Send, "보내기  ⌘↩")?,
+            halt_button: wide(Area::Halt, HALT)?,
             focus: Area::Tabs,
             tree: Tree::new(&[])?,
             tabs: first_tabs(demo)?,
@@ -174,11 +220,18 @@ impl Shell {
             home: None,
             vault: None,
             projects: Projects::default(),
+            talks: Vec::new(),
+            card: None,
+            by_hand: false,
+            armed: None,
+            aimed: None,
+            pressed: false,
             frame: None,
             palette: None,
             active: false,
             capture: Capture::default(),
             notice: None,
+            unseen: HashSet::new(),
             requested: None,
             clock: || Ok(DateTime::now_local()?.date),
             size: Cell::new(None),
@@ -212,6 +265,7 @@ impl Shell {
         match view {
             View::Shell => Ok(()),
             View::Palette => self.show_palette(true, measure),
+            View::Agent => self.present_agent(measure),
             View::Search => {
                 self.run(SEARCH_NOTES, measure)?;
                 let text = DEMO_QUERY.to_owned();
@@ -251,6 +305,7 @@ impl Shell {
             Area::PaletteButton => &mut self.palette_button,
             Area::ContextButton => &mut self.context_button,
             Area::OpenButton => &mut self.open_button,
+            Area::AgentButton => &mut self.agent_button,
             Area::TerminalButton => &mut self.terminal_button,
             Area::Tree => &mut self.tree,
             Area::SidebarBar => &mut self.panes.sidebar,
@@ -260,6 +315,13 @@ impl Shell {
                 &mut note.editor
             }
             Area::Page => &mut self.flow.as_mut()?.flow,
+            Area::Composer => &mut self.talk_mut()?.composer,
+            Area::Choice => &mut self.choice_button,
+            Area::Manner => &mut self.manner_button,
+            Area::Cap => &mut self.cap_button,
+            Area::Send => &mut self.send_button,
+            Area::Halt => &mut self.halt_button,
+            Area::Allow | Area::Refuse => self.card.as_mut()?.button(area),
             Area::SearchField => &mut self.finder.as_mut()?.field,
             Area::Found => &mut self.finder.as_mut()?.tree,
             Area::ContextBar => &mut self.panes.context,
@@ -277,15 +339,35 @@ impl Shell {
             .filter(|_| self.tabs.selected() == Some(FLOW_TAB))
     }
 
+    fn is_fresh(&self) -> bool {
+        self.talk().is_some_and(|talk| talk.agent.is_none())
+    }
+
     fn regions(&self, panes: &Panes, size: Size) -> kestrel_ui::Result<Regions> {
         let rows = self.palette.as_ref().map(|palette| palette.rows);
         let summary = self.about().as_ref().map(paint::summary_height);
+        let (agent, fresh) = (self.talking_to(), self.is_fresh());
+        let asks = fresh && !self.projects.choice().is_plain();
+        let foot = Foot {
+            choice: fresh,
+            manner: asks,
+            cap: asks || agent.is_some_and(Agent::is_spent),
+            halt: agent.is_some_and(|agent| agent.condition.is_busy()),
+        };
         let body = match self.notes {
+            _ if self.talk().is_some() => Body::Talk(foot),
             None if self.open_flow().is_none() => Body::Start,
             _ if self.finder().is_some() => Body::Search,
             _ => Body::Page,
         };
-        regions(panes, rows, summary, self.can_open(), body, size)
+        let shape = Shape {
+            palette: rows,
+            summary,
+            space: self.can_open(),
+            ask: self.card.as_ref().map(asks::Card::height),
+            body,
+        };
+        regions(panes, &shape, size)
     }
 
     fn warn(&mut self, notice: impl Into<String>) {
@@ -298,6 +380,8 @@ impl Shell {
 
     fn arrange(&mut self, size: Size, measure: &dyn Measure) -> kestrel_ui::Result<Regions> {
         self.panes.fit(size.w())?;
+        self.label_choice()?;
+        self.read_ask(&self.panes, measure)?;
         self.settle(size, measure)?;
         self.keep_found(Instant::now())?;
         let regions = self.regions(&self.panes, size)?;
@@ -337,6 +421,17 @@ impl Shell {
             }
         }
         Ok(())
+    }
+
+    fn steady(&self, event: Event) -> kestrel_ui::Result<Event> {
+        let up = |pointer: &PointerEvent| pointer.kind() == PointerKind::Up;
+        match event {
+            Event::Pointer(pointer) if up(&pointer) && self.aimed != self.tabs.selected() => {
+                let gone = PointerEvent::new(PointerKind::Cancel, pointer.position(), None, 0)?;
+                Ok(Event::Pointer(gone))
+            }
+            event => Ok(event),
+        }
     }
 
     fn move_focus(&mut self, to: Area, measure: &dyn Measure) -> kestrel_ui::Result<()> {
@@ -401,11 +496,27 @@ impl Shell {
             TOGGLE_CONTEXT => {
                 self.panes.context.toggle();
             }
+            NEW_AGENT => self.new_agent(measure)?,
+            CHOOSE => self.ask_choice(measure)?,
+            MANNER => self.ask_manner(measure)?,
+            CAP => self.ask_cap(measure)?,
+            KEEP_PROFILE => self.ask_profile(measure)?,
+            ADD_PLAIN => self.ask_plain(measure)?,
+            FORGET_PROFILE => self.ask_forget(measure)?,
+            SEND => self.send()?,
+            HALT => self.halt(),
+            SHELVE => self.shelve(true, None),
+            UNSHELVE => self.ask_shelved(measure)?,
+            ERASE => self.ask_doomed(measure)?,
+            SHOW_ASK => self.go_to_ask(measure)?,
+            GO_BODY if self.talk().is_some() => self.move_focus(Area::Composer, measure)?,
             GO_BODY if self.has_page() => self.move_focus(Area::Page, measure)?,
             GO_BODY => self.move_focus(Area::Tabs, measure)?,
             SHOW_FLOW if self.flow.is_some() => {
+                self.signal(false, measure)?;
                 self.tabs.select(FLOW_TAB)?;
-                self.move_focus(Area::Page, measure)?;
+                self.focus = Area::Page;
+                self.signal(self.active, measure)?;
             }
             GO_TOOLBAR => self.move_focus(Area::SidebarButton, measure)?,
             FIND_TAG => self.show_tags(measure)?,
@@ -445,16 +556,31 @@ impl Shell {
             Action::Activate(id) if is(id, Area::OpenButton) => {
                 self.run(Binding::OPEN_FOLDER, measure)
             }
+            Action::Activate(id) if is(id, Area::AgentButton) => self.run(NEW_AGENT, measure),
             Action::Activate(id) if is(id, Area::TerminalButton) => {
                 self.run(OPEN_TERMINAL, measure)
             }
+            Action::Activate(id) if is(id, Area::Choice) => self.run(CHOOSE, measure),
+            Action::Activate(id) if is(id, Area::Manner) => self.run(MANNER, measure),
+            Action::Activate(id) if is(id, Area::Cap) => self.run(CAP, measure),
+            Action::Activate(id) if is(id, Area::Send) => {
+                self.run(SEND, measure)?;
+                self.place_focus(Area::Composer, measure)
+            }
+            Action::Activate(id) if is(id, Area::Halt) => self.run(HALT, measure),
+            Action::Activate(id) if is(id, Area::Allow) || is(id, Area::Refuse) => {
+                self.settle_ask(is(id, Area::Allow));
+                Ok(())
+            }
             Action::Activate(id) if self.palette.is_some() => self.choose(id, measure),
             Action::Activate(id) if area == Area::Page => {
-                self.show_terminal(id);
+                if !self.open_agent(agents::owner(id), measure)? {
+                    self.show_terminal(id);
+                }
                 Ok(())
             }
             Action::Activate(id) if area == Area::Tree => {
-                if !self.open_note(id, measure)? {
+                if !self.open_note(id, measure)? && !self.open_agent(id, measure)? {
                     self.pick(id)?;
                     let _ = self.tree.toggle(id);
                 }
@@ -469,6 +595,7 @@ impl Shell {
                 }
                 Ok(())
             }
+            Action::Edit(_) if area == Area::Composer => Ok(()),
             Action::Edit(_) if area == Area::SearchField => self.search(true),
             Action::Edit(_) => self.search_palette(),
             Action::Activate(id) if area == Area::Found => self.open_found(id, measure),
@@ -521,9 +648,14 @@ impl Shell {
 }
 
 impl Client for Shell {
+    fn touched(&mut self, by_hand: bool) {
+        self.by_hand = by_hand;
+    }
+
     fn event(&mut self, event: Event, measure: &dyn Measure) -> Result<bool> {
         if let Event::Focus(active) = event {
             self.active = active;
+            self.unseen.clear();
             self.capture = Capture::default();
             self.signal(active, measure)?;
             if active && !self.is_moving() {
@@ -537,6 +669,7 @@ impl Client for Shell {
             self.list_context(measure)?;
             return Ok(true);
         }
+        let event = self.steady(event)?;
         let moved = matches!(&event, Event::Pointer(p) if p.kind() == PointerKind::Move);
         let ignored = moved || self.is_moving();
         let Some(size) = self.size.get().filter(|_| !ignored) else {
@@ -548,6 +681,7 @@ impl Client for Shell {
             Event::Key(key) => self.key(*key, &targets, measure)?,
             Event::Edit(_) if self.palette.is_some() => Some(Area::Field),
             Event::Edit(_) if self.asking().is_some() => Some(Area::SearchField),
+            Event::Edit(_) if self.composing().is_some() => Some(Area::Composer),
             Event::Edit(_) => self.writing().map(|_| Area::Page),
             Event::Pointer(_) | Event::Wheel(_) => {
                 let id = self.capture.route(&targets, &event);
@@ -563,11 +697,26 @@ impl Client for Shell {
             }
             Event::Focus(_) | Event::Modifiers(_) | Event::Command(_) => return Ok(false),
         };
-        let released = match &event {
-            Event::Key(key) => key.state() != KeyState::Down,
-            Event::Pointer(pointer) => pointer.kind() == PointerKind::Up,
-            _ => false,
+        let (press, down, released) = match &event {
+            Event::Key(key) => {
+                let down = key.state() == KeyState::Down;
+                (Some(Press::Key(key.key())), down, !down)
+            }
+            Event::Pointer(pointer) => {
+                let kind = pointer.kind();
+                let press = Press::Pointer(pointer.button());
+                (
+                    Some(press),
+                    kind == PointerKind::Down,
+                    kind == PointerKind::Up,
+                )
+            }
+            _ => (None, false, false),
         };
+        if down {
+            self.armed = press.filter(|_| self.by_hand);
+        }
+        self.pressed = self.by_hand && press.is_some() && press == self.armed;
         if !released {
             self.notice = None;
         }
@@ -577,6 +726,18 @@ impl Client for Shell {
         let place = regions.get(area);
         let action = match self.widget(area) {
             Some(widget) => widget.event(&event, place, measure)?,
+            None if area == Area::Feed => {
+                if let Some(talk) = self.talk_mut() {
+                    talk.feed.get_mut().event(&event, place)?;
+                }
+                None
+            }
+            None if area == Area::AskText => {
+                if let Some(card) = &mut self.card {
+                    card.event(&event)?;
+                }
+                None
+            }
             None => {
                 let page = self.note_mut().filter(|_| area == Area::Page);
                 let pick = page.map(|note| note.event(&event, place)).transpose()?;
@@ -597,6 +758,9 @@ impl Client for Shell {
         }
         if let Some(view) = self.flow.as_mut().filter(|_| area == Area::Page) {
             view.follow()?;
+        }
+        if down && press == Some(Press::Pointer(Some(PointerButton::Left))) {
+            self.aimed = self.tabs.selected();
         }
         self.arrange(size, measure)?;
         Ok(true)
@@ -632,7 +796,7 @@ impl Client for Shell {
         if let Some(finder) = self.asking() {
             return snapshot(finder.field.state());
         }
-        let state = self.writing()?.editor.state().ok()?;
+        let state = self.typing()?.state().ok()?;
         snapshot(&state).map(EditorSnapshot::lines)
     }
 
@@ -641,7 +805,7 @@ impl Client for Shell {
         let field = palette.or_else(|| Some(&self.asking()?.field));
         let selected = match field.map(Field::state) {
             Some(state) => state.text().get(state.selection()),
-            None => self.writing()?.editor.selected(),
+            None => self.typing()?.selected(),
         };
         selected.filter(|text| !text.is_empty()).map(str::to_owned)
     }
@@ -670,6 +834,10 @@ impl Client for Shell {
         Ok(())
     }
 
+    fn badge(&self) -> usize {
+        self.projects.asks().len() + self.unseen.len()
+    }
+
     fn wake(&self) -> Option<Duration> {
         let notes = self.notes.as_ref();
         let notes = notes.and_then(|notes| notes.wake(Instant::now(), self.active));
@@ -690,6 +858,7 @@ impl Client for Shell {
     }
 
     fn command(&mut self, id: u16, measure: &dyn Measure) -> Result<()> {
+        self.pressed = self.by_hand;
         if self.is_moving() {
             return Ok(());
         }

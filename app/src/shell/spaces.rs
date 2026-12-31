@@ -86,7 +86,7 @@ impl Shell {
         palette.all = rows.collect();
         palette.purpose = Purpose::Branch(project, Some(names));
         if let Some(refusal) = refused {
-            self.warn(super::projects::reason(refusal));
+            self.warn(crate::reason::reason(refusal));
         }
         self.search_palette()
     }

@@ -1,12 +1,11 @@
 mod daily;
 mod find;
 mod lookout;
-mod page;
 mod reader;
 mod store;
 
 pub(crate) use find::{Answer, MAX_PLACES};
-pub(crate) use reader::Pick;
+pub(crate) use reader::{Pick, column};
 
 use find::Finding;
 use kestrel_edit::Editor;

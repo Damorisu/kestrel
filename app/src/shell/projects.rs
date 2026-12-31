@@ -1,9 +1,14 @@
+use super::crew::named;
 use super::flow::Log;
-use super::{Shell, terminals};
+use super::{Shell, agents, terminals};
 use crate::link::{Happening, Link, Step, Tie};
 use crate::note::shorten;
+use crate::reason::reason;
 use kestrel_base::id::Id as Key;
-use kestrel_proto::{Call, Overview, Project, Refusal, Reply, Space, Terminal, is_path};
+use kestrel_proto::{
+    Agent, Ask, Call, Checkup, Overview, Profile, Project, Refusal, Reply, Setup, Space, Terminal,
+    is_path,
+};
 use kestrel_ui::{Id, Role, Row};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -19,6 +24,10 @@ pub(super) struct Projects {
     tie: Option<Tie>,
     list: Option<Vec<Project>>,
     terminals: Vec<Terminal>,
+    pub(super) agents: Vec<Agent>,
+    pub(super) checkups: Vec<Checkup>,
+    pub(super) profiles: Vec<Profile>,
+    pub(super) picked: Option<Setup>,
     seen: Vec<Key>,
     chosen: Option<Key>,
     looked: Option<Instant>,
@@ -32,42 +41,6 @@ fn row(id: u64, title: &str, detail: &str, enabled: bool) -> Row {
         title: shorten(title),
         detail: shorten(detail),
         enabled,
-    }
-}
-
-pub(super) fn reason(refusal: Refusal) -> &'static str {
-    match refusal {
-        Refusal::Stranger => "다른 판의 Kestrel이 켜져 있습니다. 앱을 끝내고 다시 여세요",
-        Refusal::Denied => "이 창에서는 프로젝트를 다룰 수 없습니다",
-        Refusal::Missing => "프로젝트나 작업 공간, 터미널을 찾을 수 없습니다",
-        Refusal::Taken(_) => "이미 있는 프로젝트입니다",
-        Refusal::Unusable => "프로젝트로 쓸 수 없는 폴더입니다",
-        Refusal::Full => "프로젝트나 작업 공간, 터미널이 너무 많습니다",
-        Refusal::Absent => "Ghostty가 없습니다. 설치한 뒤 다시 여세요 (ghostty.org)",
-        Refusal::Barred => {
-            "Ghostty를 다룰 권한이 없습니다. 시스템 설정 → 개인정보 보호 및 보안 → 자동화 → Kestrel에서 켜세요"
-        }
-        Refusal::Disabled => "Ghostty 설정의 macos-applescript를 true로 바꾸세요",
-        Refusal::Unopened => "Ghostty가 터미널을 열지 못했습니다",
-        Refusal::Unsaved => "프로젝트 목록을 저장하지 못했습니다",
-        Refusal::Exists => "같은 이름의 브랜치나 폴더가 이미 있습니다",
-        Refusal::Unversioned => "git 저장소의 맨 위 폴더가 아닙니다",
-        Refusal::Unsafe => {
-            "이 저장소의 git 설정은 다른 프로그램을 실행하거나 연결을 바꿉니다. 터미널에서 워크트리를 만들면 여기에서 열 수 있습니다"
-        }
-        Refusal::Offline => "GitHub에 연결하지 못했습니다",
-        Refusal::Unseen => "저장소나 브랜치, PR이 없거나 볼 권한이 없습니다",
-        Refusal::Gitless => "git을 쓸 수 없습니다. 터미널에서 xcode-select --install을 실행하세요",
-        Refusal::Failed => "git이 끝내지 못했습니다. 터미널에서 해 보면 이유가 보입니다",
-        Refusal::Uninstalled
-        | Refusal::Armed
-        | Refusal::Unguarded
-        | Refusal::Busy
-        | Refusal::Unstarted
-        | Refusal::Spent
-        | Refusal::Working
-        | Refusal::Unknown
-        | Refusal::Invalid => "데몬이 요청을 받지 않았습니다",
     }
 }
 
@@ -132,10 +105,13 @@ impl Projects {
             Some(row(self.id(key)?.0, title, detail, true))
         };
         let inside = |space: &Space, depth: usize| {
+            let own = |agent: &&Agent| agent.space == space.id && !agent.archived;
+            let crew = self.agents.iter().filter(own);
+            let crew = crew.filter_map(|one| Some(agents::row(one, self.id(one.id)?, depth)));
             let own = |terminal: &&Terminal| terminal.space == space.id && !terminal.closed;
             let live = self.terminals.iter().filter(own);
             let live = live.filter_map(|one| Some(terminals::row(one, self.id(one.id)?, depth)));
-            live.collect::<Vec<_>>()
+            crew.chain(live).collect::<Vec<_>>()
         };
         let mut rows = Vec::new();
         if let Some(first) = project.spaces.first() {
@@ -154,7 +130,7 @@ impl Projects {
         rows
     }
 
-    fn id(&self, key: Key) -> Option<Id> {
+    pub(super) fn id(&self, key: Key) -> Option<Id> {
         let at = self.seen.iter().position(|seen| *seen == key)?;
         Some(Id(FIRST_ID + at as u64))
     }
@@ -174,13 +150,75 @@ impl Projects {
         self.terminals.iter().find(|terminal| terminal.id == key)
     }
 
+    pub(super) fn agents(&self) -> &[Agent] {
+        &self.agents
+    }
+
+    pub(super) fn agent_by(&self, key: Key) -> Option<&Agent> {
+        self.agents.iter().find(|agent| agent.id == key)
+    }
+
+    pub(super) fn agent(&self, id: Id) -> Option<&Agent> {
+        self.agent_by(self.key(id)?)
+    }
+
+    pub(super) fn asks(&self) -> Vec<(&Agent, &Ask)> {
+        let agents = self.agents.iter();
+        let asks = agents.flat_map(|agent| agent.asks.iter().map(move |ask| (agent, ask)));
+        let mut asks: Vec<_> = asks.collect();
+        asks.sort_by_key(|(_, ask)| ask.at);
+        asks
+    }
+
+    pub(super) fn space_by(&self, key: Key) -> Option<&Space> {
+        let mut spaces = self.list().iter().flat_map(|project| &project.spaces);
+        spaces.find(|space| space.id == key)
+    }
+
+    pub(super) fn place(&self, space: Key) -> String {
+        let Some(project) = self.owner(space) else {
+            return String::new();
+        };
+        let name = shorten(&project.name);
+        let mut others = project
+            .spaces
+            .iter()
+            .filter(|_| open_spaces(project).len() > 1);
+        let within = others.find(|one| one.id == space);
+        within.map_or_else(
+            || name.clone(),
+            |one| format!("{name} · {}", shorten(&one.name)),
+        )
+    }
+
+    fn crew(&self, archived: bool) -> Vec<&Agent> {
+        let spaces = self.current().map(open_spaces).unwrap_or_default();
+        let own = |agent: &&Agent| spaces.iter().any(|space| space.id == agent.space);
+        let crew = self.agents.iter().filter(own);
+        crew.filter(|agent| agent.archived == archived).collect()
+    }
+
+    pub(super) fn shelved(&self) -> Vec<Row> {
+        let crew = self.crew(true).into_iter().rev();
+        let rows = crew.filter_map(|one| {
+            let day = terminals::day(one.changed);
+            Some(row(self.id(one.id)?.0, &named(one), &day, true))
+        });
+        rows.collect()
+    }
+
     pub(super) fn holds(&self, id: Id) -> bool {
         self.key(id).is_some_and(|key| self.owner(key).is_some())
     }
 
-    fn owner(&self, key: Key) -> Option<&Project> {
+    fn inside(&self, key: Key) -> Option<Key> {
         let mut terminals = self.terminals.iter();
-        let space = terminals.find(|one| one.id == key).map(|one| one.space);
+        let terminal = terminals.find(|one| one.id == key).map(|one| one.space);
+        terminal.or_else(|| self.agent_by(key).map(|agent| agent.space))
+    }
+
+    fn owner(&self, key: Key) -> Option<&Project> {
+        let space = self.inside(key);
         let is_it =
             |space: Key| move |project: &Project| project.spaces.iter().any(|s| s.id == space);
         let within = is_it(space.unwrap_or(key));
@@ -190,10 +228,8 @@ impl Projects {
 
     pub(super) fn space(&self, picked: Option<Id>) -> Option<&Space> {
         let project = self.current()?;
-        let key = picked.and_then(|id| match self.terminal(id) {
-            Some(terminal) => Some(terminal.space),
-            None => self.key(id),
-        });
+        let key = picked.and_then(|id| self.key(id));
+        let key = key.map(|key| self.inside(key).unwrap_or(key));
         let open = project.spaces.iter().filter(|space| !space.archived);
         let mut picked = open.filter(|space| Some(space.id) == key);
         picked.next().or_else(|| project.spaces.first())
@@ -224,8 +260,24 @@ impl Projects {
     pub(super) fn log(&self) -> Option<Log> {
         let (project, terminals) = (self.current()?, self.terminals());
         let spaces = open_spaces(project);
+        let spent = |space: Key| {
+            let own = self.agents.iter().filter(|agent| agent.space == space);
+            own.fold(0_u64, |sum, agent| sum.saturating_add(agent.tokens))
+        };
+        let spaces = spaces.into_iter().map(|space| (space, spent(space.id)));
         let id = |key| self.id(key);
-        Some(terminals::log(&project.name, &spaces, &terminals, id))
+        let crew = self.crew(false);
+        Some(terminals::log(
+            &project.name,
+            &spaces.collect::<Vec<_>>(),
+            &terminals,
+            &crew,
+            id,
+        ))
+    }
+
+    pub(super) fn profiles(&self) -> &[Profile] {
+        &self.profiles
     }
 
     pub(super) fn chosen(&self) -> Option<Key> {
@@ -244,23 +296,27 @@ impl Projects {
         }
     }
 
-    fn put(&mut self, overview: Overview) {
+    pub(super) fn put(&mut self, overview: Overview) {
         let Overview {
             projects,
             terminals,
-            ..
+            agents,
+            checkups,
+            profiles,
         } = overview;
         let inside = |project: &Project| {
             let spaces = project.spaces.iter().map(|space| space.id);
             [project.id].into_iter().chain(spaces).collect::<Vec<_>>()
         };
         let keys = projects.iter().flat_map(inside);
-        for key in keys.chain(terminals.iter().map(|terminal| terminal.id)) {
+        let keys = keys.chain(terminals.iter().map(|terminal| terminal.id));
+        for key in keys.chain(agents.iter().map(|agent| agent.id)) {
             if !self.seen.contains(&key) {
                 self.seen.push(key);
             }
         }
         (self.list, self.terminals) = (Some(projects), terminals);
+        (self.agents, self.checkups, self.profiles) = (agents, checkups, profiles);
         if self.current().is_none() {
             self.chosen = self.list().first().map(|project| project.id);
         }
@@ -327,17 +383,24 @@ impl Shell {
         };
         let happened: Vec<Happening> = link.happened.try_iter().collect();
         let changed = !happened.is_empty();
+        let listed = |one: &Happening| !matches!(one, Happening::Moments(..));
+        let listed = happened.iter().any(listed);
         for one in happened {
             match one {
                 Happening::Tie(tie) => {
                     self.projects.tie = Some(tie);
-                    if tie == Tie::Apart {
-                        self.projects.waiting.clear();
+                    if tie == Tie::Joined {
+                        self.follow_again();
                     }
+                }
+                Happening::Unsent(call) => {
+                    self.projects.finish(&call);
+                    self.take_back(&call)?;
                 }
                 Happening::Unreached => self.warn("데몬에 연결하지 못했습니다"),
                 Happening::Overview(overview) => {
                     let old = std::mem::take(&mut self.projects.terminals);
+                    let crew = std::mem::take(&mut self.projects.agents);
                     self.projects.put(overview);
                     let ran = |new: &&Terminal| {
                         let mut old = old.iter();
@@ -346,11 +409,14 @@ impl Shell {
                     let ended = self.projects.terminals.iter().filter(ran);
                     let told = ended.filter_map(terminals::news).next_back();
                     self.notice = told.or_else(|| self.notice.take());
+                    self.review_crew(&crew)?;
+                    self.renew_choices()?;
                 }
+                Happening::Moments(agent, timeline) => self.heard(agent, timeline),
                 Happening::Answer(call, result) => self.answered(call, result)?,
             }
         }
-        if changed {
+        if listed {
             self.list()?;
             self.show_project()?;
         }
@@ -366,6 +432,23 @@ impl Shell {
     fn answered(&mut self, call: Call, result: Result<Reply, Refusal>) -> kestrel_ui::Result<()> {
         self.projects.finish(&call);
         let told = match (call, result) {
+            (
+                call @ (Call::Run { .. }
+                | Call::Say { .. }
+                | Call::Halt { .. }
+                | Call::Shelve { .. }
+                | Call::Describe { .. }
+                | Call::Erase { .. }
+                | Call::Follow { .. }
+                | Call::Cap { .. }
+                | Call::Manner { .. }
+                | Call::Settle { .. }),
+                result,
+            ) => return self.agent_answered(&call, result),
+            (call @ (Call::Keep { .. } | Call::Forget { .. }), result) => {
+                self.profile_answered(&call, result.map(drop));
+                return Ok(());
+            }
             (Call::Branches { project }, Ok(Reply::Branches(names))) => {
                 return self.hear_branches(project, Ok(names));
             }

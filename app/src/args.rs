@@ -1,7 +1,12 @@
 use crate::Error;
+use crate::cli::agents::{Errand, Order};
 use crate::cli::{Command, Task};
+use kestrel_base::id::Id;
 use kestrel_macos::{MAX_PNG_PIXELS, MAX_PNG_SIDE, MIN_PNG_SIDE};
-use kestrel_proto::{Source, clean_branch, clean_command, clean_name, clean_repository};
+use kestrel_proto::{
+    Manner, Provider, Source, clean_branch, clean_command, clean_instruction, clean_name,
+    clean_repository, is_model, split_title,
+};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 
@@ -17,6 +22,7 @@ pub(crate) enum View {
     Note,
     Edit,
     Search,
+    Agent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,9 +149,91 @@ fn command(word: &str, rest: &[OsString]) -> Option<Command> {
         ("daemon", []) => Some(Command::Daemon),
         ("status", []) => Some(Command::Status),
         ("stop", []) => Some(Command::Stop),
-        ("terminal", [id]) => Some(Command::Terminal(id.clone())),
-        _ => task(word, rest).map(Command::Task),
+        ("terminal", [id]) => Id::parse(id.to_str()?).ok().map(Command::Terminal),
+        _ => {
+            let errand = errand(word, rest).map(Command::Agent);
+            errand.or_else(|| task(word, rest).map(Command::Task))
+        }
     }
+}
+
+fn errand(word: &str, rest: &[OsString]) -> Option<Errand> {
+    Some(match (word, rest) {
+        ("run", _) => {
+            let (order, rest) = order(rest)?;
+            Errand::Run(order, folder(rest)?)
+        }
+        ("profiles", []) => Errand::Profiles,
+        ("agents", _) => Errand::List(folder(rest)?),
+        ("send", [agent, text]) => {
+            let text = clean_instruction(text.to_str()?)?;
+            Errand::Send(ending(agent)?, text.to_owned())
+        }
+        ("logs", [agent]) => Errand::Logs(ending(agent)?, false),
+        ("logs", [agent, follow]) if follow == "--follow" => Errand::Logs(ending(agent)?, true),
+        ("halt", [agent]) => Errand::Halt(ending(agent)?),
+        ("wait", [agent]) => Errand::Wait(ending(agent)?),
+        ("inspect", [agent]) => Errand::Inspect(ending(agent)?),
+        ("archive", [agent]) => Errand::Shelve(ending(agent)?, true),
+        ("restore", [agent]) => Errand::Shelve(ending(agent)?, false),
+        ("describe", [agent, written]) => {
+            let (title, labels) = split_title(written.to_str()?)?;
+            Errand::Describe(ending(agent)?, title, labels)
+        }
+        _ => return None,
+    })
+}
+
+fn ending(agent: &OsStr) -> Option<String> {
+    let agent = agent.to_str()?;
+    let plain = agent.bytes().all(|b| b.is_ascii_alphanumeric());
+    let fits = plain && (4..=26).contains(&agent.len());
+    fits.then(|| agent.to_ascii_uppercase())
+}
+
+fn order(mut rest: &[OsString]) -> Option<(Order, &[OsString])> {
+    let (mut profile, mut provider, mut model) = (None, None, None);
+    let (mut manner, mut cap) = (None, None);
+    let text = loop {
+        let (word, after) = first(rest)?;
+        rest = after;
+        if !word.starts_with("--") {
+            break word;
+        }
+        let alone = match word {
+            "--no-cap" => set_once(&mut cap, None),
+            "--ask" => set_once(&mut manner, Manner::Asks),
+            "--read-only" => set_once(&mut manner, Manner::Reads),
+            _ => Err(Error::Usage(COMMAND)),
+        };
+        if alone.is_ok() {
+            continue;
+        }
+        let (value, after) = first(rest)?;
+        rest = after;
+        match word {
+            "--profile" => set_once(&mut profile, clean_name(value)?.to_owned()).ok()?,
+            "--tool" => {
+                let mut known = Provider::ALL.into_iter();
+                let known = known.find(|known| known.name() == value)?;
+                set_once(&mut provider, known).ok()?;
+            }
+            "--model" if is_model(value) => set_once(&mut model, value.to_owned()).ok()?,
+            "--cap" => set_once(&mut cap, Some(u64::from(count(value)?))).ok()?,
+            "--" => break value,
+            _ => return None,
+        }
+    };
+    let text = clean_instruction(text)?.to_owned();
+    let order = Order {
+        text,
+        profile,
+        provider,
+        model,
+        manner,
+        cap,
+    };
+    Some((order, rest))
 }
 
 fn task(word: &str, rest: &[OsString]) -> Option<Task> {
@@ -279,6 +367,7 @@ fn parse_view(raw: &OsStr) -> Result<View, Error> {
         "palette" => Ok(View::Palette),
         "note" => Ok(View::Note),
         "edit" => Ok(View::Edit),
+        "agent" => Ok(View::Agent),
         "search" => Ok(View::Search),
         _ => Err(Error::Usage("view")),
     }
@@ -355,11 +444,13 @@ mod tests {
 
     #[test]
     fn a_command_stands_alone_as_the_first_word() {
+        const TERMINAL: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let terminal = Id::parse(TERMINAL).unwrap();
         for (list, command) in [
             (&["daemon"][..], Command::Daemon),
             (&["status"][..], Command::Status),
             (&["stop"][..], Command::Stop),
-            (&["terminal", "x"][..], Command::Terminal("x".into())),
+            (&["terminal", TERMINAL][..], Command::Terminal(terminal)),
         ] {
             assert_eq!(parse(&args(list)), Ok(Options::Command(command)));
         }
@@ -368,7 +459,115 @@ mod tests {
             &["status", "--demo"][..],
             &["--demo", "status"][..],
             &["Status"][..],
+            &["terminal", "x"][..],
+            &["terminal"][..],
             &["", "a"][..],
+        ] {
+            assert!(matches!(parse(&args(bad)), Err(Error::Usage(_))), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_errand_names_an_agent_or_what_to_do() {
+        let order = |provider, model: Option<&str>, cap| Order {
+            text: "고쳐 줘".to_owned(),
+            provider,
+            model: model.map(str::to_owned),
+            cap,
+            ..Order::default()
+        };
+        let name = || "WDR1C".to_owned();
+        let whole = [
+            "--tool",
+            "agy",
+            "--model",
+            "m-1",
+            "--cap",
+            "9",
+            "고쳐 줘",
+            "a b",
+        ];
+        let chosen = order(Some(Provider::Agy), Some("m-1"), Some(Some(9)));
+        let known = |profile: &str, manner| Order {
+            profile: Some(profile.to_owned()),
+            manner: Some(manner),
+            ..order(None, None, None)
+        };
+        for (list, errand) in [
+            (
+                &["run", "고쳐 줘"][..],
+                Errand::Run(order(None, None, None), ".".into()),
+            ),
+            (
+                &[&["run"][..], &whole].concat(),
+                Errand::Run(chosen, "a b".into()),
+            ),
+            (
+                &["run", "--no-cap", "--", "고쳐 줘"][..],
+                Errand::Run(order(None, None, Some(None)), ".".into()),
+            ),
+            (
+                &["run", "--profile", "--ask", "--ask", "고쳐 줘"][..],
+                Errand::Run(known("--ask", Manner::Asks), ".".into()),
+            ),
+            (
+                &["run", "--read-only", "--profile", "검토", "고쳐 줘"][..],
+                Errand::Run(known("검토", Manner::Reads), ".".into()),
+            ),
+            (&["profiles"][..], Errand::Profiles),
+            (&["agents"][..], Errand::List(".".into())),
+            (
+                &["send", "wdr1c", "--또"][..],
+                Errand::Send(name(), "--또".to_owned()),
+            ),
+            (&["halt", "WDR1C"][..], Errand::Halt(name())),
+            (&["wait", "wdr1c"][..], Errand::Wait(name())),
+            (&["logs", "wdr1c"][..], Errand::Logs(name(), false)),
+            (
+                &["logs", "wdr1c", "--follow"][..],
+                Errand::Logs(name(), true),
+            ),
+            (&["inspect", "wdr1c"][..], Errand::Inspect(name())),
+            (&["archive", "wdr1c"][..], Errand::Shelve(name(), true)),
+            (&["restore", "wdr1c"][..], Errand::Shelve(name(), false)),
+            (
+                &["describe", "wdr1c", " 새 이름 #글"][..],
+                Errand::Describe(name(), "새 이름".to_owned(), vec!["글".to_owned()]),
+            ),
+        ] {
+            let parsed = parse(&args(list));
+            let expected = Options::Command(Command::Agent(errand));
+            assert_eq!(parsed, Ok(expected), "{list:?}");
+        }
+        for bad in [
+            &["run"][..],
+            &["run", " "][..],
+            &["run", "--또"][..],
+            &["run", "--tool", "없음", "일"][..],
+            &["run", "--tool", "command", "일"][..],
+            &["run", "--read-only", "--ask", "일"][..],
+            &["run", "--read-only", "--read-only", "일"][..],
+            &["run", "--profile", "a", "--profile", "b", "일"][..],
+            &["run", "--profile", "a\u{1b}", "일"][..],
+            &["run", "--profile"][..],
+            &["profiles", "."][..],
+            &["run", "--tool", "agy", "--tool", "agy", "일"][..],
+            &["run", "--cap", "0", "일"][..],
+            &["run", "--cap", "9", "--no-cap", "일"][..],
+            &["run", "--model", "a b", "일"][..],
+            &["run", "일", "a", "b"][..],
+            &["send", "wdr1c"][..],
+            &["send", "wdr1c", "\u{1b}"][..],
+            &["halt"][..],
+            &["halt", "r1c"][..],
+            &["halt", "../wdr1c"][..],
+            &["logs", "wdr1c", "--all"][..],
+            &["describe", "wdr1c"][..],
+            &["describe", "wdr1c", " "][..],
+            &["describe", "wdr1c", "이름 #1 #2 #3 #4 #5 #6"][..],
+            &["delete", "wdr1c"][..],
+            &["allow", "wdr1c"][..],
+            &["cap", "wdr1c", "9"][..],
         ] {
             assert!(matches!(parse(&args(bad)), Err(Error::Usage(_))), "{bad:?}");
         }

@@ -295,8 +295,8 @@
 
 - View에 `event(&self, &Main, NativeEvent, by_hand: bool) -> Disposition`, `input(&self, &Main, InputRequest) -> Result<InputReply>`를 더한다. NativeEvent는 키·수정 키·버튼·위치·클릭 수·스크롤 두 축·정밀 여부·접촉 및 관성 단계를 값으로 복사한다. 창이 키 창이 되거나 물러나면 Focus(true)·Focus(false)를 한 번씩 보낸다. 처리 결과는 소비·입력기 해석·상위 전달 중 하나다.
 - `by_hand`는 사람이 장치로 누른 것인지다. 새로 누른 키와 왼쪽 단추의 누름·뗌에서 CGEvent의 출처 프로세스(필드 41)가 0일 때만 참이고, 누르고 있어서 되풀이되는 키(`isARepeat`), 나머지 사건과 CGEvent가 없는 사건은 거짓이다. 다른 프로그램이 만들어 보낸 사건은 어느 길로 보내도 macOS가 보낸 프로세스의 번호를 찍는다. 필드를 0으로 고쳐 보내도 같다(2026-12-24 실측: `CGEventPost` 두 자리, `CGEventPostToPid`, `IOHIDPostEvent`). 접근성 동작은 사건을 만들지 않으므로 여기에 오지 않는다.
-- 키 누름을 `interpretKeyEvents:`에 넘기는 동안 처음 온 `doCommandBySelector:` 하나만 그 누름의 `by_hand`를 `InputRequest::Command { name, by_hand }`에 담는다. 그 뒤의 명령과 키 누름 없이 온 명령은 거짓이다.
-- 메뉴의 단축키는 키 누름으로 오지 않고 `performKeyEquivalent:`로 먼저 온다. 뷰가 이것을 받아 메인 메뉴에 넘기는 동안 처음 실행된 메뉴 명령 하나만 그 누름의 `by_hand`를 받는다. 메뉴가 받지 않으면 거짓을 돌려주어 키 누름으로 이어지게 한다. 메뉴 항목을 마우스로 고른 것은 창의 사건이 아니므로 거짓이다.
+- 키 누름을 `interpretKeyEvents:`에 넘기는 동안 처음 온 `doCommandBySelector:` 하나만 그 누름의 `by_hand`를 `InputRequest::Command { name, by_hand }`에 담는다. 그 뒤의 명령과 키 누름 없이 온 명령은 거짓이다. 그동안 끼어든 메뉴 명령은 거짓이고, 그 누름을 쓰지도 못한다.
+- 메뉴의 단축키는 키 누름으로 오지 않고 `performKeyEquivalent:`로 먼저 온다. 뷰가 이것을 받아 메인 메뉴에 넘기는 동안 처음 실행된 메뉴 명령 하나만 그 누름의 `by_hand`를 받는다. 그동안 온 `doCommandBySelector:`는 거짓이다. 메뉴가 받지 않으면 거짓을 돌려주어 키 누름으로 이어지게 한다. 메뉴 항목을 마우스로 고른 것은 창의 사건이 아니므로 거짓이다.
 - NSTextInputClient의 필수 메서드 11개를 모두 등록한다. InputRequest와 InputReply는 각 셀렉터의 인자와 결과를 열거형으로 나눈다. 글은 NSString 또는 NSAttributedString의 평문만 64 KiB까지, 범위는 Range16, 미지정은 NSNotFound(isize::MAX)로 구별한다. actualRange는 비널일 때만 쓴다. 반환 객체는 호출자의 풀까지 살아 있어야 한다.
 - `Window::to_screen(&self, &Main, Rect) -> Result<Rect>`, `from_screen(&self, &Main, Point) -> Result<Point>`, `sync_input(&self, &Main, discard: bool) -> Result<()>`은 뷰와 화면 사이에 창을 거쳐 변환하고 조합 폐기 또는 좌표 무효화를 요청한다.
 - 선택자 이름은 UTF-8 256바이트까지 복사한다. 요청과 다른 종류의 답, 범위 합 넘침과 비유한 좌표가 든 답은 답 없음으로 처리한다.

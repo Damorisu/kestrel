@@ -1,6 +1,9 @@
+pub(crate) mod agents;
+
 use crate::daemon::now;
 use crate::link::{Caller, Trouble, Wire};
 use crate::{Error, daemon, terminal};
+use agents::Errand;
 use kestrel_base::id::Id;
 use kestrel_proto::{
     Call, Mode, Overview, Project, Refusal, Reply, Source, Space, Stage, Status, Terminal, is_path,
@@ -16,7 +19,8 @@ pub(crate) enum Command {
     Daemon,
     Status,
     Stop,
-    Terminal(OsString),
+    Terminal(Id),
+    Agent(Errand),
     Task(Task),
 }
 
@@ -247,8 +251,13 @@ pub(crate) fn run(command: Command, home: &Path) -> Result<ExitCode, Error> {
         },
         Command::Stop => caller.stop().map_err(trouble)?,
         Command::Terminal(id) => {
-            let _ = terminal::run(home, &id);
+            let _ = terminal::run(home, id);
             return Err(Error::Daemon("cannot start a shell"));
+        }
+        Command::Agent(errand) => {
+            let mut wire = caller.join(Mode::Command).map_err(trouble)?;
+            let code = agents::perform(&mut wire, errand, &mut stdout().lock())?;
+            return Ok(ExitCode::from(code));
         }
         Command::Task(task) => {
             let mut wire = caller.join(Mode::Command).map_err(trouble)?;

@@ -6,6 +6,7 @@ use super::{Palette, SEARCH_TAB, START_TAB, START_TITLE, Shell, regions::Area};
 use super::{context::Goal, flow::Summary};
 use crate::note::{Note, Notes, Pick, Saved, shorten};
 use crate::state;
+use kestrel_edit::Editor;
 use kestrel_ui::{Id, Measure, Rect, Role, Row, Size};
 use kestrel_vault::{Error, local};
 use std::path::Path;
@@ -82,6 +83,11 @@ impl Shell {
         self.note().filter(|note| shown && !note.reading)
     }
 
+    pub(super) fn typing(&self) -> Option<&Editor> {
+        let composer = self.composing().map(|talk| &talk.composer);
+        composer.or_else(|| Some(&self.writing()?.editor))
+    }
+
     pub(super) fn lay(
         &self,
         note: &Note,
@@ -97,19 +103,21 @@ impl Shell {
         if self.is_moving() {
             return Usable::default();
         }
-        let writing = self.writing();
+        let (typing, (agent, busy)) = (self.typing(), self.has_agent());
         Usable {
-            text: self.palette.is_some() || writing.is_some() || self.asking().is_some(),
-            undo: writing.is_some_and(|note| note.editor.can_undo()),
-            redo: writing.is_some_and(|note| note.editor.can_redo()),
+            text: self.palette.is_some() || typing.is_some() || self.asking().is_some(),
+            undo: typing.is_some_and(Editor::can_undo),
+            redo: typing.is_some_and(Editor::can_redo),
             flow: self.flow.is_some(),
             folder: !self.demo,
             vault: self.notes.is_some(),
             note: self.note().is_some(),
-            tab: self.note().is_some() || self.finder().is_some(),
+            tab: self.note().is_some() || self.finder().is_some() || self.talk().is_some(),
             edit: self.note().is_some_and(|note| !note.reading),
             entry: self.chosen().is_some(),
-            name: self.chosen().is_some() || self.chosen_project().is_some(),
+            name: self.agent_to_name().is_some()
+                || self.chosen().is_some()
+                || self.chosen_project().is_some(),
             link: self.projects.is_linked(),
             project: self.projects.current().is_some(),
             space: self.can_open(),
@@ -117,10 +125,21 @@ impl Shell {
             versioned: self.projects.is_versioned(),
             extra: self.extra_space().is_some(),
             archived: !self.projects.archived().is_empty(),
+            talk: self.talk().is_some(),
+            agent,
+            asks: self.setup_here().is_some_and(|setup| !setup.is_plain()),
+            profiles: !self.projects.profiles().is_empty(),
+            busy,
+            shelved: !self.projects.shelved().is_empty(),
+            fresh: self.is_fresh(),
+            ask: self.card.is_some(),
         }
     }
 
     pub(super) fn about(&self) -> Option<Summary> {
+        if let Some(talk) = self.talk() {
+            return Some(self.about_agent(talk));
+        }
         let Some(note) = self.note() else {
             return self.open_flow().map(|view| view.summary.clone());
         };
@@ -144,13 +163,15 @@ impl Shell {
     pub(super) fn vault_rows(&self) -> Vec<Row> {
         let Some(notes) = &self.notes else {
             return vec![
+                header(5, String::new()),
                 header(3, "볼트".to_owned()),
                 header(4, "볼트 없음 (⌘O로 열기)".to_owned()),
             ];
         };
-        let mut rows = vec![header(3, format!("볼트 · {}", notes.name()))];
+        let title = format!("볼트 · {}", notes.name());
+        let mut rows = vec![header(5, String::new()), header(3, title)];
         rows.extend(notes.rows());
-        if rows.len() == 1 {
+        if rows.len() == 2 {
             rows.push(header(4, "노트 없음 (⌘N으로 만들기)".to_owned()));
         }
         rows
@@ -269,6 +290,9 @@ impl Shell {
     }
 
     pub(super) fn drop_tab(&mut self, id: Id) -> kestrel_ui::Result<()> {
+        if !self.tabs.has(id) {
+            return Ok(());
+        }
         self.tabs.close(id)?;
         if self.tabs.selected().is_none() {
             self.tabs.put(START_TAB, START_TITLE)?;
@@ -322,6 +346,8 @@ impl Shell {
                     self.close_tab(SEARCH_TAB, measure)?;
                 } else if let Some(id) = self.note().map(|note| note.id) {
                     self.close_note(id, measure)?;
+                } else if let Some(id) = self.leave_talk() {
+                    self.close_tab(id, measure)?;
                 }
             }
             READ_OR_EDIT => {
@@ -334,13 +360,17 @@ impl Shell {
             }
             UNDO | REDO => {
                 let page = self.page;
-                if let Some(note) = self.note_mut() {
-                    let step = if command == UNDO {
-                        note.editor.undo()
+                let step = |editor: &mut Editor| {
+                    if command == UNDO {
+                        editor.undo()
                     } else {
-                        note.editor.redo()
-                    };
-                    step?;
+                        editor.redo()
+                    }
+                };
+                if let Some(talk) = self.talk_mut() {
+                    step(&mut talk.composer)?;
+                } else if let Some(note) = self.note_mut() {
+                    step(&mut note.editor)?;
                     note.editor.reveal(page, measure)?;
                     note.touch();
                 }
@@ -511,7 +541,8 @@ impl Shell {
             return Ok(());
         }
         self.notice = None;
-        self.tabs = super::first_tabs(false)?;
+        let old = std::mem::replace(&mut self.tabs, super::first_tabs(false)?);
+        self.keep_talks(&old)?;
         self.flow = None;
         self.show_project()?;
         self.finder = None;

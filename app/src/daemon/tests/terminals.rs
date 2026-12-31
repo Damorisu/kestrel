@@ -121,7 +121,7 @@ fn a_command_runs_in_its_folder_and_tells_how_it_ended() {
     assert_eq!(terminals[0].command.as_deref(), Some(shown));
     assert_eq!(terminals[0].stage(), Stage::Opening);
     let home = &place.0;
-    let went = work(home, id.to_string().as_ref(), &shell(&place));
+    let went = work(home, id, &shell(&place));
     assert_eq!(went, Some(PathBuf::from(&folder)));
     let args = fs::read_to_string(Path::new(&folder).join("args")).unwrap();
     assert_eq!(args, format!("-l\n-i\n-c\n{command}\n"));
@@ -131,7 +131,7 @@ fn a_command_runs_in_its_folder_and_tells_how_it_ended() {
     assert_eq!(ended.stage(), Stage::Open);
     assert_eq!(ended.ended.unwrap().code, Some(3));
     assert!(ended.opened <= ended.began.unwrap());
-    let again = work(home, id.to_string().as_ref(), &shell(&place));
+    let again = work(home, id, &shell(&place));
     assert_eq!(again, None);
     let twice = wire.ask(Call::Finish { id, code: 0 });
     assert_eq!(twice, Err(Trouble::Refused(Refusal::Missing)));

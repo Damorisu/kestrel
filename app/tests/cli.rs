@@ -18,7 +18,13 @@ usage: kestrel <command>\n\
 \x20        space [--new] <branch> [folder] | space --pr <number> [folder]\n\
 \x20        space --archive [folder] | space --restore [folder]\n\
 \x20        terminals [folder] | open [folder [command]] | show <number> [folder]\n\
-\x20      kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view shell|palette|note|edit|search] [--theme light|dark]\n";
+\x20        run [--profile <name>] [--tool claude|agy|codex] [--model <name>] [--ask | --read-only]\n\
+\x20            [--cap <tokens> | --no-cap] <text> [folder]\n\
+\x20        profiles\n\
+\x20        agents [folder] | send <agent> <text> | halt <agent> | wait <agent>\n\
+\x20        logs <agent> [--follow] | inspect <agent> | archive <agent> | restore <agent>\n\
+\x20        describe <agent> <title [#label]...>\n\
+\x20      kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view shell|palette|note|edit|search|agent] [--theme light|dark]\n";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct TempDir(PathBuf);

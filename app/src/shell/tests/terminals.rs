@@ -1,3 +1,4 @@
+use super::agents::agent;
 use super::notes::{Folder, vault};
 use super::projects::{Tied, project, tied};
 use super::*;
@@ -34,11 +35,13 @@ fn overview(projects: &[Project], terminals: &[Terminal]) -> Happening {
     Happening::Overview(Overview {
         projects: projects.to_vec(),
         terminals: terminals.to_vec(),
-        ..Overview::default()
+        agents: Vec::new(),
+        checkups: Vec::new(),
+        profiles: Vec::new(),
     })
 }
 
-fn double_click(tied: &mut Tied, area: Area, text: &str) {
+pub(super) fn double_click(tied: &mut Tied, area: Area, text: &str) {
     let at = spot(&tied.shell, area, text);
     for clicks in [1, 2] {
         for kind in [PointerKind::Down, PointerKind::Up] {
@@ -49,6 +52,46 @@ fn double_click(tied: &mut Tied, area: Area, text: &str) {
 
 fn notice(tied: &Tied) -> (Role, String) {
     tied.shell.notice.clone().unwrap()
+}
+
+#[test]
+fn what_shares_a_workspace_stays_together_in_the_flow() {
+    let mut hawk = project("매", Some("main"));
+    let far = Space {
+        id: Key::new().unwrap(),
+        name: "가지".to_owned(),
+        ..hawk.spaces[0].clone()
+    };
+    hawk.spaces.push(far.clone());
+    let run = |space, title| {
+        let mut worker = agent(&hawk, title);
+        (worker.space, worker.past.called) = (space, 1);
+        worker
+    };
+    let agents = vec![run(far.id, "먼 일"), run(hawk.spaces[0].id, "가까운 일")];
+    let terminals = vec![terminal(&hawk, 1, None)];
+    let mut tied = Tied::new(std::slice::from_ref(&hawk));
+    tied.happen([Happening::Overview(Overview {
+        projects: vec![hawk],
+        terminals,
+        agents,
+        checkups: Vec::new(),
+        profiles: Vec::new(),
+    })]);
+    let parts = tied.shell.projects.log().unwrap().parts;
+    let names = parts.iter().map(|part| part.title.as_str());
+    let ordered = [
+        "기본",
+        "가지",
+        "가까운 일",
+        "터미널 1",
+        "먼 일",
+        "셸 1",
+        "셸 2",
+    ];
+    assert_eq!(names.collect::<Vec<_>>(), ordered);
+    let kinds = parts[5..].iter().map(|part| part.kind.as_str());
+    assert_eq!(kinds.collect::<Vec<_>>(), ["가까운 일", "먼 일"]);
 }
 
 #[test]
@@ -141,6 +184,7 @@ fn a_terminal_is_opened_in_the_chosen_space() {
     tied.happen([overview(std::slice::from_ref(&hawk), &[])]);
     assert!(!tied.can(OPEN_TERMINAL) && !tied.can(RUN_COMMAND));
     assert_eq!(tied.sees(Area::TerminalButton), "");
+    assert_eq!(tied.sees(Area::AgentButton), "");
 }
 
 #[test]

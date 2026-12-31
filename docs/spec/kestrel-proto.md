@@ -47,7 +47,7 @@
 | `Keep` | `profile.keep` | name, note?, `Setup`의 멤버 | 없음. 같은 이름이 있으면 바꾼다 | **App만** |
 | `Forget` | `profile.forget` | name | 없음 | **App만** |
 
-- 역할이 할 수 없는 요청은 먼저 `Denied`로 답한다. 데몬은 아직 `agent.*`와 `profile.*`를 받지 않고 `Unknown`으로 답한다.
+- 역할이 할 수 없는 요청은 먼저 `Denied`로 답한다.
 
 - `watch`의 답과 `overview`의 `terminals`는 터미널 목록이다. 각 항목은 id·space·number·opened와, 있으면 command(가린 글)·began·ended·code를 담는다. 닫혔으면 closed가 참이다. 시각은 유닉스 밀리초다. id가 겹치면 목록을 받지 않는다.
 - `Project { id, name, spaces: Vec<Space> }`, `Space { id, name, path, branch: Option<String>, missing: bool, archived: bool }`. 번호는 base의 `Id`다. `branch`가 없거나 `missing`·`archived`가 거짓이면 그 멤버를 쓰지 않는다. 번호가 겹치거나 작업 공간이 없는 프로젝트가 있으면 목록 전체를 받지 않는다.

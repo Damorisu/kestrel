@@ -74,7 +74,10 @@ pub(super) fn project(name: &str, branch: Option<&str>) -> Project {
 pub(super) fn overview(projects: &[Project]) -> Happening {
     Happening::Overview(Overview {
         projects: projects.to_vec(),
-        ..Overview::default()
+        terminals: Vec::new(),
+        agents: Vec::new(),
+        checkups: Vec::new(),
+        profiles: Vec::new(),
     })
 }
 

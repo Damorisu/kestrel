@@ -1,7 +1,7 @@
 use super::{Application, Handler, get, main_thread, object_arg, query, required, set, state};
 use crate::apple::{
     CfString, Id, Main, Owned, Raw,
-    input::{integer, take_press},
+    input::{Route, integer, take_press},
     message::*,
     pool,
     queue::callback,
@@ -162,7 +162,7 @@ fn numbered(this: Id, sender: Raw) -> Option<(Handler, u16)> {
 pub(super) extern "C" fn command(this: Id, _: Id, sender: Raw) {
     callback(|| {
         let main = main_thread();
-        let by_hand = take_press();
+        let by_hand = take_press(Route::Menu);
         if let Some((handler, number)) = numbered(this, sender) {
             handler.command(&main, number, by_hand)
         }

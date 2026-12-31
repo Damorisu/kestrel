@@ -5,9 +5,13 @@ mod launch;
 mod link;
 mod note;
 mod output;
+mod page;
+mod reason;
 mod shell;
 mod state;
+mod talk;
 mod terminal;
+mod turn;
 
 use args::{Options, RenderSpec, Theme, View, WindowSpec};
 use kestrel_macos::{Client, CoreMeasure, Renderer, WindowOptions};
@@ -27,7 +31,13 @@ usage: kestrel <command>\n\
 \x20        space [--new] <branch> [folder] | space --pr <number> [folder]\n\
 \x20        space --archive [folder] | space --restore [folder]\n\
 \x20        terminals [folder] | open [folder [command]] | show <number> [folder]\n\
-\x20      kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view shell|palette|note|edit|search] [--theme light|dark]";
+\x20        run [--profile <name>] [--tool claude|agy|codex] [--model <name>] [--ask | --read-only]\n\
+\x20            [--cap <tokens> | --no-cap] <text> [folder]\n\
+\x20        profiles\n\
+\x20        agents [folder] | send <agent> <text> | halt <agent> | wait <agent>\n\
+\x20        logs <agent> [--follow] | inspect <agent> | archive <agent> | restore <agent>\n\
+\x20        describe <agent> <title [#label]...>\n\
+\x20      kestrel [--version | --help] [--render <file.png> [--size WxH] [--scale 1|2]] [--demo] [--view shell|palette|note|edit|search|agent] [--theme light|dark]";
 const WINDOW_INITIAL_WIDTH: f64 = 1440.0;
 const WINDOW_INITIAL_HEIGHT: f64 = 900.0;
 const WINDOW_MIN_WIDTH: f64 = 960.0;
@@ -41,6 +51,7 @@ pub(crate) enum Error {
     Output(&'static str),
     Daemon(&'static str),
     Refused(Refusal),
+    Unasked,
 }
 
 impl Error {
@@ -61,6 +72,12 @@ impl fmt::Display for Error {
             Self::Output(kind) => write!(f, "output: {kind}"),
             Self::Daemon(kind) => write!(f, "daemon: {kind}"),
             Self::Refused(why) => write!(f, "refused: {why}"),
+            Self::Unasked => {
+                write!(
+                    f,
+                    "refused: a command without approval runs only from the app window"
+                )
+            }
         }
     }
 }

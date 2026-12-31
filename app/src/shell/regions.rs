@@ -1,3 +1,4 @@
+use crate::note::column;
 use kestrel_ui::{Axis, Divider, Id, Node, Rect, Result, Size, Tree, layout};
 
 const TOOLBAR_HEIGHT: f64 = 44.0;
@@ -16,6 +17,21 @@ const FIELD_HEIGHT: f64 = 32.0;
 const SEARCH_WIDTH: f64 = 760.0;
 const OPEN_WIDTH: f64 = 160.0;
 pub(super) const OPEN_HEIGHT: f64 = 32.0;
+const COMPOSER_HEIGHT: f64 = 96.0;
+const FOOT_HEIGHT: f64 = OPEN_HEIGHT + GAP * 2.0;
+const FOOT_BUTTON: f64 = 104.0;
+const CHOICE_WIDTH: f64 = 214.0;
+const MANNER_WIDTH: f64 = 111.0;
+const CAP_WIDTH: f64 = 191.0;
+const STATE_WIDTH: f64 = 96.0;
+const SENDING_WIDTH: f64 = 64.0;
+const TIGHTEST: f64 = 0.8;
+pub(super) const ASK_LINE: f64 = 22.0;
+const ASK_HEAD: f64 = GAP * 1.5 + ASK_LINE * 3.0;
+const ASK_FOOT: f64 = GAP * 2.0 + OPEN_HEIGHT + ASK_LINE;
+const ASK_TEXT: (f64, f64) = (56.0, 320.0);
+const ASK_SHARE: f64 = 0.4;
+const SUMMARY_LEAST: f64 = 124.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Area {
@@ -33,6 +49,7 @@ pub(super) enum Area {
     Sidebar,
     SidebarRows,
     Tree,
+    AgentButton,
     TerminalButton,
     SidebarBar,
     Body,
@@ -41,8 +58,21 @@ pub(super) enum Area {
     OpenButton,
     SearchField,
     Found,
+    Feed,
+    Composer,
+    Choice,
+    Manner,
+    Cap,
+    Foot,
+    Halt,
+    Send,
     ContextBar,
     Context,
+    Ask,
+    AskText,
+    Allow,
+    Refuse,
+    Rest,
     Summary,
     RecordsPane,
     Records,
@@ -60,10 +90,27 @@ impl Area {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Foot {
+    pub(super) choice: bool,
+    pub(super) manner: bool,
+    pub(super) cap: bool,
+    pub(super) halt: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Body {
     Start,
     Page,
     Search,
+    Talk(Foot),
+}
+
+pub(super) struct Shape {
+    pub(super) palette: Option<usize>,
+    pub(super) summary: Option<f64>,
+    pub(super) space: bool,
+    pub(super) ask: Option<f64>,
+    pub(super) body: Body,
 }
 
 pub(super) struct Regions(Vec<(Id, Rect)>);
@@ -186,12 +233,14 @@ fn toolbar() -> Node {
     )
 }
 
-fn window(panes: &Panes, summary: Option<f64>, terminal: bool) -> Node {
+fn window(panes: &Panes, shape: &Shape, height: f64) -> Node {
     let mut middle = Vec::new();
     if panes.shown.0 {
-        let button = fixed(OPEN_HEIGHT, leaf(Area::TerminalButton));
-        let rows = [leaf(Area::Tree)].into_iter();
-        let rows = rows.chain(terminal.then_some(button)).collect();
+        let mut rows = vec![leaf(Area::Tree)];
+        if shape.space {
+            let buttons = [Area::AgentButton, Area::TerminalButton];
+            rows.extend(buttons.map(|button| fixed(OPEN_HEIGHT, leaf(button))));
+        }
         let rows = stack(Area::SidebarRows, Axis::Column, GAP, rows);
         middle.push(fixed(
             panes.sidebar.width(),
@@ -203,12 +252,24 @@ fn window(panes: &Panes, summary: Option<f64>, terminal: bool) -> Node {
     middle.push(stack(Area::Body, Axis::Column, 0.0, body));
     if panes.shown.1 {
         middle.push(fixed(BAR_WIDTH, leaf(Area::ContextBar)));
-        let parts = summary.map_or_else(Vec::new, |height| {
-            vec![
-                fixed(height, leaf(Area::Summary)),
-                padded(Area::RecordsPane, GAP, GAP, leaf(Area::Records)),
-            ]
+        let room = height - TOOLBAR_HEIGHT - STATUS_HEIGHT;
+        let most = (room * ASK_SHARE).floor().clamp(ASK_TEXT.0, ASK_TEXT.1);
+        let ask = shape.ask.map(|text| {
+            let text = text.ceil().clamp(ASK_TEXT.0, most);
+            ASK_HEAD + text + ASK_FOOT
         });
+        let half = ((room - ask.unwrap_or_default()) / 2.0).floor();
+        let ask = ask.map(|height| fixed(height, leaf(Area::Ask)));
+        let mut parts: Vec<_> = ask.into_iter().collect();
+        let (summary, rest) = match (shape.summary, shape.body) {
+            (summary, Body::Talk(_)) | (summary @ None, _) => (summary, leaf(Area::Rest)),
+            (Some(height), _) => (
+                Some(height.min(half.max(SUMMARY_LEAST))),
+                padded(Area::RecordsPane, GAP, GAP, leaf(Area::Records)),
+            ),
+        };
+        parts.extend(summary.map(|height| fixed(height, leaf(Area::Summary))));
+        parts.push(rest);
         let context = stack(Area::Context, Axis::Column, 0.0, parts);
         middle.push(fixed(panes.context.width(), context));
     }
@@ -220,24 +281,93 @@ fn window(panes: &Panes, summary: Option<f64>, terminal: bool) -> Node {
     stack(Area::Window, Axis::Column, 0.0, rows)
 }
 
-pub(super) fn regions(
-    panes: &Panes,
-    palette: Option<usize>,
-    summary: Option<f64>,
-    terminal: bool,
-    body: Body,
-    size: Size,
-) -> Result<Regions> {
+fn talk(page: Rect, shown: Foot) -> Result<Vec<(Id, Rect)>> {
+    let column = column(page)?;
+    let button = FOOT_BUTTON.min(column.w());
+    let send = column.right() - button;
+    let halt = (send - GAP - FOOT_BUTTON).max(column.x());
+    let words = if shown.halt { halt } else { send } - GAP;
+    let buttons = [
+        (Area::Choice, CHOICE_WIDTH, shown.choice),
+        (Area::Manner, MANNER_WIDTH, shown.manner),
+        (Area::Cap, CAP_WIDTH, shown.cap),
+    ];
+    let buttons = buttons.into_iter().filter(|(_, _, shown)| *shown);
+    let wanted: f64 = buttons.clone().map(|(_, width, _)| width + GAP).sum();
+    let mut x = column.x();
+    let state = if shown.choice {
+        SENDING_WIDTH
+    } else {
+        STATE_WIDTH
+    };
+    let beside = words - x - state;
+    let is_tight = beside < wanted * TIGHTEST;
+    let (room, lift) = if is_tight {
+        (column.w() + GAP, OPEN_HEIGHT + GAP)
+    } else {
+        (beside, 0.0)
+    };
+    let foot = (page.bottom() - FOOT_HEIGHT - lift).max(page.y());
+    let composer = (foot - COMPOSER_HEIGHT).max(page.y());
+    let row_at = |y: f64, x: f64, w: f64| {
+        let top = (y + GAP).min(page.bottom());
+        Rect::new(x, top, w.max(0.0), OPEN_HEIGHT.min(page.bottom() - top))
+    };
+    let row = |x: f64, w: f64| row_at(foot + lift, x, w);
+    let whole = |y: f64, h: f64| Rect::new(page.x(), y, page.w(), h);
+    let mut parts = vec![
+        (Area::Feed.id(), whole(page.y(), composer - page.y())?),
+        (Area::Composer.id(), whole(composer, foot - composer)?),
+        (Area::Send.id(), row(send, button)?),
+    ];
+    if shown.halt {
+        parts.push((Area::Halt.id(), row(halt, send - GAP - halt)?));
+    }
+    let share = (room / wanted.max(GAP)).clamp(0.0, 1.0);
+    for (area, width, _) in buttons {
+        let width = ((width + GAP) * share - GAP).floor();
+        parts.push((area.id(), row_at(foot, x, width)?));
+        x += width + GAP;
+    }
+    let x = if is_tight { column.x() } else { x };
+    parts.push((Area::Foot.id(), row(x, words - x)?));
+    Ok(parts)
+}
+
+fn ask(card: Rect) -> Result<[(Id, Rect); 3]> {
+    let (x, w) = (card.x() + GAP * 2.0, (card.w() - GAP * 4.0).max(0.0));
+    let top = (card.y() + ASK_HEAD).min(card.bottom());
+    let end = (card.bottom() - ASK_FOOT).max(top);
+    let row = (end + GAP).min(card.bottom());
+    let half = ((w - GAP) / 2.0).floor().max(0.0);
+    let button = |x: f64| Rect::new(x, row, half, OPEN_HEIGHT.min(card.bottom() - row));
+    Ok([
+        (Area::AskText.id(), Rect::new(x, top, w, end - top)?),
+        (Area::Allow.id(), button(x)?),
+        (Area::Refuse.id(), button(x + half + GAP)?),
+    ])
+}
+
+pub(super) fn regions(panes: &Panes, shape: &Shape, size: Size) -> Result<Regions> {
     let whole = Rect::new(0.0, 0.0, size.w(), size.h())?;
-    let mut regions = layout(&window(panes, summary, terminal), whole)?;
-    let page = regions.iter().find(|(id, _)| *id == Area::Page.id());
-    let page = page.map_or(Rect::ZERO, |(_, page)| *page);
+    let mut regions = layout(&window(panes, shape, size.h()), whole)?;
+    let of = |area: Area| {
+        let found = regions.iter().find(|(id, _)| *id == area.id());
+        found.map_or(Rect::ZERO, |(_, rect)| *rect)
+    };
+    let (page, card, body) = (of(Area::Page), of(Area::Ask), shape.body);
     let middle = |w: f64| (page.x() + (page.w() - w) / 2.0).floor();
     if body == Body::Start {
         let w = OPEN_WIDTH.min(page.w());
         let y = (page.y() + page.h() / 2.0).floor();
         let h = OPEN_HEIGHT.min(page.bottom() - y);
         regions.push((Area::OpenButton.id(), Rect::new(middle(w), y, w, h)?));
+    }
+    if let Body::Talk(foot) = body {
+        regions.extend(talk(page, foot)?);
+    }
+    if card.w() > 0.0 {
+        regions.extend(ask(card)?);
     }
     if body == Body::Search {
         let w = SEARCH_WIDTH.min((page.w() - PALETTE_MARGIN * 2.0).max(0.0));
@@ -248,7 +378,7 @@ pub(super) fn regions(
         regions.push((Area::SearchField.id(), row(top, field)?));
         regions.push((Area::Found.id(), row(list, page.h() - list)?));
     }
-    if let Some(rows) = palette {
+    if let Some(rows) = shape.palette {
         let w = PALETTE_WIDTH.min((size.w() - PALETTE_MARGIN * 2.0).max(0.0));
         let x = ((size.w() - w) / 2.0).floor();
         let top = PALETTE_TOP + GAP;

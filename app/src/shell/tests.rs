@@ -4,13 +4,17 @@ use kestrel_ui::{
 };
 use std::collections::HashSet;
 
+mod agents;
+mod crew;
 mod daily;
 mod find;
 mod notes;
 mod places;
+mod profiles;
 mod projects;
 mod spaces;
 mod speed;
+mod talks;
 mod terminals;
 
 fn size(w: f64, h: f64) -> Size {
@@ -180,7 +184,7 @@ fn tab_visits_each_visible_control_in_order() {
     let regions = areas(&mut shell);
     let mut order = FOCUS_ORDER.to_vec();
     order.retain(|area| regions.shows(*area));
-    assert_eq!(order.len(), FOCUS_ORDER.len() - 4);
+    assert_eq!(order.len(), FOCUS_ORDER.len() - 15);
     let start = order.iter().position(|a| *a == Area::Tree).unwrap() + 1;
     order.rotate_left(start);
     for expected in order {
@@ -300,15 +304,18 @@ fn shortcuts_are_unique_and_unfinished_commands_stay_off() {
         off.map(|b| b.key).collect()
     };
     let nothing_open = [
-        "o", "o", "", "", "t", "s", "", "", "", "w", "z", "z", "a", "c", "x", "v", "", "e", "n",
-        "", "", "t", "r", "",
+        "o", "o", "", "", "s", "", "", "", "w", "z", "z", "a", "c", "x", "v", "", "e", "n", "", "",
+        "t", "", "", "", "\r", ".", "4", "", "", "", "", "", "", "t", "r", "",
     ];
     assert_eq!(off(&shell), nothing_open);
     let mut shell = shell;
     shell.present(View::Edit, &Fixed).unwrap();
     assert_eq!(
         off(&shell),
-        ["o", "o", "", "", "t", "z", "z", "n", "", "", "t", "r", ""]
+        [
+            "o", "o", "", "", "z", "z", "n", "", "", "t", "", "", "", "\r", ".", "4", "", "", "",
+            "", "", "", "t", "r", ""
+        ]
     );
     let empty = Shell::new(false).unwrap();
     assert!(
@@ -391,6 +398,7 @@ fn an_empty_window_has_no_flow_to_open() {
     let mut shell = Shell::new(false).unwrap();
     let before = show(&shell, 1440.0, 900.0);
     assert!(!before.contains("흐름"));
+    assert!(before.contains("노트를 열면 보입니다"));
     let flow = shell.bindings().into_iter().find(|b| b.id == SHOW_FLOW);
     assert!(!flow.unwrap().enabled);
     command(&mut shell, SHOW_FLOW);
