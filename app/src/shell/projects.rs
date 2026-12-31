@@ -59,7 +59,15 @@ pub(super) fn reason(refusal: Refusal) -> &'static str {
         Refusal::Unseen => "저장소나 브랜치, PR이 없거나 볼 권한이 없습니다",
         Refusal::Gitless => "git을 쓸 수 없습니다. 터미널에서 xcode-select --install을 실행하세요",
         Refusal::Failed => "git이 끝내지 못했습니다. 터미널에서 해 보면 이유가 보입니다",
-        Refusal::Unknown | Refusal::Invalid => "데몬이 요청을 받지 않았습니다",
+        Refusal::Uninstalled
+        | Refusal::Armed
+        | Refusal::Unguarded
+        | Refusal::Busy
+        | Refusal::Unstarted
+        | Refusal::Spent
+        | Refusal::Working
+        | Refusal::Unknown
+        | Refusal::Invalid => "데몬이 요청을 받지 않았습니다",
     }
 }
 
@@ -240,6 +248,7 @@ impl Projects {
         let Overview {
             projects,
             terminals,
+            ..
         } = overview;
         let inside = |project: &Project| {
             let spaces = project.spaces.iter().map(|space| space.id);

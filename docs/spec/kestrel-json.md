@@ -10,7 +10,7 @@
   - `from_i64`·`from_u64`, `from_f64(f64) -> Option<Number>`(유한하지 않으면 `None`, 글자는 Rust `{:?}` 표기)
   - `as_i64`·`as_u64`: 정수 문법(`.`·`e`·`E` 없음)이고 범위 안일 때만 `Some`이다.
   - `as_f64`: 표준 라이브러리 `f64` 변환(가장 가까운 값)이고, 무한대가 되면 `None`이다.
-- `Object`: 넣은 순서를 지키는 `(String, Value)` 목록이고 키는 겹치지 않는다. `get`·`get_mut`·`insert`(같은 키면 자리를 지키며 바꾸고 이전 값을 돌려줌)·`remove`·`iter`·`len`.
+- `Object`: 넣은 순서를 지키는 `(String, Value)` 목록이고 키는 겹치지 않는다. `get`·`get_mut`·`insert`(같은 키면 자리를 지키며 바꾸고 이전 값을 돌려줌)·`remove`·`retain`(남길 것만 남기고 순서를 지킴)·`iter`·`len`.
 - `Limits { max_depth, max_bytes }`: 깊이 1~256(기본 64), 크기 1 GiB 이하(기본 16 MiB).
 - `parse(&[u8]) -> Result<Value, Error>`, `parse_with(&[u8], &Limits)`
   - RFC 8259를 엄격히 따른다.

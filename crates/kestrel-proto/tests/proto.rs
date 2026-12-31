@@ -3,10 +3,11 @@
 use kestrel_base::id::Id;
 use kestrel_json::{Value, parse, rpc, to_string};
 use kestrel_proto::*;
+use std::time::{Duration, Instant};
 
 const ID: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Y";
 const OTHER: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Z";
-const CALLS: [&str; 18] = [
+const CALLS: [&str; 41] = [
     r#""hello","params":{"mode":"window"}"#,
     r#""status""#,
     r#""stop""#,
@@ -25,6 +26,29 @@ const CALLS: [&str; 18] = [
     r#""terminal.show","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
     r#""terminal.begin","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
     r#""terminal.finish","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","code":130}"#,
+    r#""agent.check""#,
+    r#""agent.run","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","provider":"claude","text":"첫 줄\n\t- \"둘째\""}"#,
+    r#""agent.run","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","provider":"agy","model":"gemini-4-neon-high","text":"찾아"}"#,
+    r#""agent.run","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","provider":"claude","cap":1,"text":"조금만"}"#,
+    r#""agent.cap","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","cap":18446744073709551615}"#,
+    r#""agent.cap","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""agent.say","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","text":"이어서"}"#,
+    r#""agent.stop","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""agent.archive","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","archived":false}"#,
+    r#""agent.follow","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""agent.settle","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","ask":3,"allowed":true}"#,
+    r#""agent.run","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","provider":"claude","manner":"read","text":"읽어"}"#,
+    r#""agent.run","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","provider":"command","command":"도구 -p \"{지시}\"","text":"해"}"#,
+    r#""agent.manner","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","manner":"read"}"#,
+    r#""agent.manner","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""profile.keep","params":{"name":"훑어보기","note":"고치지 않고 읽기","provider":"claude","model":"opus","manner":"read","cap":200000}"#,
+    r#""profile.keep","params":{"name":"내 도구","provider":"command","command":"/합성/도구 -p"}"#,
+    r#""profile.keep","params":{"name":"그대로","provider":"agy"}"#,
+    r#""profile.forget","params":{"name":"훑어보기"}"#,
+    r#""agent.describe","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","title":"표 고치기","labels":["표","급함"]}"#,
+    r#""agent.describe","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","title":"표"}"#,
+    r#""agent.delete","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""agent.sign_in","params":{"provider":"codex"}"#,
 ];
 
 fn id(text: &str) -> Id {
@@ -88,10 +112,218 @@ fn terminals() -> Vec<Terminal> {
     all.into()
 }
 
+fn ask(id: u64, deed: Deed) -> Ask {
+    Ask {
+        id,
+        at: 1_800_000_000_000,
+        deed,
+        what: "rm -r \"가 나\"\n&& ls".into(),
+        detail: "-앞\n+뒤\u{1b}[0m".into(),
+        cut: id > 1,
+    }
+}
+
+fn trail() -> Vec<Moment> {
+    let acts = [
+        Act::Told("가".repeat(MAX_BRIEF)),
+        Act::Called {
+            call: "a-1".into(),
+            deed: Deed::Run,
+            what: "ls \"가 나\"".into(),
+        },
+        Act::Returned {
+            call: "a-1".into(),
+            text: String::new(),
+            failed: true,
+        },
+        Act::Asked(Ask {
+            detail: String::new(),
+            ..ask(1, Deed::Write)
+        }),
+        Act::Settled {
+            ask: 1,
+            allowed: false,
+            judge: Judge::Time,
+        },
+        Act::Turned {
+            end: End::Stopped,
+            input: 0,
+            output: 0,
+            took: 7,
+        },
+    ];
+    let moments = (1..).zip(acts).map(|(at, act)| Moment { at, act });
+    moments.collect()
+}
+
+fn labels(labels: &[&str]) -> Vec<String> {
+    labels.iter().map(|label| (*label).to_owned()).collect()
+}
+
+fn agents() -> Vec<Agent> {
+    let agent = |condition, asks: Vec<Ask>| Agent {
+        id: Id::new().unwrap(),
+        space: id(OTHER),
+        setup: Setup {
+            model: asks.first().map(|_| "opus".into()),
+            manner: asks.first().map_or(Manner::Asks, |_| Manner::Reads),
+            cap: asks.first().map(|ask| ask.id),
+            ..Setup::usual(Provider::Claude)
+        },
+        title: "첫 지시".into(),
+        labels: asks
+            .first()
+            .map_or_else(Vec::new, |_| labels(&["표", "급함"])),
+        condition,
+        opened: 1,
+        changed: 2,
+        model: asks.first().map(|_| "synthetic-1".into()),
+        tokens: 3,
+        archived: asks.is_empty(),
+        trail: asks.first().map_or_else(Vec::new, |_| trail()),
+        past: Past {
+            told: asks.len() as u64,
+            ..Past::default()
+        },
+        asks,
+    };
+    let deeds = [
+        Deed::Run,
+        Deed::Read,
+        Deed::Search,
+        Deed::Write,
+        Deed::Fetch,
+        Deed::Other,
+    ];
+    let asks = (1..).zip(deeds).map(|(id, deed)| ask(id, deed)).collect();
+    vec![
+        agent(Condition::Working, asks),
+        agent(Condition::Waiting, Vec::new()),
+        agent(Condition::Starting, Vec::new()),
+        agent(Condition::Resting, Vec::new()),
+        agent(Condition::Stopped, Vec::new()),
+        agent(Condition::Failed, Vec::new()),
+    ]
+}
+
+fn timeline() -> Timeline {
+    let call = || "toolu_0-1".to_owned();
+    let settled = |judge| Act::Settled {
+        ask: 4,
+        allowed: judge == Judge::Person,
+        judge,
+    };
+    let turned = |end| Act::Turned {
+        end,
+        input: 1,
+        output: 2,
+        took: 3,
+    };
+    let acts = [
+        Act::Told("시킬 것\n둘째 줄".into()),
+        Act::Said("**답** \u{202E}\u{1b}".into()),
+        Act::Thought(String::new()),
+        Act::Called {
+            call: call(),
+            deed: Deed::Run,
+            what: "make".into(),
+        },
+        Act::Returned {
+            call: call(),
+            text: "됨\n".into(),
+            failed: true,
+        },
+        Act::Changed {
+            call: call(),
+            path: "/a b".into(),
+            added: 4,
+            removed: 5,
+            patch: "@@ -1,1 +1,1 @@\n-a\n+b".into(),
+        },
+        Act::Asked(ask(2, Deed::Write)),
+        settled(Judge::Person),
+        settled(Judge::Time),
+        settled(Judge::Rule),
+        settled(Judge::End),
+        turned(End::Done),
+        turned(End::Stopped),
+        turned(End::Failed),
+        Act::Trouble("끊김".into()),
+    ];
+    Timeline {
+        first: 12,
+        moments: (1..)
+            .zip(acts)
+            .map(|(at, act)| Moment { at, act })
+            .collect(),
+    }
+}
+
+fn checkups() -> Vec<Checkup> {
+    let model = |id: &str, name: &str| Model {
+        id: id.into(),
+        name: name.into(),
+    };
+    vec![
+        Checkup {
+            provider: Provider::Claude,
+            path: Some("/합성/claude".into()),
+            version: Some("2.1.0".into()),
+            models: vec![model("opus", "가장 큰 것"), model("a/b:c[1m]", "길게")],
+            trouble: None,
+            signed_out: false,
+        },
+        Checkup {
+            provider: Provider::Agy,
+            path: None,
+            version: None,
+            models: Vec::new(),
+            trouble: Some("설치되어 있지 않습니다".into()),
+            signed_out: false,
+        },
+        Checkup {
+            provider: Provider::Codex,
+            path: Some("/합성/codex".into()),
+            version: Some("0.177.4".into()),
+            models: Vec::new(),
+            trouble: None,
+            signed_out: true,
+        },
+    ]
+}
+
+fn plain(command: &str) -> Setup {
+    Setup {
+        command: Some(command.into()),
+        ..Setup::usual(Provider::Plain)
+    }
+}
+
+fn profiles() -> Vec<Profile> {
+    let profile = |name: &str, note: &str, setup: Setup| Profile {
+        name: name.into(),
+        note: note.into(),
+        setup,
+    };
+    let reads = Setup {
+        model: Some("opus".into()),
+        manner: Manner::Reads,
+        cap: Some(200_000),
+        ..Setup::usual(Provider::Claude)
+    };
+    vec![
+        profile("훑어보기", "고치지 않고 읽기", reads),
+        profile("내 도구", "", plain("/합성/도구 -p")),
+    ]
+}
+
 fn overview() -> Overview {
     Overview {
         projects: projects(),
         terminals: terminals(),
+        agents: agents(),
+        checkups: checkups(),
+        profiles: profiles(),
     }
 }
 
@@ -108,7 +340,7 @@ fn every_request_survives_the_wire() {
     let mut names: Vec<_> = calls.iter().map(Call::method).collect();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), CALLS.len() - 2);
+    assert_eq!(names.len(), CALLS.len() - 11);
     for call in calls {
         let line = request(key(3), &call);
         assert!(line.ends_with('\n') && line.lines().count() == 1);
@@ -141,6 +373,9 @@ fn every_result_survives_the_wire() {
     let clone = read_call(CALLS[8]).unwrap();
     let make = read_call(CALLS[12]).unwrap();
     let archive = read_call(CALLS[13]).unwrap();
+    let agents = [19, 22, 24, 26, 27, 28, 31, 33, 36].map(|n| read_call(CALLS[n]).unwrap());
+    let [run, cap, say, shelve, follow, settle, manner, keep, forget] = agents;
+    let [describe, erase, enter] = [37, 39, 40].map(|n| read_call(CALLS[n]).unwrap());
     let many = (0..MAX_BRANCHES).map(|n| format!("feat/{n}")).collect();
     for (call, reply) in [
         (&branches, Reply::Branches(Vec::new())),
@@ -161,6 +396,21 @@ fn every_result_survives_the_wire() {
         (&add, Reply::Added(id(ID))),
         (&Call::Stop, Reply::Done),
         (&Call::Look, Reply::Done),
+        (&Call::Check, Reply::Done),
+        (&enter, Reply::Done),
+        (&run, Reply::Added(id(OTHER))),
+        (&say, Reply::Done),
+        (&Call::Halt { id: id(ID) }, Reply::Done),
+        (&cap, Reply::Done),
+        (&shelve, Reply::Done),
+        (&settle, Reply::Done),
+        (&manner, Reply::Done),
+        (&keep, Reply::Done),
+        (&forget, Reply::Done),
+        (&describe, Reply::Done),
+        (&erase, Reply::Done),
+        (&follow, Reply::Timeline(timeline())),
+        (&follow, Reply::Timeline(Timeline::default())),
     ] {
         let line = answer(Some(key(9)), &Ok(reply.clone()));
         let Some(Incoming::Answer(back, value)) = read_incoming(line.as_bytes()) else {
@@ -193,6 +443,12 @@ fn every_refusal_and_notice_survives_the_wire() {
         Refusal::Unseen,
         Refusal::Gitless,
         Refusal::Failed,
+        Refusal::Uninstalled,
+        Refusal::Busy,
+        Refusal::Unstarted,
+        Refusal::Armed,
+        Refusal::Unguarded,
+        Refusal::Spent,
         Refusal::Unknown,
         Refusal::Invalid,
     ] {
@@ -206,8 +462,12 @@ fn every_refusal_and_notice_survives_the_wire() {
     assert!(told.iter().all(|text| !text.is_empty()));
     told.sort_unstable();
     told.dedup();
-    assert_eq!(told.len(), 20);
-    for news in [News::Overview(overview()), News::Stopping] {
+    assert_eq!(told.len(), 26);
+    for news in [
+        News::Overview(overview()),
+        News::Moments(id(ID), timeline()),
+        News::Stopping,
+    ] {
         let read = read_incoming(notice(&news).as_bytes());
         assert_eq!(read, Some(Incoming::News(news)));
     }
@@ -229,6 +489,7 @@ fn wrong_members_are_refused_and_extra_ones_ignored() {
     let run = |command: &str| {
         format!(r#""terminal.open","params":{{"space":"{ID}","command":{command}}}"#)
     };
+    let cap = |cap: &str| format!(r#""agent.cap","params":{{"id":"{ID}","cap":{cap}}}"#);
     let finish = |code: &str| format!(r#""terminal.finish","params":{{"id":"{ID}"{code}}}"#);
     let make = |rest: &str| format!(r#""space.make","params":{{"project":"{ID}"{rest}}}"#);
     let archive = |rest: &str| format!(r#""space.archive","params":{{"id":"{ID}"{rest}}}"#);
@@ -236,6 +497,8 @@ fn wrong_members_are_refused_and_extra_ones_ignored() {
         format!(r#""project.clone","params":{{"repository":"{repository}","path":"/a"}}"#)
     };
     for rest in [
+        r#""agent.sign_in","params":{}"#,
+        r#""agent.sign_in","params":{"provider":"다른 것"}"#,
         r#""terminal.open","params":{}"#,
         r#""terminal.show","params":{"id":"a"}"#,
         &run("1"),
@@ -245,6 +508,12 @@ fn wrong_members_are_refused_and_extra_ones_ignored() {
         &run(r#""a\u001bb""#),
         &run("\"a\u{202e}b\""),
         &run(&format!("\"{}\"", "a".repeat(MAX_COMMAND + 1))),
+        &cap("0"),
+        &cap("-1"),
+        &cap("1.5"),
+        &cap("null"),
+        &cap("\"1\""),
+        &cap("18446744073709551616"),
         &finish(""),
         &finish(r#","code":256"#),
         &finish(r#","code":-1"#),
@@ -309,9 +578,22 @@ fn wrong_members_are_refused_and_extra_ones_ignored() {
 }
 
 #[test]
-fn a_tool_may_only_say_hello_and_ask_for_the_status() {
+fn only_the_window_settles_and_a_tool_only_looks() {
     for call in CALLS.map(|rest| read_call(rest).unwrap()) {
-        assert!(call.allows(Role::App) && call.allows(Role::Client));
+        assert!(call.allows(Role::App));
+        let decides = matches!(
+            call.method(),
+            "agent.settle"
+                | "agent.cap"
+                | "agent.manner"
+                | "agent.delete"
+                | "agent.sign_in"
+                | "profile.keep"
+                | "profile.forget"
+        );
+        let unasked = matches!(&call, Call::Run { setup, .. } if setup.is_plain());
+        let window = decides || unasked;
+        assert_eq!(call.allows(Role::Client), !window, "{}", call.method());
         let open = matches!(call.method(), "hello" | "status");
         assert_eq!(call.allows(Role::Tool), open, "{}", call.method());
     }
@@ -479,6 +761,300 @@ fn terminals_that_break_a_limit_are_refused() {
 }
 
 #[test]
+fn an_instruction_is_plain_text_of_a_bounded_length() {
+    let longest = "가".repeat(MAX_INSTRUCTION / 3);
+    for (text, clean) in [
+        ("  시켜라\n\n\t- 하나 ", Some("시켜라\n\n\t- 하나")),
+        (&longest, Some(longest.as_str())),
+        (&format!("{longest}가"), None),
+        (" \n ", None),
+        ("a\u{1b}[2J", None),
+        ("a\r\nb", None),
+        ("a \u{202E} b", None),
+    ] {
+        assert_eq!(clean_instruction(text), clean, "{text:?}");
+    }
+    let say = |text: &str| Call::Say {
+        id: id(ID),
+        text: text.to_owned(),
+    };
+    let quotes = say(&"\"".repeat(MAX_INSTRUCTION));
+    let line = request(key(i64::MIN), &quotes);
+    assert!(line.len() <= MAX_REQUEST);
+    assert_eq!(
+        read_request(line.as_bytes()),
+        Some((key(i64::MIN), Ok(quotes)))
+    );
+    for text in ["", " a", "a\u{7}", &format!("{longest}가")] {
+        let line = request(key(1), &say(text));
+        let read = read_request(line.as_bytes());
+        assert_eq!(read, Some((key(1), Err(Refusal::Invalid))), "{text:?}");
+    }
+}
+
+fn change(text: &str, from: &str, to: &str) -> String {
+    assert!(text.contains(from), "{from}");
+    text.replacen(from, to, 1)
+}
+
+#[test]
+fn agents_and_moments_that_break_a_limit_are_refused() {
+    let one = &agents()[0];
+    let saved = to_string(&one.encode()).unwrap();
+    let read = |text: &str| Agent::decode(&parse(text.as_bytes()).unwrap());
+    assert_eq!(read(&saved).as_ref(), Some(one));
+    let long = "a".repeat(101);
+    for (from, to) in [
+        ("\"claude\"", "\"gpt\""),
+        ("\"working\"", "\"busy\""),
+        ("\"첫 지시\"", "\"\""),
+        ("\"첫 지시\"", "\"a\\nb\""),
+        ("\"첫 지시\"", &format!("\"{long}\"")),
+        ("\"synthetic-1\"", "\"a\\u202eb\""),
+        ("\"tokens\":3", "\"tokens\":-3"),
+        ("\"deed\":\"run\"", "\"deed\":\"\""),
+        ("\"asks\":[", "\"asks\":[1,"),
+        ("[\"표\",\"급함\"]", "\"표\""),
+        ("[\"표\",\"급함\"]", "[\"표\",3]"),
+        ("[\"표\",\"급함\"]", "[\"표\",\"표\"]"),
+        ("[\"표\",\"급함\"]", "[\"\"]"),
+        ("[\"표\",\"급함\"]", "[\"#표\"]"),
+        ("[\"표\",\"급함\"]", "[\"표 급함\"]"),
+        ("[\"표\",\"급함\"]", "[\"표\\u202e\"]"),
+        ("[\"표\",\"급함\"]", "[\"123456789012345678901\"]"),
+        ("[\"표\",\"급함\"]", "[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]"),
+    ] {
+        assert_eq!(read(&change(&saved, from, to)), None, "{to}");
+    }
+    for (what, detail, fits) in [
+        (MAX_ASKED, 0, true),
+        (0, MAX_ASKED, true),
+        (1, MAX_ASKED - 1, true),
+        (1, MAX_ASKED, false),
+        (MAX_ASKED + 1, 0, false),
+    ] {
+        let asks = vec![Ask {
+            what: "a".repeat(what),
+            detail: "b".repeat(detail),
+            ..ask(1, Deed::Run)
+        }];
+        let agent = Agent {
+            asks,
+            ..one.clone()
+        };
+        let saved = to_string(&agent.encode()).unwrap();
+        assert_eq!(read(&saved).is_some(), fits, "{what} {detail}");
+    }
+    let sent = |agents: Vec<Agent>| {
+        let news = News::Overview(Overview {
+            agents,
+            ..Overview::default()
+        });
+        read_incoming(notice(&news).as_bytes()) == Some(Incoming::News(news))
+    };
+    let with = |count: u64| Agent {
+        id: Id::new().unwrap(),
+        asks: (0..count).map(|id| ask(id, Deed::Run)).collect(),
+        ..one.clone()
+    };
+    assert!(sent(vec![with(6), with(6)]));
+    assert!(!sent(vec![with(6), with(7)]));
+    assert!(!sent(vec![one.clone(), one.clone()]));
+    let two = |id| Agent {
+        asks: vec![ask(id, Deed::Run), ask(1, Deed::Read)],
+        ..one.clone()
+    };
+    assert!(sent(vec![two(2)]) && !sent(vec![two(1)]));
+    assert!(sent((0..MAX_AGENTS).map(|_| with(0)).collect()));
+    assert!(!sent((0..=MAX_AGENTS).map(|_| with(0)).collect()));
+    let read = |text: &str| Moment::decode(&parse(text.as_bytes()).unwrap());
+    let said = |bytes: usize| format!(r#"{{"at":1,"act":"said","text":"{}"}}"#, "a".repeat(bytes));
+    assert!(read(&said(MAX_WRITING)).is_some());
+    let call = "b".repeat(101);
+    for text in [
+        &said(MAX_WRITING + 1),
+        r#"{"at":1,"act":"sung","text":"a"}"#,
+        r#"{"act":"said","text":"a"}"#,
+        r#"{"at":1,"act":"called","call":"a b","deed":"run","what":""}"#,
+        r#"{"at":1,"act":"called","call":"","deed":"run","what":""}"#,
+        &format!(r#"{{"at":1,"act":"called","call":"{call}","deed":"run","what":""}}"#),
+        r#"{"at":1,"act":"returned","call":"a","text":""}"#,
+        r#"{"at":1,"act":"settled","ask":1,"judge":"person"}"#,
+        r#"{"at":1,"act":"settled","ask":1,"allowed":1,"judge":"person"}"#,
+        r#"{"at":1,"act":"settled","ask":1,"allowed":true,"judge":"agent"}"#,
+        r#"{"at":1,"act":"turned","end":"done","input":1,"output":2}"#,
+    ] {
+        assert_eq!(read(text), None, "{text}");
+    }
+    let many = |count: usize| {
+        let moments = vec![timeline().moments[0].clone(); count];
+        let news = News::Moments(id(ID), Timeline { first: 0, moments });
+        read_incoming(notice(&news).as_bytes()).is_some()
+    };
+    assert!(many(MAX_MOMENTS) && !many(MAX_MOMENTS + 1));
+}
+
+#[test]
+fn a_setup_carries_a_command_only_when_it_is_a_plain_one() {
+    let run = |rest: &str| {
+        let head = format!(r#""agent.run","params":{{"space":"{ID}","text":"해""#);
+        read_call(&format!("{head}{rest}}}"))
+    };
+    let long = format!(r#","provider":"command","command":"{}""#, "a".repeat(1_001));
+    for wrong in [
+        "",
+        r#","provider":"gemini""#,
+        r#","provider":"claude","command":"ls""#,
+        r#","provider":"command""#,
+        r#","provider":"command","command":" ""#,
+        r#","provider":"command","command":"a\nb""#,
+        r#","provider":"command","command":"ls","model":"opus""#,
+        r#","provider":"command","command":"ls","manner":"read""#,
+        r#","provider":"command","command":"ls","cap":9"#,
+        r#","provider":"claude","manner":"write""#,
+        r#","provider":"claude","manner":1"#,
+        &long,
+    ] {
+        assert_eq!(run(wrong), Err(Refusal::Invalid), "{wrong}");
+    }
+    let read = run(r#","provider":"command","command":" ls -a ""#);
+    let Ok(Call::Run { setup, .. }) = read else {
+        panic!("{read:?}");
+    };
+    assert_eq!(setup, plain("ls -a"));
+}
+
+#[test]
+fn a_profile_has_a_name_of_its_own_and_a_short_note() {
+    let whole = profiles();
+    assert_eq!(decode_profiles(&encode_profiles(&whole)), Some(whole));
+    let one = profiles()[0].clone();
+    let named = |count: usize| {
+        let all = (0..count).map(|n| Profile {
+            name: format!("프로필 {n}"),
+            ..one.clone()
+        });
+        decode_profiles(&encode_profiles(&all.collect::<Vec<_>>())).is_some()
+    };
+    assert!(named(MAX_PROFILES) && !named(MAX_PROFILES + 1));
+    assert_eq!(
+        decode_profiles(&encode_profiles(&[one.clone(), one.clone()])),
+        None
+    );
+    let noted = |note: String| {
+        let profile = Profile {
+            note,
+            ..one.clone()
+        };
+        decode_profiles(&encode_profiles(&[profile])).is_some()
+    };
+    assert!(noted(String::new()) && noted("가".repeat(MAX_NOTE)));
+    assert!(!noted("가".repeat(MAX_NOTE + 1)));
+    assert!(!noted("한 줄\n두 줄".into()));
+    for (note, clean) in [(" 메모 ", Some("메모")), ("  ", Some("")), ("a\tb", None)] {
+        assert_eq!(clean_note(note), clean);
+    }
+    let saved = to_string(&encode_profiles(&[one])).unwrap();
+    let read = |text: &str| decode_profiles(&parse(text.as_bytes()).unwrap());
+    assert!(read(&saved).is_some());
+    for (from, to) in [
+        (r#""name":"훑어보기""#, r#""name":" ""#),
+        (r#""note":"고치지 않고 읽기""#, r#""note":1"#),
+        (r#""provider":"claude""#, r#""provider":"command""#),
+        (r#""cap":200000"#, r#""cap":0"#),
+    ] {
+        assert_eq!(read(&change(&saved, from, to)), None, "{to}");
+    }
+}
+
+#[test]
+fn an_agent_carries_what_was_exchanged_last_and_counts_the_rest() {
+    let mut agent = agents()[1].clone();
+    (agent.trail, agent.past) = (Vec::new(), Past::default());
+    let half = MAX_TRAIL / 2;
+    let told = |at: usize| Moment {
+        at: at as u64,
+        act: Act::Told(format!("지시 {at}")),
+    };
+    let ran = |at: usize| Moment {
+        at: at as u64,
+        act: Act::Called {
+            call: format!("c{at}"),
+            deed: Deed::Run,
+            what: "ls".into(),
+        },
+    };
+    agent.trace(told(0));
+    for at in 1..=half + 5 {
+        agent.trace(ran(at));
+    }
+    assert_eq!(agent.trail.first(), Some(&told(0)));
+    assert_eq!(agent.trail.get(1), Some(&ran(6)));
+    assert_eq!((agent.trail.len(), agent.past.called), (half + 1, 5));
+    for at in 1..=half {
+        agent.trace(told(at));
+    }
+    assert_eq!((agent.trail.len(), agent.past.told), (MAX_TRAIL, 1));
+    let read = |agent: &Agent| Agent::decode(&agent.encode());
+    assert_eq!(read(&agent), Some(agent.clone()));
+    let kept = agent.clone();
+    agent.fold();
+    let past = Past {
+        told: half as u64 + 1,
+        called: half as u64 + 5,
+        ..Past::default()
+    };
+    assert_eq!((agent.trail.len(), agent.past), (0, past));
+    assert_eq!(read(&agent), Some(agent));
+    let with = |act: Act| Agent {
+        trail: vec![Moment { at: 1, act }],
+        ..kept.clone()
+    };
+    let long = "가".repeat(MAX_BRIEF + 1);
+    let too_many = Agent {
+        trail: vec![told(0); MAX_TRAIL + 1],
+        ..kept.clone()
+    };
+    for refused in [
+        too_many,
+        Agent {
+            trail: vec![ran(0); half + 1],
+            ..kept.clone()
+        },
+        Agent {
+            trail: vec![told(0); half + 1],
+            ..kept.clone()
+        },
+        with(Act::Told(long.clone())),
+        with(Act::Asked(ask(1, Deed::Run))),
+        with(Act::Asked(Ask {
+            what: long.clone(),
+            detail: String::new(),
+            ..ask(1, Deed::Run)
+        })),
+        with(Act::Returned {
+            call: "a".into(),
+            text: long,
+            failed: false,
+        }),
+        with(Act::Said("말".into())),
+    ] {
+        assert_eq!(read(&refused), None, "{:?}", refused.trail.first());
+    }
+    let saved = to_string(&kept.encode()).unwrap();
+    for (whole, spoiled) in [
+        (r#""told":1"#, r#""told":"1""#),
+        (r#""told":1"#, r#""tald":1"#),
+        (r#""past":{"#, r#""past":1,"passed":{"#),
+    ] {
+        let spoiled = saved.replace(whole, spoiled);
+        assert_ne!(spoiled, saved);
+        let value = parse(spoiled.as_bytes()).unwrap();
+        assert_eq!(Agent::decode(&value), None, "{spoiled}");
+    }
+}
+
+#[test]
 fn the_longest_list_fits_in_one_line() {
     let space = || Space {
         id: Id::new().unwrap(),
@@ -504,9 +1080,74 @@ fn the_longest_list_fits_in_one_line() {
         id: Id::new().unwrap(),
         ..last.clone()
     };
+    let half = "\u{1}".repeat(MAX_ASKED / 2);
+    let asks = (0..MAX_ASKS as u64).map(|id| Ask {
+        what: half.clone(),
+        detail: half.clone(),
+        ..ask(id, Deed::Search)
+    });
+    let mut asks = Some(asks.collect());
+    let longest = plain(&"\"".repeat(MAX_COMMAND));
+    let agent = |_| Agent {
+        id: Id::new().unwrap(),
+        title: "\u{1f600}".repeat(100),
+        setup: longest.clone(),
+        model: Some("\"".repeat(100)),
+        tokens: u64::MAX,
+        asks: asks.take().unwrap_or_default(),
+        trail: (0..MAX_TRAIL)
+            .map(|i| Moment {
+                at: u64::MAX,
+                act: if i < MAX_TRAIL / 2 {
+                    Act::Returned {
+                        call: "a".repeat(100),
+                        text: "\u{1}".repeat(MAX_BRIEF),
+                        failed: true,
+                    }
+                } else {
+                    Act::Asked(Ask {
+                        what: "\u{1}".repeat(MAX_BRIEF),
+                        detail: String::new(),
+                        ..ask(u64::MAX, Deed::Search)
+                    })
+                },
+            })
+            .collect(),
+        past: Past {
+            told: u64::MAX,
+            turned: u64::MAX,
+            asked: u64::MAX,
+            settled: u64::MAX,
+            called: u64::MAX,
+            returned: u64::MAX,
+        },
+        ..agents()[1].clone()
+    };
+    let checkup = |provider| Checkup {
+        provider,
+        path: Some(format!("/{}", "\"".repeat(1_023))),
+        version: Some("\"".repeat(100)),
+        models: (0..MAX_MODELS)
+            .map(|n| Model {
+                id: format!("{n:/>100}"),
+                name: "\"".repeat(100),
+            })
+            .collect(),
+        trouble: Some("\"".repeat(100)),
+        signed_out: true,
+    };
     let news = News::Overview(Overview {
         projects: (0..MAX_PROJECTS).map(|_| project()).collect(),
         terminals: (0..MAX_TERMINALS).map(fresh).collect(),
+        agents: (0..MAX_AGENTS).map(agent).collect(),
+        checkups: Provider::ALL.map(checkup).to_vec(),
+        profiles: (0..MAX_PROFILES)
+            .map(|n| Profile {
+                name: format!("{n:\">100}"),
+                note: "\"".repeat(MAX_NOTE),
+                setup: longest.clone(),
+            })
+            .collect(),
     });
     let line = notice(&news);
     assert!(line.len() <= MAX_REPLY, "{}", line.len());
@@ -520,13 +1161,24 @@ fn the_longest_list_fits_in_one_line() {
 #[test]
 #[ignore]
 fn fuzz_messages() {
+    let crew = Overview {
+        agents: agents(),
+        ..Overview::default()
+    };
+    let rest = Overview {
+        agents: Vec::new(),
+        ..overview()
+    };
     let samples: Vec<String> = CALLS
         .iter()
         .map(|rest| format!(r#"{{"jsonrpc":"2.0","id":7,"method":{rest}}}"#))
         .chain([
-            answer(Some(key(1)), &Ok(Reply::Overview(overview()))),
+            answer(Some(key(1)), &Ok(Reply::Overview(crew.clone()))),
             answer(None, &Err(Refusal::Taken(id(ID)))),
-            notice(&News::Overview(overview())),
+            notice(&News::Overview(crew)),
+            notice(&News::Overview(rest)),
+            answer(Some(key(1)), &Ok(Reply::Timeline(timeline()))),
+            notice(&News::Moments(id(ID), timeline())),
         ])
         .collect();
     let seeds: Vec<_> = samples.iter().map(|line| line.trim().as_bytes()).collect();
@@ -568,6 +1220,11 @@ fn fuzz_messages() {
         {
             assert_eq!(decode_terminals(&encode_terminals(&list)), Some(list));
         }
+        if let Ok(value) = parse(bytes)
+            && let Some(list) = decode_profiles(&value)
+        {
+            assert_eq!(decode_profiles(&encode_profiles(&list)), Some(list));
+        }
         Ok(())
     })
     .unwrap();
@@ -585,4 +1242,82 @@ fn a_saved_list_carries_only_what_was_set() {
         r#"{{"id":"{ID}","name":"첫 프로젝트","spaces":[{{"id":"{OTHER}","name":"기본","path":"/작업/a \"b\""}}]}}"#
     );
     assert_eq!(to_string(&saved[0]).unwrap(), expected);
+}
+
+#[test]
+fn a_title_and_its_labels_are_written_on_one_line() {
+    for (written, title, tags) in [
+        ("표 고치기", "표 고치기", &[][..]),
+        ("  표 고치기 #급함  #표 ", "표 고치기", &["급함", "표"]),
+        ("표 #1 고치기", "표 #1 고치기", &[]),
+        ("표 #", "표 #", &[]),
+        ("표 # #급함", "표 #", &["급함"]),
+        ("#급함", "#급함", &[]),
+        ("#급함 #표", "#급함", &["표"]),
+        ("표 #급함 #표 #급함", "표", &["표", "급함"]),
+        ("표 #12345678901234567890", "표", &["12345678901234567890"]),
+        ("표 #1 #2 #3 #4 #5", "표", &["1", "2", "3", "4", "5"]),
+    ] {
+        let split = split_title(written).unwrap();
+        assert_eq!(split, (title.to_owned(), labels(tags)), "{written}");
+        let joined = join_title(&split.0, &split.1);
+        assert_eq!(split_title(&joined), Some(split), "{joined}");
+    }
+    let long = "가".repeat(101);
+    for written in [
+        "",
+        "  ",
+        &long,
+        "표\n고치기",
+        "표 #급\u{202e}함",
+        "표 #a#b",
+        "표 #123456789012345678901",
+        "표 #1 #2 #3 #4 #5 #6",
+    ] {
+        assert_eq!(split_title(written), None, "{written}");
+    }
+    let many: String = (0..200_000).map(|n| format!(" #{n}")).collect();
+    let start = Instant::now();
+    assert_eq!(split_title(&format!("표{many}")), None);
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn a_new_name_is_taken_only_as_it_will_be_shown() {
+    let describe = CALLS[37];
+    for (from, to) in [
+        ("\"표 고치기\"", "\"\""),
+        ("\"표 고치기\"", "\" 표\""),
+        ("\"표 고치기\"", "\"표\\n\""),
+        ("\"표 고치기\"", "3"),
+        ("\"title\":\"표 고치기\",", ""),
+        ("\"급함\"", "\"급 함\""),
+        ("\"급함\"", "null"),
+        ("[\"표\",\"급함\"]", "null"),
+    ] {
+        let changed = change(describe, from, to);
+        assert_eq!(read_call(&changed), Err(Refusal::Invalid), "{changed}");
+    }
+}
+
+#[test]
+fn moments_must_fit_one_reply() {
+    let moment = Moment {
+        at: 1,
+        act: Act::Said("a".repeat(MAX_WRITING)),
+    };
+    for n in [MAX_REPLY / MAX_WRITING - 1, MAX_REPLY / MAX_WRITING] {
+        let news = News::Moments(
+            id(ID),
+            Timeline {
+                first: 0,
+                moments: vec![moment.clone(); n],
+            },
+        );
+        let line = notice(&news);
+        assert_eq!(
+            read_incoming(line.as_bytes()).is_some(),
+            n < MAX_REPLY / MAX_WRITING
+        );
+    }
 }

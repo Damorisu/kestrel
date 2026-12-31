@@ -34,6 +34,7 @@ fn overview(projects: &[Project], terminals: &[Terminal]) -> Happening {
     Happening::Overview(Overview {
         projects: projects.to_vec(),
         terminals: terminals.to_vec(),
+        ..Overview::default()
     })
 }
 

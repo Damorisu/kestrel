@@ -1,4 +1,4 @@
-use crate::{Call, News, Overview, Read, Refusal, Reply};
+use crate::{Call, News, Overview, Read, Refusal, Reply, Timeline, object, read_id, text};
 use kestrel_json::{
     Limits, Value, parse_with,
     rpc::{self, Id, Message},
@@ -6,7 +6,7 @@ use kestrel_json::{
 };
 
 pub const MAX_REQUEST: usize = 64 << 10;
-pub const MAX_REPLY: usize = 4 << 20;
+pub const MAX_REPLY: usize = 16 << 20;
 const MAX_DEPTH: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +62,11 @@ pub fn answer(id: Option<Id>, result: &Read<Reply>) -> String {
 pub fn notice(news: &News) -> String {
     let (method, params) = match news {
         News::Overview(overview) => ("overview", Some(overview.encode())),
+        News::Moments(id, timeline) => {
+            let [first, moments] = timeline.encode();
+            let id = ("id", text(id.to_string()));
+            ("moments", Some(object([id, first, moments])))
+        }
         News::Stopping => ("stopping", None),
     };
     write(&Message::Notification {
@@ -78,6 +83,11 @@ pub fn read_incoming(line: &[u8]) -> Option<Incoming> {
         Message::Notification { method, params } => Incoming::News(match method.as_str() {
             "stopping" => News::Stopping,
             "overview" => News::Overview(Overview::decode(&params?).ok()?),
+            "moments" => {
+                let params = params?;
+                let id = read_id(&params, "id").ok()?;
+                News::Moments(id, Timeline::decode(&params).ok()?)
+            }
             _ => return None,
         }),
     })

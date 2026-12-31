@@ -1,0 +1,189 @@
+use crate::project::{is_plain, read_name};
+use crate::terminal::read_command;
+use crate::{Read, Refusal, number, read_number, read_text, read_word, text, word};
+use kestrel_json::{Object, Value};
+use std::collections::HashSet;
+
+pub const MAX_PROFILES: usize = 50;
+pub const MAX_NOTE: usize = 200;
+const MAX_MODEL: usize = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provider {
+    Claude,
+    Agy,
+    Codex,
+    Plain,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Manner {
+    #[default]
+    Asks,
+    Reads,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setup {
+    pub provider: Provider,
+    pub model: Option<String>,
+    pub manner: Manner,
+    pub cap: Option<u64>,
+    pub command: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    pub name: String,
+    pub note: String,
+    pub setup: Setup,
+}
+
+pub(crate) const PROVIDERS: [(Provider, &str); 4] = [
+    (Provider::Claude, "claude"),
+    (Provider::Agy, "agy"),
+    (Provider::Codex, "codex"),
+    (Provider::Plain, "command"),
+];
+const MANNERS: [(Manner, &str); 2] = [(Manner::Asks, "ask"), (Manner::Reads, "read")];
+
+pub fn is_model(id: &str) -> bool {
+    let known = |c: u8| c.is_ascii_alphanumeric() || b"-_.:/[]".contains(&c);
+    (1..=MAX_MODEL).contains(&id.len()) && !id.starts_with('-') && id.bytes().all(known)
+}
+
+pub fn clean_note(note: &str) -> Option<&str> {
+    let note = note.trim();
+    let plain = note.is_empty() || is_plain(note);
+    (plain && note.chars().count() <= MAX_NOTE).then_some(note)
+}
+
+pub(crate) fn read_model(value: &Value, key: &str) -> Read<Option<String>> {
+    if value.get(key).is_none() {
+        return Ok(None);
+    }
+    let model = Some(read_text(value, key)?).filter(|model| is_model(model));
+    model
+        .map(|model| Some(model.to_owned()))
+        .ok_or(Refusal::Invalid)
+}
+
+pub(crate) fn read_cap(value: &Value) -> Read<Option<u64>> {
+    if value.get("cap").is_none() {
+        return Ok(None);
+    }
+    let cap = Some(read_number(value, "cap")?).filter(|cap| *cap > 0);
+    cap.map(Some).ok_or(Refusal::Invalid)
+}
+
+pub(crate) fn put_cap(members: &mut Object, cap: Option<u64>) {
+    if let Some(cap) = cap {
+        members.insert("cap".into(), number(cap));
+    }
+}
+
+pub(crate) fn read_manner(value: &Value) -> Read<Manner> {
+    match value.get("manner") {
+        None => Ok(Manner::Asks),
+        Some(_) => read_word(value, "manner", &MANNERS),
+    }
+}
+
+pub(crate) fn put_manner(members: &mut Object, manner: Manner) {
+    if manner != Manner::Asks {
+        members.insert("manner".into(), text(word(&MANNERS, &manner)));
+    }
+}
+
+impl Provider {
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Agy, Self::Codex];
+
+    pub fn name(&self) -> &'static str {
+        word(&PROVIDERS, self)
+    }
+}
+
+impl Manner {
+    pub fn name(&self) -> &'static str {
+        word(&MANNERS, self)
+    }
+}
+
+impl Setup {
+    pub const fn usual(provider: Provider) -> Self {
+        Self {
+            provider,
+            model: None,
+            manner: Manner::Asks,
+            cap: None,
+            command: None,
+        }
+    }
+
+    pub fn is_plain(&self) -> bool {
+        self.provider == Provider::Plain
+    }
+
+    pub(crate) fn put(&self, members: &mut Object, model: &str) {
+        members.insert("provider".into(), text(self.provider.name()));
+        for (key, value) in [(model, &self.model), ("command", &self.command)] {
+            if let Some(value) = value {
+                members.insert(key.into(), text(value));
+            }
+        }
+        put_manner(members, self.manner);
+        put_cap(members, self.cap);
+    }
+
+    pub(crate) fn read(value: &Value, model: &str) -> Read<Self> {
+        let setup = Self {
+            provider: read_word(value, "provider", &PROVIDERS)?,
+            model: read_model(value, model)?,
+            manner: read_manner(value)?,
+            cap: read_cap(value)?,
+            command: read_command(value)?,
+        };
+        let bare = Self {
+            command: setup.command.clone(),
+            ..Self::usual(Provider::Plain)
+        };
+        let sound = setup.is_plain() == setup.command.is_some();
+        let sound = sound && (!setup.is_plain() || setup == bare);
+        sound.then_some(setup).ok_or(Refusal::Invalid)
+    }
+}
+
+impl Profile {
+    pub(crate) fn encode(&self) -> Value {
+        let mut members = Object::new();
+        members.insert("name".into(), text(&self.name));
+        if !self.note.is_empty() {
+            members.insert("note".into(), text(&self.note));
+        }
+        self.setup.put(&mut members, "model");
+        Value::Object(members)
+    }
+
+    pub(crate) fn decode(value: &Value) -> Read<Self> {
+        let note = value.get("note").map(|_| read_text(value, "note"));
+        let note = clean_note(note.transpose()?.unwrap_or_default());
+        Ok(Self {
+            name: read_name(value)?,
+            note: note.ok_or(Refusal::Invalid)?.to_owned(),
+            setup: Setup::read(value, "model")?,
+        })
+    }
+}
+
+pub fn encode_profiles(profiles: &[Profile]) -> Value {
+    Value::Array(profiles.iter().map(Profile::encode).collect())
+}
+
+pub fn decode_profiles(value: &Value) -> Option<Vec<Profile>> {
+    let profiles = value.as_array().filter(|all| all.len() <= MAX_PROFILES)?;
+    let profiles = profiles.iter().map(Profile::decode);
+    let profiles: Vec<_> = profiles.collect::<Read<_>>().ok()?;
+    let mut seen = HashSet::new();
+    let distinct = profiles.iter().all(|one| seen.insert(&one.name));
+    distinct.then_some(profiles)
+}
