@@ -620,3 +620,19 @@ fn fractional_fill_antialiases_the_edge() {
     assert!((1..255).contains(&alpha));
     assert_eq!(bitmap.pixel(2, 2), Some(bgra(WHITE)));
 }
+
+#[test]
+fn picture_sizes_are_checked_in_pixels() {
+    let bitmap = Bitmap::picture(1, 5000, 2).unwrap();
+    assert_eq!((bitmap.px_width, bitmap.px_height), (2, 10000));
+    for (w, h, scale) in [
+        (0, 1, 1),
+        (1, 1, 0),
+        (1, 1, 3),
+        (5001, 1, 2),
+        (1, 10001, 1),
+        (4001, 10000, 1),
+    ] {
+        assert!(Bitmap::picture(w, h, scale).is_err());
+    }
+}

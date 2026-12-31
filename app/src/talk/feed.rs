@@ -337,7 +337,13 @@ impl Feed {
         Ok(())
     }
 
-    pub(crate) fn paint(&self, area: Rect, theme: &Theme, out: &mut Builder) -> Result<()> {
+    pub(crate) fn paint(
+        &self,
+        area: Rect,
+        theme: &Theme,
+        measure: &dyn Measure,
+        out: &mut Builder,
+    ) -> Result<()> {
         let column = column(area)?;
         let top = self.scroll.position().y();
         out.push(Command::PushClip(area))?;
@@ -349,8 +355,8 @@ impl Feed {
                 continue;
             }
             let origin = Point::new(column.x(), area.y() + block.y - top)?;
-            let view = Rect::new(-column.x(), top - block.y, area.right(), area.h())?;
-            draw(items, origin, view, theme, out)?;
+            let view = Rect::new(area.x() - column.x(), top - block.y, area.w(), area.h())?;
+            draw(items, origin, view, theme, measure, out)?;
         }
         self.scroll.paint(area, theme, out)?;
         out.push(Command::PopClip)

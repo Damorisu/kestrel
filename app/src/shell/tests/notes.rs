@@ -779,7 +779,7 @@ fn faint(shell: &Shell, dark: bool) -> Vec<String> {
                     found.push(format!("{text} {color} on {back}"));
                 }
             }
-            Command::Line { .. } => {}
+            Command::Line { .. } | Command::Polygon { .. } => {}
         }
     }
     found
@@ -1323,4 +1323,153 @@ fn any_click_while_reading_is_safe() {
             shell.tabs.select(note).unwrap();
         }
     }
+}
+
+#[test]
+fn mermaid_controls_fit_and_switch_independently() {
+    let folder = Folder::with_notes();
+    folder.write("회의/첫 모임.md","~~~MeRmaId\ngraph;A-->B\n~~~\n\n~~~mermaid\nmindmap\n root\n~~~\n\n~~~mermaid\nunknown\n~~~");
+    let mut shell = meeting(&folder);
+    show(&shell, 960., 900.);
+    let page = Area::Page;
+    let text = shown(&shell, page);
+    assert!(
+        text.contains("A")
+            && text.contains("root")
+            && !text.contains("graph")
+            && !text.contains("mindmap"),
+        "{text}"
+    );
+    assert!(
+        text.contains("unknown") && text.contains("그림으로") && text.contains("번째"),
+        "{text}"
+    );
+    let size = shell.size.get().unwrap();
+    let area = shell.regions(&shell.panes, size).unwrap().get(page);
+    let list = shell.frame(size, false, &Fixed).unwrap();
+    let mut buttons = vec![];
+    for cmd in list.commands() {
+        if let Command::Text {
+            origin, text, font, ..
+        } = cmd
+            && matches!(text.as_str(), "원문" | "PNG" | "SVG")
+        {
+            assert!(
+                area.contains(*origin)
+                    && origin.x() + Fixed.metrics(*font, text).unwrap().width <= area.right()
+            );
+            buttons.push((text, origin));
+        }
+    }
+    assert_eq!(buttons.len(), 6);
+    let (_, at) = buttons.iter().filter(|(s, _)| *s == "원문").nth(1).unwrap();
+    for kind in [PointerKind::Down, PointerKind::Up] {
+        point(&mut shell, kind, at.x() + 2., at.y() - 2.);
+    }
+    let text = shown(&shell, page);
+    assert!(
+        text.contains("mindmap") && !text.contains("graph"),
+        "{text}"
+    );
+    press_text(&mut shell, page, "그림");
+    assert!(!shown(&shell, page).contains("mindmap"));
+}
+#[test]
+fn mermaid_save_panel_results() {
+    let folder = Folder::with_notes();
+    folder.write("회의/첫 모임.md", "~~~mermaid\ngraph;A-->B\n~~~");
+    let mut shell = meeting(&folder);
+    for (label, path) in [
+        ("SVG", None),
+        ("SVG", Some("missing/a.svg")),
+        ("SVG", Some("a.svg")),
+        ("PNG", Some("b.png")),
+    ] {
+        press_text(&mut shell, Area::Page, label);
+        let name = shell.save_name().unwrap();
+        assert_eq!(name, format!("첫 모임 흐름도.{}", label.to_lowercase()));
+        assert_eq!(shell.save_name(), None);
+        let before = shell.notice.clone();
+        shell.save_path(Ok(path.map(|p| folder.0.join(p))), true, &Fixed);
+        match path {
+            None => assert_eq!(before, shell.notice),
+            Some("missing/a.svg") => assert_eq!(shell.notice.as_ref().unwrap().0, Role::Danger),
+            Some(name) => assert_eq!(
+                shell.notice.as_ref().unwrap().1,
+                format!("내보냈습니다: {name}")
+            ),
+        }
+    }
+    assert!(folder.read("a.svg").contains("<svg"));
+    let png = fs::read(folder.0.join("b.png")).unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    let size = kestrel_diagram::read("graph;A-->B")
+        .unwrap()
+        .lay_out(720., &Fixed)
+        .unwrap()
+        .size();
+    assert_eq!(
+        u32::from_be_bytes(png[16..20].try_into().unwrap()),
+        2 * size.w().ceil() as u32
+    );
+    assert_eq!(
+        u32::from_be_bytes(png[20..24].try_into().unwrap()),
+        2 * size.h().ceil() as u32
+    );
+}
+
+#[test]
+fn mermaid_png_falls_back_then_refuses_before_writing() {
+    let folder = Folder::with_notes();
+    for count in [120, 300] {
+        let text = format!("sequenceDiagram\n{}", "A->>B: hi\n".repeat(count));
+        let size = kestrel_diagram::read(&text)
+            .unwrap()
+            .lay_out(720., &Fixed)
+            .unwrap()
+            .size();
+        folder.write("회의/첫 모임.md", &format!("~~~mermaid\n{text}~~~"));
+        let mut shell = meeting(&folder);
+        press_text(&mut shell, Area::Page, "PNG");
+        assert!(shell.save_name().is_some());
+        let path = folder.0.join(format!("{count}.png"));
+        shell.save_path(Ok(Some(path.clone())), false, &Fixed);
+        if count == 120 {
+            assert!(size.h() > 5000. && size.h() <= 10000., "{size:?}");
+            let png = fs::read(path).unwrap();
+            assert_eq!(
+                u32::from_be_bytes(png[20..24].try_into().unwrap()),
+                size.h().ceil() as u32
+            );
+        } else {
+            assert!(size.h() > 10000.);
+            assert!(!path.exists());
+            assert!(shell.notice.unwrap().1.contains("SVG로 내보내세요"));
+        }
+    }
+}
+#[test]
+fn mermaid_export_names_keep_the_kind_number_and_suffix() {
+    let folder = Folder::with_notes();
+    folder.write("회의/첫 모임.md", &"~~~mermaid\ngraph;A\n~~~\n".repeat(2));
+    let mut shell = meeting(&folder);
+    shell.note_mut().unwrap().title = format!("a/b:c\t{}", "가".repeat(140));
+    press_text(&mut shell, Area::Page, "SVG");
+    let name = shell.save_name().unwrap();
+    assert_eq!(name.chars().count(), 100);
+    assert!(name.starts_with("a-b-c-") && name.ends_with(" 흐름도 1.svg"));
+}
+
+#[test]
+fn mermaid_write_failure_preserves_the_destination() {
+    let folder = Folder::with_notes();
+    folder.write("회의/첫 모임.md", "~~~mermaid\ngraph;A-->B\n~~~");
+    folder.write("회의/기존.svg", "이전 그림");
+    let mut shell = meeting(&folder);
+    press_text(&mut shell, Area::Page, "SVG");
+    assert!(shell.save_name().is_some());
+    folder.allow("회의", 0o555);
+    shell.save_path(Ok(Some(folder.0.join("회의/기존.svg"))), false, &Fixed);
+    assert_eq!(folder.read("회의/기존.svg"), "이전 그림");
+    assert!(shell.notice.unwrap().1.contains("내보내지 못했습니다"));
 }

@@ -211,7 +211,7 @@ impl Shell {
         p.out.push(Command::PushClip(place))?;
         let origin = Point::new(place.x(), place.y() - top)?;
         let view = Rect::new(0.0, top, place.w(), place.h())?;
-        draw(&sheet.items, origin, view, &p.theme, &mut p.out)?;
+        draw(&sheet.items, origin, view, &p.theme, p.measure, &mut p.out)?;
         sheet.scroll.paint(place, &p.theme, &mut p.out)?;
         p.out.push(Command::PopClip)?;
         p.widget(&card.refuse, regions.get(Area::Refuse))?;

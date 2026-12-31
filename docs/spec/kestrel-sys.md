@@ -260,7 +260,9 @@
 
 ### ④ 비트맵·그리기 기본형
 
+- `Bitmap::picture(w: u32, h: u32, scale: u8) -> Result<Self>`는 각 변 1pt 이상, 배율 1·2, 배율을 곱한 각 변 10,000px 이하, 화소 합 40,000,000 이하를 할당 전에 확인한다.
 - `Bitmap::new(w: u32, h: u32, scale: u8) -> Result<Self>`, `canvas(&mut self) -> Canvas<'_>`. 변 200~4096pt, 배율 1·2, 곱한 화소 합 40,000,000 이하를 할당 전에 확인한다. sRGB, BGRA8 선곱 알파 0x2002, 자동 버퍼·행 길이로 만든다. 실제 stride와 높이의 곱을 검사한다.
+- `Canvas::polygon(&[Point], Rgba) -> Result<()>`은 유한한 점 3~16개를 확인하고 Core Graphics 경로를 닫아 채운다. 점 수가 범위를 벗어나면 Limit, 비유한 좌표면 Invalid다.
 - Canvas의 가변 메서드 `fill(Rect, f64, Rgba)`, `line(Point, Point, f64, Rgba)`, `push_clip(Rect)`, `pop_clip()`은 모두 Result<()>다. Rgba는 sRGB 네 바이트다. 반지름은 0과 짧은 변 절반 사이로 제한한다. 비유한 값·음수 크기·양수가 아닌 선 폭은 Invalid다. 빈 채움은 생략하고 빈 클립은 전부 가린다.
 - 배율 → 높이만큼 이동 → y 반전을 비트맵에 한 번 적용한다. 안티앨리어싱·스무딩·서브픽셀 위치·양자화의 allows와 should를 켠다. 클립은 저장·복원 65단까지다(표시 목록의 64단과 다시 그릴 조각 한 단). 경로는 매번 새로 시작한다. Canvas 종료 시 남은 저장 상태를 푼다.
 - 변 200 미만·배율 1·2 외·끝점이 비유한한 사각형은 Invalid, 변 4096·화소 합 초과는 Limit, 빈 데이터나 비정상 행 길이는 Framework를 돌려주며, canvas는 기준 상태를 저장·복원해 다시 불러도 변환이 겹치지 않는다.
@@ -308,6 +310,7 @@
 - 종료·숨기기·최소화·창 닫기는 응답자 체인의 표준 동작이다. 전체 선택·복사·잘라내기·붙여넣기와 자체 동작은 1 이상의 명령 번호를 `Delegate::command(&self, &Main, u16, by_hand: bool)`로 전달한다. `by_hand`는 ⑪이 정한다. 메뉴 항목이 아닌 것이 보낸 동작은 전달하지 않는다. 활성 상태는 메뉴에 저장하지 않고 필요할 때마다 `Delegate::enabled(&self, &Main, u16)`로 묻는다(기본은 비활성).
 - AppKit이 스스로 더하는 표준 항목(모두 닫기, 받아쓰기, 이모지 및 기호 등)은 그대로 둔다. 이 항목으로 들어오는 글도 입력기 요청으로 와서 ⑪의 한도와 편집 상태의 검사를 거친다.
 - `paste(&Main) -> Result<Option<String>>`, `copy(&Main, &str) -> Result<()>`. 일반 보드의 NSPasteboardTypeString 전역 값만 쓴다. 평문 부재는 None, 변환·쓰기 실패는 오류다. 사용자 입력의 복사·잘라내기는 원문을 전달한다. 진단에 글을 남기지 않는다. ③의 4 MiB 한도를 적용하고 변환을 마친 뒤 clearContents와 setString을 호출한다.
+- `save_file(&Main, name: &str) -> Result<Option<PathBuf>>`는 NSSavePanel에 처음 이름과 ‘저장’ 단추를 설정하고 폴더 만들기를 허용한다. 취소와 경로 검사는 choose_folder와 같다.
 - `choose_folder(&Main, prompt: &str) -> Result<Option<PathBuf>>`. `NSOpenPanel`로 단일 폴더를 고르며 `runModal`이 1일 때만 파일 URL의 절대 경로(NUL 없음, 1,023바이트 이하)를 돌려주고 취소는 None, 위반은 `Invalid("folder")`다.
 - 완료 조건은 Shift 마스크 구별, nil 제목 전달 0회, 중복 명령 거부, 합성 보드의 평문 부재·한도 양쪽·쓰기 실패다. 일반 시험은 실제 보드를 바꾸지 않는다.
 

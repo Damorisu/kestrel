@@ -5,11 +5,13 @@
 
 ## ⑨ 공용 그리기·PNG 렌더
 
+- `Renderer::picture_scale(size: Size) -> Result<u8>`는 정수 1pt 이상에서 배율 2, 1 순으로 각 변 10,000px 이하, 화소 합 40,000,000 이하인 첫 배율을 고른다. `picture_png(&mut self, &DisplayList) -> Result<Vec<u8>>`는 이 배율을 할당 전에 정한다.
 - `Renderer::new() -> Result<Self>`, `draw(&mut self, &mut Canvas<'_>, &DisplayList, scale: f64, dirty: Rect) -> Result<()>`, `png(&mut self, &DisplayList, scale: u8) -> Result<Vec<u8>>`. Canvas는 sys의 빌린 대상이다. 목록에서 논리 크기를 읽는다. PNG는 정수 200~4096pt, 배율 1·2, 화소 합 40,000,000까지다. 생성 전에 검사한다.
 - `CoreMeasure::new() -> Result<Self>`는 ui의 Measure를 구현한다. 글꼴은 CTFont의 System·EmphasizedSystem·기울인 System(Slanted)·UserFixedPitch를 쓴다. 한글 대체는 Core Text에 맡긴다. 줄 높이는 기준 글꼴 상승·하강·행간 합의 1.25배를 올림한다. 섞인 글의 실제 행간으로 행 위치를 바꾸지 않는다.
 - x는 문자소 경계를 확인하고 utf16::from_utf8_offset으로 바꿔 Line에 묻는다. hit는 Line의 UTF-16 결과를 to_utf8_offset으로 바꾸고 내부 위치라면 양쪽 문자소 경계의 x를 비교한다. 대리 쌍 내부는 이 조회에 한해 to_utf8_offset_floor로 앞 경계를 찾는다. 빈 줄은 0, 비어 있지 않은 줄의 조회 실패는 Measure 오류다.
 - 글꼴·크기·글이 같은 줄은 프레임 안에서 재사용한다. 최대 512줄·글 합 4 MiB, 오래 쓰지 않은 순으로 비운다. 조판 거부는 창에서 ‘표시할 수 없는 글’로 한 번 대체하고 편집을 막는다. 대체도 실패하거나 PNG를 만드는 중이면 오류다. 목록 한도 초과에는 대체하지 않는다.
 - 창은 이미 뒤집힌 pt 문맥을 빌린다. PNG는 sys ④ 비트맵에서 Canvas를 얻어 **같은 draw**를 부른 뒤 ⑥으로 인코딩한다. 창에서 배율이나 y 반전을 다시 적용하지 않는다. 첫 명령은 불투명 전체 배경이다. 명령 순서를 보존하며 클립은 저장·복원하고 글 행렬은 줄마다 재설정한다. 1화소 선은 폭 1/scale, 중심은 화소 중앙에 둔다.
+- `Polygon`은 점을 감싼 네모로 클립과 변경 영역을 검사한 뒤 `Canvas::polygon`으로 채운다.
 - `draw`는 `dirty` 안에만 그리고, 거기에 닿지 않는 명령은 건너뛴다. 같은 자리를 부분으로 그리든 전체로 그리든 결과가 같도록 두 가지를 맞춘다. 클립은 가까운 화소 경계로 옮긴다. 기운 1화소 선은 폭을 1.01화소로 한다. Core Graphics는 정확히 1화소인 기운 선을 따로 그리는데, 그 방법은 클립 가장자리에 닿은 선을 자르지 않고 가장자리를 따라 눌러 긋는다.
 - 경계: 창은 draw 직후 Renderer::fallback_used()가 참이면 편집을 막는다. draw의 배율은 1/scale이 유한한 양수만 받고, 첫 명령은 radius 0·알파 255로 전체 크기를 덮는 Fill이어야 한다. PNG는 비정수·200pt 미만·배율 1·2 밖이 Invalid, 4096pt·화소 합 초과가 Limit이며, 1화소 선은 width가 1.0일 때 폭 1/scale과 수평·수직 축 화소 중앙((v*scale).floor()+0.5)/scale을 적용한다. CoreMeasure의 대리 쌍 내부 hit은 to_utf8_offset_floor로 찾은 문자가 속한 문자소의 양쪽 경계 x를 비교(동률 앞)한다.
 - 완료 조건
@@ -69,6 +71,7 @@
 
 - Client에 더하는 메서드는 `bindings(&self) -> Vec<Binding>`(기본 빈 목록), `command(&mut self, u16, &dyn Measure) -> Result<()>`(기본 아무것도 하지 않음), `copied(&self) -> Option<String>`(기본은 편집 중인 글의 선택, 선택이 비면 None)다. Binding은 명령 번호·메뉴·제목·키·수정 키·활성 여부다. `app.md`의 표에서 메뉴와 키를 함께 만든다.
 - 앱을 시작할 때 Binding 목록으로 메뉴를 한 번 만든다. 키와 수정 키가 같은 항목이 둘이면 Invalid다. Shift는 수정 키로 적는다. 키 조합은 AppKit이 keyDown 전에 메뉴에서 처리하므로 창은 keyDown에서 다시 찾지 않는다. Caps Lock은 AppKit이 비교에서 뺀다.
+- 사건 뒤 `Client::save_name(&mut self) -> Option<String>`이 이름을 주면 대여를 풀고 주 큐에서 저장 패널을 연다. 종료하지 않았으면 취소·실패도 `Client::save_path(&mut self, Result<Option<PathBuf>>, dark: bool, &dyn Measure)`에 전달하고 다시 그린다.
 - 종료·숨기기·최소화·닫기·전체 선택·복사·잘라내기·붙여넣기·볼트 열기(`OPEN_FOLDER`)·프로젝트 열기(`OPEN_PROJECT`)·저장소 복제(`CLONE_INTO`)의 번호는 `Binding::QUIT` 등으로 정해 둔다. 앞의 넷은 AppKit이 처리하고 뒤의 일곱은 창이 처리한다. 나머지 번호는 Client::command로 한 번 보낸다. 활성 여부는 메뉴를 열거나 키를 누를 때마다 bindings에서 다시 읽고, 등록하지 않았거나 비활성인 번호는 실행하지 않는다. `OPEN_FOLDER`·`OPEN_PROJECT`·`CLONE_INTO`는 대여를 푼 채 그 이름(‘볼트 열기’·‘프로젝트 열기’·‘여기에 복제’)으로 `choose_folder`를 불러 취소·종료를 무시하고 실패는 `rejected`, 선택 경로는 명령 번호와 함께 Client의 `folder(id, path, measure)`에 준 뒤 다시 그린다.
 - 명령을 실행하기 전에 조합을 확정한다. 명령이 실패하면 이유를 `rejected`로 알리고 다시 그린다.
 - 붙여넣기는 명령을 받았을 때만 평문을 읽는다. 4 MiB를 넘으면 Limit이고, 글이 없거나 변환 결과가 비면 아무것도 하지 않는다. 한 줄 편집기는 ui ㉒의 single_line으로 바꾼 글을, 여러 줄 편집기는 원문 그대로를 입력기 확정과 같은 길로 Insert 한 건으로 보낸다. 거부하면 상태를 유지하고 이유를 알린다.

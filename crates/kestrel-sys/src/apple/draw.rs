@@ -130,41 +130,45 @@ pub struct Bitmap {
 
 impl Bitmap {
     pub fn new(w: u32, h: u32, scale: u8) -> Result<Self> {
-        create_bitmap_with(w, h, scale, |spec| {
-            let srgb_name = unsafe { kCGColorSpaceSRGB };
-            if srgb_name.is_null() {
-                return Err(Error::Framework("kCGColorSpaceSRGB"));
-            }
-            let raw_space = unsafe { CGColorSpaceCreateWithName(srgb_name) };
-            let space = unsafe {
-                Cf::<CgColorSpaceTag>::from_create(raw_space, "CGColorSpaceCreateWithName")
-            }?;
-            let raw_ctx = unsafe {
-                CGBitmapContextCreate(
-                    ptr::null_mut(),
-                    spec.px_width,
-                    spec.px_height,
-                    BITS_PER_COMPONENT,
-                    0,
-                    space.as_ptr(),
-                    BITMAP_INFO_BGRA8_PREMULTIPLIED,
-                )
-            };
-            let ctx = unsafe { Cf::<CgContextTag>::from_create(raw_ctx, "CGBitmapContextCreate") }?;
-            let data = unsafe { CGBitmapContextGetData(ctx.as_ptr()) };
-            let bytes_per_row = unsafe { CGBitmapContextGetBytesPerRow(ctx.as_ptr()) };
-            let _ = validate_buffer(data, bytes_per_row, spec.px_width, spec.px_height)?;
-            Ok(Self {
-                ctx,
-                height: spec.height,
-                scale: spec.scale,
-                #[cfg(test)]
-                px_width: spec.px_width,
-                #[cfg(test)]
-                px_height: spec.px_height,
-                #[cfg(test)]
-                bytes_per_row,
-            })
+        create_bitmap_with(w, h, scale, Self::allocate)
+    }
+    pub fn picture(w: u32, h: u32, scale: u8) -> Result<Self> {
+        let spec = validate_bitmap(w, h, scale, 1, 10000 / u32::from(scale.max(1)))?;
+        Self::allocate(spec)
+    }
+    fn allocate(spec: BitmapSpec) -> Result<Self> {
+        let srgb_name = unsafe { kCGColorSpaceSRGB };
+        if srgb_name.is_null() {
+            return Err(Error::Framework("kCGColorSpaceSRGB"));
+        }
+        let raw_space = unsafe { CGColorSpaceCreateWithName(srgb_name) };
+        let space =
+            unsafe { Cf::<CgColorSpaceTag>::from_create(raw_space, "CGColorSpaceCreateWithName") }?;
+        let raw_ctx = unsafe {
+            CGBitmapContextCreate(
+                ptr::null_mut(),
+                spec.px_width,
+                spec.px_height,
+                BITS_PER_COMPONENT,
+                0,
+                space.as_ptr(),
+                BITMAP_INFO_BGRA8_PREMULTIPLIED,
+            )
+        };
+        let ctx = unsafe { Cf::<CgContextTag>::from_create(raw_ctx, "CGBitmapContextCreate") }?;
+        let data = unsafe { CGBitmapContextGetData(ctx.as_ptr()) };
+        let bytes_per_row = unsafe { CGBitmapContextGetBytesPerRow(ctx.as_ptr()) };
+        let _ = validate_buffer(data, bytes_per_row, spec.px_width, spec.px_height)?;
+        Ok(Self {
+            ctx,
+            height: spec.height,
+            scale: spec.scale,
+            #[cfg(test)]
+            px_width: spec.px_width,
+            #[cfg(test)]
+            px_height: spec.px_height,
+            #[cfg(test)]
+            bytes_per_row,
         })
     }
 
@@ -274,6 +278,26 @@ impl Canvas<'_> {
         Ok(())
     }
 
+    pub fn polygon(&mut self, points: &[Point], color: Rgba) -> Result<()> {
+        let [first, rest @ ..] = points else {
+            return Err(Error::Limit("polygon points"));
+        };
+        if !(3..=16).contains(&points.len()) {
+            return Err(Error::Limit("polygon points"));
+        }
+        for p in points {
+            validate_point(*p)?;
+        }
+        let color = srgb_color(color)?;
+        unsafe { CGContextBeginPath(self.ctx) };
+        unsafe { CGContextSetFillColorWithColor(self.ctx, color.as_ptr()) };
+        unsafe { CGContextMoveToPoint(self.ctx, first.x, first.y) };
+        for p in rest {
+            unsafe { CGContextAddLineToPoint(self.ctx, p.x, p.y) };
+        }
+        unsafe { CGContextFillPath(self.ctx) };
+        Ok(())
+    }
     pub fn line(&mut self, from: Point, to: Point, width: CGFloat, color: Rgba) -> Result<()> {
         let from = validate_point(from)?;
         let to = validate_point(to)?;
@@ -350,14 +374,14 @@ fn srgb_color(color: Rgba) -> Result<Cf<CgColorTag>> {
     unsafe { Cf::<CgColorTag>::from_create(raw, "CGColorCreateSRGB") }
 }
 
-fn validate_bitmap(w: u32, h: u32, scale: u8) -> Result<BitmapSpec> {
+fn validate_bitmap(w: u32, h: u32, scale: u8, min: u32, max: u32) -> Result<BitmapSpec> {
     if !matches!(scale, 1 | 2) {
         return Err(Error::Invalid("bitmap scale"));
     }
-    if w < MIN_SIDE || h < MIN_SIDE {
+    if w < min || h < min {
         return Err(Error::Invalid("bitmap size"));
     }
-    if w > MAX_SIDE || h > MAX_SIDE {
+    if w > max || h > max {
         return Err(Error::Limit("bitmap size"));
     }
     let scale_usize = usize::from(scale);
@@ -389,7 +413,7 @@ fn create_bitmap_with<T>(
     scale: u8,
     create: impl FnOnce(BitmapSpec) -> Result<T>,
 ) -> Result<T> {
-    let spec = validate_bitmap(w, h, scale)?;
+    let spec = validate_bitmap(w, h, scale, MIN_SIDE, MAX_SIDE)?;
     create(spec)
 }
 

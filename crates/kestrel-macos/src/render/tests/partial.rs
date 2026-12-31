@@ -40,7 +40,11 @@ fn spot(rng: &mut Rng) -> Point {
 }
 
 fn command(rng: &mut Rng, sloped: bool) -> Command {
-    match rng.below(4) {
+    match rng.below(if sloped { 5 } else { 4 }) {
+        4 => Command::Polygon {
+            points: (0..3).map(|_| spot(rng)).collect(),
+            color: color(rng),
+        },
         0 => {
             let rect = area(rng);
             let most = rect.w().min(rect.h()) / 2.0;
@@ -172,4 +176,36 @@ fn painting_only_the_changes_looks_the_same_as_painting_everything() {
 fn sloped_lines_cut_by_a_changed_area_differ_only_in_their_soft_edges() {
     let brushing_an_edge = [573, 731, 967, 1161];
     compare((80..160).chain(brushing_an_edge), true, 48);
+}
+
+#[test]
+fn polygon_fills_only_the_clipped_interior() {
+    let _alone = draw_alone();
+    let list = list(&[vec![
+        Command::PushClip(rect(20., 0., 100., 100.)),
+        Command::Polygon {
+            points: vec![pt(0., 0.), pt(100., 0.), pt(0., 100.)],
+            color: RED,
+        },
+        Command::PopClip,
+    ]]);
+    let mut bitmap = Bitmap::new(200, 200, 1).unwrap();
+    let mut canvas = bitmap.canvas();
+    let color = to_sys_rgba(RED);
+    let p = SysPoint { x: 1., y: 1. };
+    for n in [0, 2, 17] {
+        assert_eq!(
+            canvas.polygon(&vec![p; n], color),
+            Err(kestrel_sys::Error::Limit("polygon points"))
+        )
+    }
+    assert_eq!(
+        canvas.polygon(&[p, p, SysPoint { x: f64::NAN, y: 0. }], color),
+        Err(kestrel_sys::Error::Invalid("point"))
+    );
+    let png = Renderer::new().unwrap().png(&list, 1).unwrap();
+    let image = decode_png(&png).unwrap();
+    for (x, y, expected) in [(30, 30, RED), (10, 10, WHITE), (80, 80, WHITE)] {
+        assert_rgba_near(image.pixel(x, y).unwrap(), expected, "polygon");
+    }
 }

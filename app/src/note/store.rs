@@ -9,7 +9,7 @@ pub(super) enum Store {
     Demo { notes: Texts, trash: Texts },
 }
 
-const DEMO: [(&str, &str); 8] = [
+const DEMO: [(&str, &str); 9] = [
     ("노트/입력 사건 순서.md", include_str!("demo/order.md")),
     ("노트/조합 글자 표시.md", include_str!("demo/marked.md")),
     ("노트/검토 목록.md", include_str!("demo/review.md")),
@@ -17,6 +17,7 @@ const DEMO: [(&str, &str); 8] = [
     ("자료/표기 모음.md", include_str!("demo/marks.md")),
     ("템플릿/데일리.md", include_str!("demo/daily.md")),
     ("템플릿/회의.md", include_str!("demo/meeting.md")),
+    ("다이어그램.md", include_str!("demo/diagrams.md")),
     ("시작.md", include_str!("demo/start.md")),
 ];
 

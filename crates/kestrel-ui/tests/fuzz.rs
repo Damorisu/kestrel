@@ -145,6 +145,17 @@ fn check_snapshot(snapshot: &str, commands: &[Command]) -> Result<(), String> {
                     _ => return Err(format!("bad fill line: {line}")),
                 }
             }
+            Command::Polygon { points, .. } => {
+                let parts: Vec<_> = line.split(' ').collect();
+                match parts.as_slice() {
+                    ["polygon", color, coords @ ..]
+                        if valid_color(color)
+                            && (3..=16).contains(&points.len())
+                            && coords.len() == 2 * points.len()
+                            && coords.iter().all(|n| valid_number(n)) => {}
+                    _ => return Err(format!("bad polygon line: {line}")),
+                }
+            }
             Command::Line { .. } => {
                 let parts: Vec<_> = line.split(' ').collect();
                 match parts.as_slice() {
@@ -281,6 +292,10 @@ fn fuzz_display_list() {
             "\"\\\u{202E}\u{0000}\u{007F}\u{0080}\u{061C}\u{2066}\u{1100}\u{1161}\u{11A8}e\u{0301}"
                 .as_bytes(),
             &[4u8; 80],
+            &[1, 1, 6, 3, 1, 1, 6, 1, 1, 6],
+            &[1, 1, 6, 2],
+            &[1, 1, 6, 17],
+            &[1, 1, 6, 3, 2, 3, 4, 1],
             b"\x03\x01\x01\x01\x00\x05hello\x04\x00\x01\x02\x05",
         ],
         |bytes| {
@@ -300,7 +315,7 @@ fn fuzz_display_list() {
                 if count >= 256 {
                     break;
                 }
-                let kind = op % 6;
+                let kind = op % 7;
                 let (cmd, expected_ok) = match kind {
                     0 => {
                         let rect = Rect::new(cur.f64(), cur.f64(), cur.f64(), cur.f64())
@@ -362,6 +377,32 @@ fn fuzz_display_list() {
                             .unwrap_or_else(|_| Rect::new(0.0, 0.0, 20.0, 20.0).unwrap());
                         let ok = depth < MAX_CLIP_DEPTH;
                         (Command::PushClip(rect), ok)
+                    }
+                    6 => {
+                        let len = cur.u8().unwrap_or(0) % 20;
+                        let mut points = Vec::new();
+                        let mut finite = true;
+                        for _ in 0..len {
+                            let (x, y) = (cur.f64(), cur.f64());
+                            let point = Point::new(x, y);
+                            if point.is_ok() != (x.is_finite() && y.is_finite()) {
+                                return Err("polygon point diverged from model".into());
+                            }
+                            match point {
+                                Ok(point) => points.push(point),
+                                Err(_) => finite = false,
+                            }
+                        }
+                        if !finite {
+                            continue;
+                        }
+                        (
+                            Command::Polygon {
+                                points,
+                                color: cur.color(),
+                            },
+                            (3..=16).contains(&len),
+                        )
                     }
                     _ => {
                         let ok = depth > 0;

@@ -10,8 +10,8 @@
 - Font는 System·Emphasis·Slanted·Mono와 1~256pt다. Measure의 `metrics(&self, Font, &str) -> Result<Metrics>`, `x(&self, Font, &str, usize) -> Result<f64>`, `hit(&self, Font, &str, f64) -> Result<usize>`는 폭·상승·하강·행간과 문자소 경계의 UTF-8 바이트 위치를 다룬다. hit는 가장 가까운 삽입점, 동률이면 앞이다.
 - 시험용 Fixed는 글꼴에 관계없이 확장 문자소당 8pt, 상승 12·하강 4·행간 0이다. 빈 줄 폭과 위치는 0이다.
 - `Builder::new(Size) -> Result<Self>`, `push(&mut self, Command) -> Result<()>`, `finish(self) -> Result<DisplayList>`, `DisplayList::commands(&self) -> &[Command]`, `snapshot(&self) -> String`. 완성한 목록은 불변이다.
-- Command는 아래 표의 순서로 값을 가진다. 선 폭은 양수, 반지름은 0부터 짧은 변 절반까지다. 클립은 교집합으로 64단까지 쌓는다. 빈 스택 해제와 닫히지 않은 목록은 Invalid다.
-- 클립 포함 100,000개, Text 하나 65,536바이트, 화면의 Text 합 4,194,304바이트까지다. 같은 글도 매번 센다. push 실패 뒤 finish도 실패한다. 화면에 보이지 않는 명령도 한도를 적용한다. `Builder::is_crowded(&self) -> bool`은 명령 수나 글 합이 한도의 절반을 넘었는지 알려 준다. 노트처럼 양을 미리 알 수 없는 화면은 이때 남은 조각을 그리지 않는다.
+- Command는 아래 표의 순서로 값을 가진다. Polygon의 필드 순서는 points, color다. 선 폭은 양수, 반지름은 0부터 짧은 변 절반까지다. 클립은 교집합으로 64단까지 쌓는다. 빈 스택 해제와 닫히지 않은 목록은 Invalid다.
+- 클립 포함 100,000개, Text 하나 65,536바이트, 화면의 Text 합 4,194,304바이트까지다. 같은 글도 매번 센다. push 실패 뒤 finish도 실패한다. 화면에 보이지 않는 명령도 한도를 적용한다. `Builder::is_crowded(&self) -> bool`은 명령 수나 글 합이 한도의 절반을 넘었는지 알려 준다. 노트처럼 양을 미리 알 수 없는 화면은 이때 남은 조각을 그리지 않는다. `Builder::for_export(Size) -> Result<Self>`는 내보내기 전용으로 is_crowded가 항상 거짓이며 push에서 같은 한도를 검사한다.
 - `visible(&str) -> Result<String>`은 C0·DEL·C1, U+061C·200E·200F·2028·2029·202A~202E·2066~2069를 대문자 4자리 `<U+XXXX>`로 표시한다. 변환 후 길이도 검사한다. Text는 이 문자가 그대로 남았으면 거부한다. 원문은 실행·링크로 해석하지 않는다.
 - `exposed(&str) -> String`은 눈으로 알아볼 수 없는 글자를 `<U+XXXX>`로 적는다. CR, 폭이 다른 빈칸과 폭 없는 글자, 채움 글자, 변형 선택자, 태그 글자, 보이지 않는 수식·서식 글자다. 그림 글자를 잇거나 꾸미는 U+200D와 U+FE0F는 앞(과 뒤)이 기호일 때만 둔다. 탭·줄바꿈·보통 빈칸은 그대로다. 허용을 구하는 글처럼 한 글자도 놓치면 안 되는 곳에 `visible`보다 먼저 쓴다.
 - 경계: 겹치지 않는 중첩 클립은 (0,0,0,0) 빈 클립으로 쌓고, Fixed는 65,536바이트 초과와 비유한 hit 좌표를 거부하며, 실패한 push는 목록·클립·바이트 합을 바꾸지 않고 첫 오류를 finish로 넘긴다.
@@ -19,6 +19,7 @@
 ### 바뀐 곳
 
 - `DisplayList::changes(&self, before: &Self) -> Areas`는 앞 목록에서 이 목록으로 바뀔 때 다시 그려야 하는 곳이다. 크기가 다르면 전체다. 보이는 명령을 클립과 함께 차례로 견주어 사라졌거나 생겼거나 순서가 바뀐 명령의 영역을 모은다. 앞뒤의 같은 부분을 걷어 내고, 어긋난 곳부터 64개 안에서 다시 맞는 자리를 찾는다. 찾지 못하면 남은 명령을 모두 바뀐 것으로 본다. 실제로 바뀐 곳보다 넓을 수는 있어도 좁지 않다.
+- `Command::Polygon { points: Vec<Point>, color: Rgba }`은 점 3~16개만 받는다. 변경 영역은 모든 점을 감싼 네모를 클립으로 자른 뒤 바깥쪽 정수에 맞춘다.
 - `Command::area(&self, clip: Rect) -> Option<Rect>`는 명령이 화소를 남길 수 있는 영역이다. pt 단위로 바깥쪽 정수에 맞추고 클립 밖이면 None이다. 선은 폭의 절반에 1pt를 더하고, 글은 기준선 왼쪽으로 글꼴 크기만큼, 위로 두 배, 아래로 한 배, 오른쪽은 클립 끝까지로 본다. 렌더러는 글을 이 영역 안에만 그리므로 높이 쌓인 결합 문자가 밖에 자국을 남기지 않는다.
 - `Areas`는 서로 겹치지 않는 사각형 묶음이며 16개까지다. `add(&mut self, Rect)`는 겹치는 것을 하나로 합치고 가득 차면 먼저 있던 것과 합친다. `list(&self) -> &[Rect]`, `around(&self) -> Option<Rect>`(모두를 감싸는 사각형), `is_sparse(&self) -> bool`(감싸는 사각형의 절반보다 적게 차지하는가)을 준다.
 - 완료 조건: 같은 목록은 바뀐 곳이 없다. 한 줄만 바꾸면 그 줄만, 줄을 끼우면 끼운 줄만 나온다. 겹친 두 사각형의 순서 바꾸기와 클립 옮기기는 앞뒤 자리가 모두 나온다. 무작위 장면을 고쳐 가며 바뀐 곳만 그린 그림이 전체를 그린 그림과 같다(`kestrel-macos.md` ⑨).
@@ -30,6 +31,7 @@ UTF-8, BOM 없이 LF로 끝낸다. 첫 줄은 `display 1 w h`다. 명령마다 �
 | 명령 | 저장할 한 줄 |
 |---|---|
 | Fill | `fill x y w h radius color` |
+| Polygon | `polygon color x1 y1 x2 y2 x3 y3 …` |
 | Line | `line x1 y1 x2 y2 width color` |
 | Text | `text x baseline system/emphasis/slanted/mono pt color "글"` (글꼴은 하나만) |
 | PushClip | `clip x y w h` |

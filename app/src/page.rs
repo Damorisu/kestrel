@@ -1,4 +1,5 @@
 use crate::note::Pick;
+use kestrel_diagram::{Kind as DiagramKind, Picture, Trouble};
 use kestrel_md::{Align, Block, Document, Inline, Kind, Part, Property, Span as Mark};
 use kestrel_md::{Task, parse, plain};
 use kestrel_ui::{
@@ -6,7 +7,15 @@ use kestrel_ui::{
     Widths, WrappedRow, baseline, mark_label, wrap,
 };
 use kestrel_vault::tags_of;
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
+const FIGURE_BYTES: usize = 256 * 1024;
+const FIGURE_PARTS: usize = 10_000;
+const LINK_GAP: f64 = 12.;
+const CONTROL_GAP: f64 = 4.;
 const BODY_PT: f64 = 15.0;
 const BODY_LINE: f64 = 26.0;
 const CODE_PT: f64 = 13.0;
@@ -29,8 +38,27 @@ const STATE: f64 = 128.0;
 const SIGN: f64 = 14.0;
 const TINT: u8 = 72;
 
+#[derive(Debug)]
+pub(crate) struct Figure {
+    pub(crate) kind: &'static str,
+    pub(crate) picture: Rc<Picture>,
+    parts: usize,
+    width: f64,
+    text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+    Png,
+    Svg,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Item {
+    Figure {
+        area: Rect,
+        picture: Rc<Picture>,
+    },
     Fill {
         area: Rect,
         radius: f64,
@@ -55,7 +83,9 @@ pub(crate) enum Item {
 impl Item {
     pub(crate) fn is_outside(&self, view: Rect) -> bool {
         let (left, top, bottom) = match self {
-            Self::Fill { area, .. } => (area.x(), area.y(), area.bottom()),
+            Self::Figure { area, .. } | Self::Fill { area, .. } => {
+                (area.x(), area.y(), area.bottom())
+            }
             Self::Line { from, to, .. } => (from.0, from.1.min(to.1), from.1.max(to.1)),
             Self::Text { x, base, font, .. } => (*x, base - font.pt() * 2.0, base + font.pt()),
         };
@@ -68,6 +98,7 @@ pub(crate) fn draw(
     origin: Point,
     view: Rect,
     theme: &Theme,
+    measure: &dyn Measure,
     out: &mut Builder,
 ) -> Result<()> {
     let at = |x: f64, y: f64| Point::new(x + origin.x(), y + origin.y());
@@ -76,7 +107,20 @@ pub(crate) fn draw(
         if out.is_crowded() {
             break;
         }
-        out.push(match item {
+        let command = match item {
+            Item::Figure { area, picture } => {
+                let shift = |rect: Rect| {
+                    Rect::new(
+                        rect.x() + origin.x(),
+                        rect.y() + origin.y(),
+                        rect.w(),
+                        rect.h(),
+                    )
+                };
+                picture.draw(shift(*area)?, shift(view)?, *theme, measure, out)?;
+                continue;
+            }
+
             Item::Fill {
                 area,
                 radius,
@@ -114,7 +158,8 @@ pub(crate) fn draw(
                 color: theme.color(*role),
                 text: text.clone(),
             },
-        })?;
+        };
+        out.push(command)?;
     }
     Ok(())
 }
@@ -154,6 +199,12 @@ pub(crate) struct Page<'a> {
     known: &'a dyn Fn(&Pick) -> bool,
     measure: &'a dyn Measure,
     widths: Widths,
+    pub(crate) raw: HashSet<usize>,
+    note: bool,
+    pub(crate) figures: HashMap<usize, Figure>,
+    pub(crate) count: usize,
+    bytes: usize,
+    parts: usize,
     pub(crate) y: f64,
     pub(crate) items: Vec<Item>,
     pub(crate) hits: Vec<Hit>,
@@ -167,6 +218,12 @@ impl<'a> Page<'a> {
             known,
             measure,
             widths: Widths::default(),
+            raw: HashSet::new(),
+            note: false,
+            figures: HashMap::new(),
+            count: 0,
+            bytes: 0,
+            parts: 0,
             y: 0.0,
             items: Vec::new(),
             hits: Vec::new(),
@@ -176,6 +233,7 @@ impl<'a> Page<'a> {
     }
 
     pub(crate) fn document(&mut self, document: &Document, source: &str, width: f64) -> Result<()> {
+        self.note = true;
         let properties = document.properties(source);
         if !properties.is_empty() {
             self.front(&properties, width)?;
@@ -430,6 +488,114 @@ impl<'a> Page<'a> {
     }
 
     fn code(&mut self, info: &str, text: &str, x: f64, width: f64) -> Result<()> {
+        if !info
+            .split_whitespace()
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("mermaid"))
+        {
+            return self.source(info, text, x, width, None);
+        }
+        self.count += 1;
+        let index = self.count;
+        self.bytes += text.len();
+        let crowded = Some(("그림이 너무 많아 원문으로 보입니다", Role::Muted));
+        if self.bytes > FIGURE_BYTES {
+            return self.source(info, text, x, width, crowded);
+        }
+        let known = self.figures.remove(&index);
+        let known = known.filter(|f| f.width == width && f.text == text);
+        let drawn = known.map_or_else(|| self.figure(text, width), |figure| Ok(Some(figure)));
+        let figure = match drawn {
+            Ok(Some(figure)) if self.parts + figure.parts <= FIGURE_PARTS => figure,
+            Ok(_) => {
+                self.parts = FIGURE_PARTS;
+                return self.source(info, text, x, width, crowded);
+            }
+            Err(err) => {
+                let why = format!("그림으로 보이지 못합니다 · {err}");
+                return self.source(info, text, x, width, Some((&why, Role::Danger)));
+            }
+        };
+        self.parts += figure.parts;
+        let (kind, picture) = (figure.kind, Rc::clone(&figure.picture));
+        self.figures.insert(index, figure);
+        if self.note {
+            let show = self.raw.contains(&index);
+            self.controls(kind, x, width, show)?;
+            if show {
+                return self.source(info, text, x, width, None);
+            }
+        }
+        let size = picture.size();
+        let scale = (width / size.w()).min(1.);
+        let area = Rect::new(x, self.y, size.w() * scale, size.h() * scale)?;
+        self.items.push(Item::Figure { area, picture });
+        self.y = area.bottom();
+        Ok(())
+    }
+
+    fn figure(&self, text: &str, width: f64) -> std::result::Result<Option<Figure>, Trouble> {
+        let diagram = kestrel_diagram::read(text)?;
+        let parts = diagram.count();
+        if self.parts + parts > FIGURE_PARTS {
+            return Ok(None);
+        }
+        let kind = match diagram.kind() {
+            DiagramKind::Flowchart => "흐름도",
+            DiagramKind::Sequence => "시퀀스",
+            DiagramKind::Timeline => "연표",
+            DiagramKind::Mindmap => "마인드맵",
+        };
+        let picture = Rc::new(diagram.lay_out(width, self.measure)?);
+        let text = text.to_owned();
+        Ok(Some(Figure {
+            kind,
+            picture,
+            parts,
+            width,
+            text,
+        }))
+    }
+
+    fn controls(&mut self, kind: &str, x: f64, width: f64, raw: bool) -> Result<()> {
+        let n = self.count;
+        let mut links = vec![];
+        if !raw {
+            links.push(("SVG", Pick::Export(n, Format::Svg)));
+            links.push(("PNG", Pick::Export(n, Format::Png)));
+        }
+        links.push((if raw { "그림" } else { "원문" }, Pick::Toggle(n)));
+        let font = Font::new(Face::System, SMALL_PT)?;
+        let mut right = x + width;
+        let top = self.y;
+        for (label, action) in links {
+            let w = self.measure.metrics(font, label)?.width;
+            right -= w;
+            let pick = self.pick(action);
+            self.hits.push(Hit {
+                area: Rect::new(right, top, w, SMALL_LINE)?,
+                pick,
+            });
+            self.text(label, small(Role::Focus)?, right, w)?;
+            self.y = top;
+            right -= LINK_GAP;
+        }
+        if right - x < self.measure.metrics(font, kind)?.width {
+            self.y += SMALL_LINE
+        }
+        self.text(kind, small(Role::Muted)?, x, width)?;
+        self.y += CONTROL_GAP;
+        Ok(())
+    }
+
+    fn source(
+        &mut self,
+        info: &str,
+        text: &str,
+        x: f64,
+        width: f64,
+        why: Option<(&str, Role)>,
+    ) -> Result<()> {
         let plate = self.plate(x, width)?;
         let mono = Font::new(Face::Mono, CODE_PT)?;
         self.y += PAD;
@@ -440,6 +606,9 @@ impl<'a> Page<'a> {
                 role: Role::Muted,
             };
             self.text(name, small, x + PAD, width - PAD * 2.0)?;
+        }
+        if let Some((why, role)) = why {
+            self.text(why, small(role)?, x + PAD, width - 2. * PAD)?;
         }
         let look = Look {
             font: mono,
@@ -960,5 +1129,100 @@ mod tests {
             matches!(texts[..], [(x, "글")] if x < 320.0 - PAD),
             "{texts:?}"
         );
+    }
+
+    #[test]
+    fn mermaid_answer_has_only_the_picture() {
+        let mut page = Page::new(&|_| false, &Fixed);
+        page.markdown("~~~mermaid\ngraph;A-->B\n~~~", 80.).unwrap();
+        assert!(matches!(&page.items[..],[Item::Figure{area,..}] if area.w()<=80.));
+        assert!(page.hits.is_empty() && page.picks.is_empty());
+    }
+
+    #[test]
+    fn mermaid_budget_stops_at_the_first_excess_byte() {
+        let mut page = Page::new(&|_| false, &Fixed);
+        let source = format!("graph;A\n%%{}\n", "x".repeat(65536 - 11));
+        assert_eq!(source.len(), 65536);
+        let text = format!(
+            "{}~~~mermaid\ngraph;B\n~~~\n",
+            format!("~~~mermaid\n{source}~~~\n").repeat(4)
+        );
+        page.document(&parse(&text).unwrap(), &text, 720.).unwrap();
+        assert_eq!(page.figures.len(), 4);
+        let words: String = page
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            words.contains("그림이 너무 많아 원문으로 보입니다") && words.contains("graph;B"),
+            "{words}"
+        );
+    }
+
+    #[test]
+    fn mermaid_parts_are_counted_across_the_page() {
+        let many = |from: usize| {
+            (0..500)
+                .map(|n| format!("n{}", from + n))
+                .collect::<Vec<_>>()
+        };
+        let block = |names: &[String]| format!("~~~mermaid\ngraph;{}\n~~~\n", names.join(";"));
+        let text = block(&many(0)).repeat(21) + "~~~mermaid\ngraph;A\n~~~\n";
+        let mut page = Page::new(&|_| false, &Fixed);
+        for _ in 0..2 {
+            (page.count, page.bytes, page.parts) = (0, 0, 0);
+            page.items.clear();
+            page.document(&parse(&text).unwrap(), &text, 720.).unwrap();
+            assert_eq!(page.figures.len(), 20);
+            let is_drawn = |item: &&Item| matches!(item, Item::Figure { .. });
+            assert_eq!(page.items.iter().filter(is_drawn).count(), 20);
+        }
+    }
+
+    #[test]
+    fn mermaid_controls_use_core_widths() {
+        let measure = kestrel_macos::CoreMeasure::new().unwrap();
+        let mut page = Page::new(&|_| false, &measure);
+        page.controls("흐름도", 0., 720., false).unwrap();
+        let mut edge = 720.;
+        for (item, label) in page.items.iter().zip(["SVG", "PNG", "원문"]) {
+            let Item::Text { x, text, font, .. } = item else {
+                panic!()
+            };
+            assert_eq!(text, label);
+            let width = measure.metrics(*font, label).unwrap().width;
+            assert!((edge - x - width).abs() < 0.001);
+            edge = x - 12.;
+        }
+        assert_eq!(page.hits.len(), 3);
+    }
+
+    #[test]
+    fn mermaid_failure_roles() {
+        let mut page = Page::new(&|_| false, &Fixed);
+        for (bytes, role, word) in [
+            (0, Role::Danger, "그림으로"),
+            (FIGURE_BYTES, Role::Muted, "그림이"),
+        ] {
+            page.bytes = bytes;
+            page.code("mermaid", "unknown", 0., 720.).unwrap();
+            assert!(page.items.iter().any(|item|matches!(item,Item::Text{text,role:ink,..} if text.starts_with(word)&&*ink==role)));
+        }
+    }
+
+    #[test]
+    fn mermaid_demo_contains_all_four_kinds() {
+        let text = include_str!("note/demo/diagrams.md");
+        let mut page = Page::new(&|_| false, &Fixed);
+        page.document(&parse(text).unwrap(), text, 720.).unwrap();
+        assert_eq!(page.figures.len(), 4);
+        for name in ["시퀀스", "흐름도", "마인드맵", "연표"] {
+            assert!(page.figures.values().any(|f| f.kind == name));
+        }
     }
 }
