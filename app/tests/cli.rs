@@ -12,7 +12,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const USAGE_LINE: &str = "\
 usage: kestrel <command>\n\
-\x20        daemon | status | stop\n\
+\x20        daemon | status | stop | mcp\n\
 \x20        projects | add <folder> | remove <folder> | rename <name> [folder]\n\
 \x20        clone <owner/name> [folder] | branches [folder]\n\
 \x20        space [--new] <branch> [folder] | space --pr <number> [folder]\n\
@@ -375,5 +375,42 @@ fn render_shell_six_size_scale_combinations_write_expected_ihdr_dimensions() -> 
             "{w}x{h}@{scale}x"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn mcp_without_a_daemon_stays_on_stdio() -> TestResult {
+    use std::io::Write;
+    use std::process::Stdio;
+    let home = TempDir::new("mcp")?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .arg("mcp")
+        .env("HOME", &home.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let requests = r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_notes"}}
+{"jsonrpc":"2.0","id":4,"method":"ping"}
+"#;
+    child
+        .stdin
+        .take()
+        .ok_or("stdin")?
+        .write_all(requests.as_bytes())?;
+    let output = child.wait_with_output()?;
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stderr)?.lines().count(), 1);
+    let out = String::from_utf8(output.stdout)?;
+    assert_eq!(out.lines().count(), 4);
+    assert!(
+        out.contains("\"tools\":[]")
+            && out.contains("\"isError\":true")
+            && out.contains("\"id\":4"),
+        "{out}"
+    );
+    assert!(entry_names(&home.0)?.is_empty());
     Ok(())
 }

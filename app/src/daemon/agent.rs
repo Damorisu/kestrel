@@ -56,6 +56,7 @@ pub(super) enum Told {
 }
 
 pub(super) struct Runner {
+    pub(super) process: Option<kestrel_sys::lineage::ProcInfo>,
     pen: Option<SyncSender<Vec<u8>>>,
     child: Arc<Mutex<Child>>,
 }
@@ -470,6 +471,7 @@ impl Runner {
         let mut child = spawn.spawn().ok()?;
         let (stdin, stdout) = (child.stdin.take()?, child.stdout.take()?);
         let stderr = child.stderr.take()?;
+        let process = kestrel_sys::lineage::proc_info(child.pid()).ok().flatten();
         let child = Arc::new(Mutex::new(child));
         let (pen, lines) = sync_channel(LINES);
         let words = Arc::new(Mutex::new(String::new()));
@@ -505,6 +507,7 @@ impl Runner {
             return None;
         }
         Some(Self {
+            process,
             pen: Some(pen),
             child,
         })

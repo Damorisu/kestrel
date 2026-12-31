@@ -6,7 +6,7 @@
 
 - 공급자는 `Claude`·`Agy`·`Codex`, 그리고 사용자가 적은 명령을 돌리는 `Plain`이다. 공급자마다 `Adapter` 하나가 다음을 맡는다: `greet`(인사), `say`(지시), `stop`(멈춤. 보낼 것이 없으면 없음), `settle`(허용의 답), `report`(부르는 쪽이 대신 실행한 명령의 결과), `hear`(받은 메시지. 판단하는 `Guard`를 함께 받는다), `in_turn`(공급자가 끝을 알려 줄 차례가 도는지), `has_background`(차례가 끝나도 도는 일이 있는지).
 - `settle`의 답은 공급자에게 보낼 `Answer::Reply`이거나, 부르는 쪽이 대신 실행할 명령인 `Answer::Run`이다. 실행했으면 출력과 끝난 번호를 같은 요청 번호로 `report`에 준다.
-- `Opening { home, folder, session, model, manner, instructions, watch, fence }`는 여는 조건이다. 사용자 홈, 폴더, 이어 갈 세션 번호, 고른 모델, 방식, 지침 파일, 지켜볼 자리, 샌드박스에 열고 닫을 자리와 지침(`Fence { scratch, readable, closed, guides }`, codex만)이다. `arguments(provider, Option<&Opening>)`, `environment(provider)`, `adapter(provider, first_ask, Option<&Opening>)`가 인자, 환경, 어댑터를 준다. `Opening`이 없으면 판과 모델만 알아보고 세션은 열지 않는다.
+- `Opening { home, folder, session, model, manner, instructions, watch, fence, tools, adds }`는 여는 조건이다. 사용자 홈, 폴더, 이어 갈 세션 번호, 고른 모델, 방식, 지침 파일, 지켜볼 자리, 샌드박스에 열고 닫을 자리와 지침(`Fence { scratch, readable, closed, guides }`, codex만)이다. `arguments(provider, Option<&Opening>)`, `environment(provider)`, `adapter(provider, first_ask, Option<&Opening>)`가 인자, 환경, 어댑터를 준다. `Opening`이 없으면 판과 모델만 알아보고 세션은 열지 않는다.
 - `Heard`는 `Known { version, models }`(확인한 판과 고를 수 있는 모델. 판은 보이는 ASCII 글자 64자까지이고, 수 셋을 점으로 이은 뒤에는 `-`나 `+`로 시작하는 꼬리만 붙을 수 있다), `SignedOut`(로그인해야 함), `Visit(주소)`(브라우저로 열 로그인 주소), `Ready`, `Session { id, model }`, `Act`, `Ask`, `Withdrawn`, `Reply`, `Used(u64)`(이번 차례에 지금까지 쓴 토큰)다. `Unfit`은 까닭을 담은 고정된 한국어 문장이고, 받으면 데몬이 그 프로세스를 끝낸다.
 - 공급자가 보내는 요청마다 번호가 있어야 한다. 번호는 글이나 수이고 1~100바이트다. 없거나 길거나, 어댑터가 사는 동안 한 번이라도 온 번호면 `Unfit`이다. claude의 번호는 글이어야 한다. 한 번호에 답이 둘로 갈리면 무엇을 허용했는지 알 수 없기 때문이다. 온 번호는 잊지 않고, 하나에 512바이트를 더해 모두 64 MiB까지 둔다. 넘으면 `Unfit`이다.
 - 모델을 따로 물어야 하는 공급자는 `listing(provider)`가 그 인자를, `listed(output)`이 그 답(`번호<탭>이름` 줄)에서 모델을 준다. 번호가 `is_model`에 맞지 않는 줄은 버린다.
@@ -187,3 +187,17 @@
 12. 퍼즈 대상(승인 없는 명령): 어떤 명령과 지시에서도 패닉이 없고, 지시는 `{지시}`를 적은 인자나 표준 입력 밖으로 나가지 않는다. 출력을 어디서 잘라 넣어도 같은 글이 되고 제어 문자가 남지 않는다.
 13. codex의 여는 답에서 승인 방식·검토자·프로필·샌드박스·지침 파일·대화 번호 가운데 하나라도 다르면 `Ready`가 나오지 않는다. 로그인 주소는 정한 자리일 때만 나온다.
 14. codex의 파일 변경은 허용한 요청과 끝난 변경이 같을 때만 기록되고, 아니면 `Unfit`이다. 모르는 요청과 다른 대화의 요청은 허용되지 않는다. 첫 소식이 차례 밖이나 다른 차례의 번호로 온 호출은 열린 채 남지 않고, 그 번호로 다시 열리지도 않는다. 열려 있던 호출이 다른 차례의 번호로 또 오면 허용받지 않은 것이 되고, 제 차례의 요청으로 다시 허용받아야 한다.
+
+## 노트 도구
+
+- 셋 모두 `Setup.notes`가 있을 때만 붙인다. 서버 이름은 `kestrel`, 명령은 데몬 자신의 실행 파일의 절대 경로, 인자는 `mcp` 하나, 환경은 더하지 않는다. `Opening`에 `tools: Option<&Path>`(실행 파일)와 `adds: bool`을 더한다.
+- 어댑터는 스스로 허용하지 않는다. 우리 서버의 정해진 도구 이름일 때만 데몬의 판단에 자기 것(`Look.own`)이라고 알리고, 데몬은 에이전트가 일하는 중일 때만 사람에게 묻지 않고 지나가게 한다. 범위를 지키고 덧붙이기를 묻는 것도 데몬이다. 서버 이름이 다르거나 도구 이름이 다르면 지금처럼 거부하거나 `Unfit`이다. `adds`가 아니거나 방식이 `Reads`면 `append_to_note`도 정해진 이름이 아니다.
+- 부름과 결과는 데몬만 기록한다. `search_notes`는 찾기(찾을 말), `list_notes`는 찾기(폴더), `read_note`는 읽기(경로), `append_to_note`는 쓰기(경로), `list_agents`는 그 밖.
+- 붙지 못하면 기록에 ‘노트 도구를 붙이지 못했습니다’와 까닭을 한 줄 남기고 일은 이어 간다.
+- 실측(2026-12-27, 가짜 서버):
+  - 셋 모두 `server/discover`(판 `2026-07-28`)를 먼저 보내고, `-32601`을 받으면 `initialize`로 간다. claude 2.1.358과 agy는 `2025-11-25`, codex 0.177.4는 `2025-06-18`을 말한다. 그래서 서버는 `initialize`의 판이 아는 것이면 그대로, 모르면 `2025-11-25`를 답한다. 아는 것: `2025-11-25`·`2025-06-18`·`2025-03-26`·`2024-11-05`. `resources/list`처럼 광고하지 않은 요청도 온다(codex). `-32601`로 답하면 된다.
+  - claude: `--mcp-config`에 `{"mcpServers":{"kestrel":{"command":…,"args":["mcp"],"alwaysLoad":true}}}`를 글로 준다. `system/init`의 `tools`에 `mcp__kestrel__<도구>`가, `mcp_servers`에 `{"name":"kestrel","status":"connected"}`가 온다. 시작 메시지의 도구 검사는 이 이름들까지 받아들인다. 서버가 없거나 연결되지 않았으면 기록에 남긴다. 물음은 `can_use_tool`의 `tool_name` = `mcp__kestrel__<도구>`, `mcp_server.name` = `kestrel`이다. 둘 다 맞아야 자기 것이다.
+  - codex: `-c mcp_servers={kestrel={command=…,args=["mcp"],default_tools_approval_mode="approve",startup_timeout_sec=20,tool_timeout_sec=2400}}`. 묻지 않는다. `mcpServer/startupStatus/updated`의 `status`가 `ready`나 `failed`로 온다. 부름은 `mcpToolCall` 항목의 `server`·`tool`·`arguments`, 답은 `result.content[].text`나 `error.message`다. 서버를 둘 띄운다(목록용과 대화용). 샌드박스 밖에서 돈다. `is_foreign`은 `kestrel` 서버의 정해진 도구를 우리 것으로 본다.
+  - agy: `session/new`와 `session/resume`의 `mcpServers`에 `{"name":"kestrel","command":…,"args":["mcp"],"env":[]}`. 로그인 오류 외에 세션 열기가 실패하면 까닭을 적고 서버 없이 한 번 더 연다. agy는 도구 설명을 `~/.gemini/antigravity-cli/mcp/kestrel/<도구>.json`에 스스로 적고 `read_file`로 묻지 않고 읽는다. 정확히 이 폴더의 `<정해진 도구>.json`을 읽는 것만 자기 자료로 본다. 물음은 `session/request_permission`의 `toolCall.name` = `call_mcp_tool`, `rawInput` = `{"ServerName":"kestrel","ToolName":…,"Arguments":{…}}`이고 고를 것은 `allow`와 `deny`다. 답은 `tool_call_update`의 `rawOutput`이다.
+  - 프로세스의 계보: 셋 모두 우리 서버의 조상에 공급자 프로세스가 있다. 프로세스 그룹은 다를 수 있다(codex).
+- 허용을 기다리는 동안(30분까지) 부름은 답 없이 열려 있다. 실측으로 claude와 agy 모두 150초를 기다렸다가 답을 제대로 받았다(claude는 30초마다 `tool_progress`를 보낸다. 이것은 버린다). claude는 30분 동안 소식이 없으면 끊으므로, 부름의 `_meta.progressToken`이 있으면 `kestrel mcp`가 60초마다 `notifications/progress`를 보낸다. codex는 `tool_timeout_sec=2400`으로 기다린다. 공급자가 먼저 끊거나 취소하면 대기열의 요청도 거둔다.

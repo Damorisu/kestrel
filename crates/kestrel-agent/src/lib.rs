@@ -89,6 +89,8 @@ pub trait Adapter: Send {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Opening<'a> {
+    pub tools: Option<&'a Path>,
+    pub adds: bool,
     pub home: &'a str,
     pub folder: &'a str,
     pub session: Option<&'a str>,
@@ -99,11 +101,40 @@ pub struct Opening<'a> {
     pub fence: Option<&'a Fence>,
 }
 
+#[derive(Default)]
+struct Server {
+    command: Option<String>,
+    adds: bool,
+}
+
+impl Server {
+    fn new(opening: Option<&Opening>) -> Self {
+        Self {
+            command: opening.and_then(|o| o.tools?.to_str()).map(str::to_owned),
+            adds: opening.is_some_and(|o| o.adds && o.manner != Manner::Reads),
+        }
+    }
+
+    fn owns(&self, name: &str) -> bool {
+        self.command.is_some()
+            && (matches!(
+                name,
+                "list_agents" | "list_notes" | "read_note" | "search_notes"
+            ) || self.adds && name == "append_to_note")
+    }
+
+    fn failed(reason: &str) -> Heard {
+        Heard::Act(Act::Trouble(format!(
+            "노트 도구를 붙이지 못했습니다. {reason}"
+        )))
+    }
+}
+
 pub fn arguments(provider: Provider, opening: Option<&Opening>) -> Vec<OsString> {
     match provider {
         Provider::Claude => Claude::arguments(opening),
         Provider::Agy => Acp::arguments(opening),
-        Provider::Codex => Codex::arguments(),
+        Provider::Codex => Codex::arguments(opening),
         Provider::Plain => Vec::new(),
     }
 }

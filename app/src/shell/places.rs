@@ -32,6 +32,7 @@ pub(super) enum Purpose {
     Erase(Key),
     Choice(Vec<Choice>),
     Manner(Option<Key>),
+    Scope(Option<Key>, Vec<Option<kestrel_proto::Notes>>),
     Cap(Option<Key>),
     Draft(Draft),
     Forget(Vec<String>),
@@ -52,6 +53,7 @@ pub(super) enum Place {
     Erased(Key),
     Chosen(Setup),
     Adapted(Option<Key>, Manner),
+    Scoped(Option<Key>, Option<kestrel_proto::Notes>),
     Capped(Option<Key>, Option<u64>),
     Drafted(Draft, String),
     Forgotten(String),
@@ -113,6 +115,11 @@ impl Palette {
                 let choice = choices.find(|(_, id)| Id(*id) == chosen)?.0;
                 choice.setup.map(Place::Chosen)
             }
+            Purpose::Scope(agent, choices) => choices
+                .into_iter()
+                .zip(FIRST..)
+                .find(|(_, id)| Id(*id) == chosen)
+                .map(|(notes, _)| Place::Scoped(agent, notes)),
             Purpose::Manner(agent) => manner_at(chosen).map(|manner| Place::Adapted(agent, manner)),
             Purpose::Cap(agent) => cap_at(chosen).map(|cap| Place::Capped(agent, cap)),
             Purpose::Draft(draft) => Some(Place::Drafted(draft, written)),
@@ -194,6 +201,7 @@ impl Shell {
             | Purpose::Doomed
             | Purpose::Erase(_)
             | Purpose::Manner(_)
+            | Purpose::Scope(..)
             | Purpose::Cap(_)
             | Purpose::Forget(_) => {}
             Purpose::Choice(_) => {
@@ -338,6 +346,7 @@ impl Shell {
                 return Ok(());
             }
             Place::Chosen(choice) => return self.settle_on(choice, measure),
+            Place::Scoped(agent, notes) => return self.set_scope(agent, notes, measure),
             Place::Adapted(agent, manner) => return self.set_manner(agent, manner, measure),
             Place::Capped(agent, cap) => return self.set_cap(agent, cap, measure),
             Place::Drafted(draft, written) => return self.go_on(draft, &written, measure),

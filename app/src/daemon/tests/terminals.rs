@@ -29,6 +29,7 @@ pub(super) fn ghostty() -> (Hand, Receiver<Job>) {
 pub(super) fn anyone(mode: Mode) -> Option<Role> {
     Some(match mode {
         Mode::Window => Role::App,
+        Mode::Tools => Role::Tool,
         Mode::Command => Role::Client,
     })
 }

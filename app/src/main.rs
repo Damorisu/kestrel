@@ -25,7 +25,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 usage: kestrel <command>\n\
-\x20        daemon | status | stop\n\
+\x20        daemon | status | stop | mcp\n\
 \x20        projects | add <folder> | remove <folder> | rename <name> [folder]\n\
 \x20        clone <owner/name> [folder] | branches [folder]\n\
 \x20        space [--new] <branch> [folder] | space --pr <number> [folder]\n\

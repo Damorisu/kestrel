@@ -184,7 +184,7 @@ fn tab_visits_each_visible_control_in_order() {
     let regions = areas(&mut shell);
     let mut order = FOCUS_ORDER.to_vec();
     order.retain(|area| regions.shows(*area));
-    assert_eq!(order.len(), FOCUS_ORDER.len() - 15);
+    assert_eq!(order.len(), FOCUS_ORDER.len() - 16);
     let start = order.iter().position(|a| *a == Area::Tree).unwrap() + 1;
     order.rotate_left(start);
     for expected in order {

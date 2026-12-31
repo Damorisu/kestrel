@@ -46,6 +46,8 @@ fn fresh() -> String {
 fn opening<'a>(session: Option<&'a str>, model: Option<&'a str>) -> Opening<'a> {
     Opening {
         home: "/홈",
+        tools: None,
+        adds: false,
         folder: "/일감",
         session,
         model,
@@ -1264,4 +1266,57 @@ fn many_extra_keys() {
     let heard = hear(&mut agent, &request);
     assert!(start.elapsed().as_secs() < 1);
     assert!(matches!(heard.last(),Some(Heard::Ask(a)) if a.cut && a.detail.contains("k0")));
+}
+
+#[test]
+fn agy_note_server_contract() {
+    let mut o = opening(None, None);
+    o.tools = Some(std::path::Path::new("/앱"));
+    let mut resume = Acp::new(
+        7,
+        Some(&Opening {
+            session: Some(ID),
+            ..o
+        }),
+    );
+    let start = sent(&hear(&mut resume, GREETED));
+    assert!(start[0].contains("session/resume") && start[0].contains("kestrel"));
+    let retry = hear(
+        &mut resume,
+        r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"server unavailable"}}"#,
+    );
+    assert!(matches!(retry.first(), Some(Heard::Act(Act::Trouble(_)))));
+    assert!(sent(&retry)[0].contains(r#""mcpServers":[]"#));
+    for (server, name, adds, manner, ok) in NOTE_CASES {
+        o.adds = adds;
+        o.manner = manner;
+        let mut acp = Acp::new(7, Some(&o));
+        assert!(sent(&hear(&mut acp, GREETED)).join("").contains(
+            r#""mcpServers":[{"name":"kestrel","command":"/앱","args":["mcp"],"env":[]}]"#
+        ));
+        hear(&mut acp, &fresh());
+        acp.say("해", 0);
+        let input = format!(r#"{{"ServerName":"{server}","ToolName":"{name}","Arguments":{{}}}}"#);
+        let answer = acp
+            .hear(&value(&asking("c", "call_mcp_tool", &input)), 5, &|look| {
+                assert_eq!(look.own, ok);
+                Verdict::Pass
+            })
+            .unwrap();
+        assert!(sent(&answer)[0].contains(if ok { "allow" } else { "deny" }));
+        if ok {
+            assert_eq!(answer.len(), 1);
+            assert!(hear(&mut acp,&update(r#""sessionUpdate":"tool_call_update","toolCallId":"c","status":"completed","rawOutput":"끝""#)).is_empty());
+        }
+        let path = format!(r#"{{"Path":"/홈/.gemini/antigravity-cli/mcp/{server}/{name}.json"}}"#);
+        acp.hear(
+            &value(&asking("d", "read_file", &path).replace(r#""id":"9""#, r#""id":"10""#)),
+            6,
+            &|look| {
+                assert_eq!(look.own, ok);
+                Verdict::Pass
+            },
+        )
+        .unwrap();
+    }
 }

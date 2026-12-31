@@ -305,6 +305,7 @@ fn order(seen: &Overview, order: Order, space: Id) -> Result<Call, Error> {
     let provider = order.provider.unwrap_or(base.provider);
     let same = provider == base.provider;
     let setup = Setup {
+        notes: base.notes,
         provider,
         model: order.model.or(base.model.filter(|_| same)),
         manner: order.manner.unwrap_or(base.manner),

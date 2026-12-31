@@ -61,6 +61,8 @@ fn fence() -> Fence {
 fn asking<'a>(session: Option<&'a str>, manner: Manner, fence: &'a Fence) -> Opening<'a> {
     Opening {
         home: "/홈",
+        tools: None,
+        adds: false,
         folder: "/합성",
         session,
         model: Some("m-1"),
@@ -1961,5 +1963,80 @@ fn sandbox_command_skips_guard() {
     for (step, status) in [("started", "inProgress"), ("completed", "completed")] {
         let msg = command(step, "c-1", &format!(r#""status":"{status}""#));
         codex.hear(&value(&msg), 5, &|_| panic!()).unwrap();
+    }
+}
+
+#[test]
+fn codex_note_server_contract() {
+    let fence = fence();
+    let mut o = asking(None, Manner::Asks, &fence);
+    assert_eq!(
+        arguments(Provider::Codex, Some(&o)),
+        arguments(Provider::Codex, None)
+    );
+    o.tools = Some(std::path::Path::new("/앱"));
+    assert_eq!(
+        arguments(Provider::Codex, Some(&o)).last().unwrap(),
+        r#"mcp_servers={kestrel={command="/앱",args=["mcp"],default_tools_approval_mode="approve",startup_timeout_sec=20,tool_timeout_sec=2400}}"#
+    );
+    let layer = r#"{"name":{"type":"sessionFlags"},"config":{"mcp_servers":{"kestrel":{"command":"/앱","args":["mcp"],"default_tools_approval_mode":"approve","startup_timeout_sec":20,"tool_timeout_sec":2400}}}}"#;
+    for bad in [
+        layer.replace("kestrel", "kestreL"),
+        layer.replace("/앱", "/다름"),
+        layer.replace("\"kestrel\":", "\"other\":{},\"kestrel\":"),
+    ] {
+        let mut c = Codex::new(7, Some(&o));
+        hear(&mut c, GREETED);
+        unfit(&mut c, &configured(&bad));
+    }
+    let mut c = Codex::new(7, Some(&o));
+    for status in ["ready", "failed"] {
+        let notice = notice(
+            "mcpServer/startupStatus/updated",
+            &format!(r#""name":"kestrel","status":"{status}""#),
+        );
+        let heard = hear(&mut c, &notice);
+        assert_eq!(
+            matches!(heard.as_slice(), [Heard::Act(Act::Trouble(_))]),
+            status == "failed"
+        );
+    }
+    for (server, name, adds, manner, ok) in NOTE_CASES {
+        o.adds = adds;
+        o.manner = manner;
+        let mut c = Codex::new(7, Some(&o));
+        let rules = if manner == Manner::Reads {
+            RULED.replace("on-request", "never")
+        } else {
+            RULED.into()
+        };
+        for line in [
+            GREETED,
+            &configured(layer),
+            SIGNED_IN,
+            &opened(&rules, BOXED, ""),
+        ] {
+            hear(&mut c, line);
+        }
+        c.say("해", 0);
+        hear(&mut c, &begun("id-1"));
+        let fields = format!(
+            r#""id":"c","type":"mcpToolCall","server":"{server}","tool":"{name}","arguments":{{"path":"a.md"}}"#
+        );
+        if ok {
+            assert!(hear(&mut c, &item("started", &fields)).is_empty());
+            assert!(
+                hear(
+                    &mut c,
+                    &item(
+                        "completed",
+                        &format!(r#"{fields},"result":{{"content":[{{"text":"끝"}}]}}"#)
+                    )
+                )
+                .is_empty()
+            );
+        } else {
+            unfit(&mut c, &item("started", &fields));
+        }
     }
 }

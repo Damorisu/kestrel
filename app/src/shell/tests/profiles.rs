@@ -343,3 +343,117 @@ fn only_a_person_starts_or_tells_a_command_without_approval() {
     assert_eq!(tied.sees(Area::Choice), "claude · 기본 모델  ▾");
     assert!(middle(&tied, Area::Manner).0 > 0.0);
 }
+
+#[test]
+fn note_scopes_survive_search_profiles_and_narrow_windows() {
+    let hawk = project("매", None);
+    let mut tied = start(&hawk, &[]);
+    assert_eq!(tied.sees(Area::Scope), "");
+    let folder = super::notes::Folder::new();
+    for i in 0..210 {
+        std::fs::create_dir(folder.0.join(format!("f{i:03}"))).unwrap();
+        folder.write(&format!("f{i:03}/a.md"), "");
+    }
+    let long = "z".repeat(240);
+    std::fs::create_dir(folder.0.join(&long)).unwrap();
+    folder.write(&format!("{long}/a.md"), "");
+    tied.shell.open_vault(&folder.0).unwrap();
+    command(&mut tied.shell, NEW_AGENT);
+    tied.asks();
+    show(&tied.shell, 960., 600.);
+    let regions = super::areas(&mut tied.shell);
+    let buttons = [Area::Choice, Area::Manner, Area::Scope, Area::Cap].map(|a| regions.get(a));
+    for pair in buttons.windows(2) {
+        assert!(pair[0].right() <= pair[1].x() && pair[0].w() > 0.);
+    }
+    assert!(buttons[3].right() <= regions.get(Area::Send).right());
+    push(&mut tied, Area::Scope);
+    assert!(tied.sees(Area::Results).contains("모든 노트 읽고 덧붙이기"));
+    write(&mut tied, "f209/ 읽고", false);
+    assert!(tied.shell.projects.choice().notes.is_none());
+    push(&mut tied, Area::Scope);
+    typed(&mut tied.shell, "f209/ 읽고");
+    assert!(
+        tied.sees(Area::Results).contains("f209/ 읽고"),
+        "{} {:?}",
+        tied.sees(Area::Results),
+        tied.shell.palette.as_ref().map(|p| p.all.len())
+    );
+    enter(&mut tied, true);
+    let setup = tied.shell.projects.choice();
+    let scope = setup.notes.as_ref().unwrap();
+    assert_eq!(scope.folder, "f209");
+    assert!(scope.adds);
+    command(&mut tied.shell, KEEP_PROFILE);
+    write(&mut tied, "노트용", true);
+    enter(&mut tied, true);
+    assert_eq!(
+        tied.asks(),
+        [Call::Keep {
+            profile: named("노트용", "", setup)
+        }]
+    );
+    push(&mut tied, Area::Scope);
+    write(&mut tied, "zzzz", true);
+    show(&tied.shell, 960., 600.);
+    assert_eq!(tied.shell.projects.choice().notes.unwrap().folder, long);
+    assert!(!tied.sees(Area::Scope).is_empty());
+}
+
+#[test]
+fn another_vault_stays_with_a_profile_and_an_idle_agent() {
+    let hawk = project("매", None);
+    let setup = Setup {
+        notes: Some(kestrel_proto::Notes {
+            vault: "/다른".into(),
+            folder: "모임".into(),
+            adds: false,
+        }),
+        ..Setup::usual(Provider::Claude)
+    };
+    let profile = named("정리", "", setup.clone());
+    let mut tied = start(&hawk, &[profile]);
+    let folder = super::notes::Folder::with_notes();
+    tied.shell.open_vault(&folder.0).unwrap();
+    command(&mut tied.shell, NEW_AGENT);
+    command(&mut tied.shell, CHOOSE);
+    write(&mut tied, "정리", true);
+    assert!(tied.sees(Area::Scope).contains("다른"));
+    assert_eq!(tied.shell.projects.choice(), setup);
+    typed(&mut tied.shell, "해");
+    order(&mut tied, SEND, true);
+    let run = Call::Run {
+        space: hawk.spaces[0].id,
+        setup: setup.clone(),
+        text: "해".into(),
+    };
+    assert!(tied.asks().contains(&run));
+    let mut worker = Agent {
+        setup,
+        ..agent(&hawk, "해")
+    };
+    tied.happen([
+        overview(&hawk, from_ref(&worker), &[]),
+        Happening::Answer(run, Ok(Reply::Added(worker.id))),
+    ]);
+    assert_eq!(tied.sees(Area::Scope), "");
+    worker.condition = Condition::Resting;
+    tied.happen([overview(&hawk, from_ref(&worker), &[])]);
+    assert!(tied.sees(Area::Summary).contains("노트: 다른/모임 읽기"));
+    tied.asks();
+    for by_hand in [false, true] {
+        push(&mut tied, Area::Scope);
+        write(&mut tied, "쓰지 않음", by_hand);
+        assert_eq!(
+            tied.asks(),
+            if by_hand {
+                vec![Call::Notes {
+                    agent: worker.id,
+                    notes: None,
+                }]
+            } else {
+                vec![]
+            }
+        );
+    }
+}

@@ -1,22 +1,22 @@
-# kestrel-proto 명세 (M5~M6)
+# kestrel-proto 명세 (M5~M7)
 
 - 데몬과 창·명령줄이 주고받는 말의 형이다. json의 `rpc`(Strict)와 `jsonl`을 쓰고, 소켓과 파일은 모른다. 모든 값은 받는 쪽에서 형으로 바꾼 뒤에만 쓴다.
 
 ## 틀
 
-- 한 줄이 메시지 하나다. 요청은 64 KiB(`MAX_REQUEST`), 데몬이 보내는 줄은 16 MiB(`MAX_REPLY`)까지이고 깊이는 16이다. 넘거나 틀린 줄을 보낸 연결은 끊는다.
+- 한 줄이 메시지 하나다. 요청은 64 KiB(`MAX_REQUEST`), `tool.call`은 16 KiB의 글이 이스케이프되어도 들어가게 128 KiB(`MAX_TOOL_REQUEST`), 데몬이 보내는 줄은 16 MiB(`MAX_REPLY`)까지이고 깊이는 16이다. 넘거나 틀린 줄을 보낸 연결은 끊는다.
 - 첫 메시지는 `hello`다. 판 번호는 주고받지 않는다. 데몬이 같은 판의 프로그램인지를 코드 해시로 확인하기 때문이다(`daemon.md` 역할 판정).
 - 데몬이 먼저 보내는 것은 알림뿐이다. `overview`는 목록이 바뀔 때마다 전체를 보내고, `moments`는 따라가는 에이전트의 새 기록을 보내고, `stopping`은 데몬이 스스로 끝나기 직전에 한 번 보낸다.
 
 ## 형
 
-- `Mode`: `Window`·`Command`. 접속한 쪽이 자기를 무엇으로 띄웠는지다.
+- `Mode`: `Window`·`Command`·`Tools`. 접속한 쪽이 자기를 무엇으로 띄웠는지다.
 - `Role`: `App`·`Client`·`Tool`. `name(&self)`은 각각 `app`·`client`·`tool`을 돌려준다. 데몬이 정한다. 판정은 `daemon.md`에 있다.
 - `Call`: 요청이다. `method(&self)`가 이름을, `allows(&self, Role) -> bool`이 역할마다의 허용을 정한다.
 
 | 요청 | 이름 | 인자 | 결과 | 허용 |
 |---|---|---|---|---|
-| `Hello` | `hello` | mode | `Welcome(Role)` | 모두 |
+| `Hello` | `hello` | mode | `Welcome(Role)`, `Tools`이면 `{ adds }` | 모두 |
 | `Status` | `status` | – | `Status { pid, started, windows, projects }` | 모두 |
 | `Stop` | `stop` | – | 없음 | App·Client |
 | `Watch` | `watch` | – | `Overview { projects, terminals, agents, checkups, profiles }`, 그 뒤로 알림 | App·Client |
@@ -33,7 +33,7 @@
 | `Begin` | `terminal.begin` | id | path, command(있을 때만 원문) | App·Client |
 | `Finish` | `terminal.finish` | id, code(0~255) | 없음 | App·Client |
 | `Check` | `agent.check` | – | 없음. 도구를 살펴보고 결과를 `overview`로 알린다 | App·Client |
-| `Run` | `agent.run` | space, `Setup`의 멤버, text | `Added(Id)` | App·Client. 승인 없는 명령은 **App만** |
+| `Run` | `agent.run` | space, `Setup`의 멤버, text | `Added(Id)` | App·Client. 승인 없는 명령과 노트를 지정한 실행은 **App만** |
 | `Say` | `agent.say` | id, text | 없음 | App·Client |
 | `Halt` | `agent.stop` | id | 없음 | App·Client |
 | `Shelve` | `agent.archive` | id, archived | 없음 | App·Client |
@@ -42,6 +42,8 @@
 | `Settle` | `agent.settle` | id, ask, allowed | 없음 | **App만** |
 | `Cap` | `agent.cap` | id, cap? | 없음. 없으면 상한을 없앤다 | **App만** |
 | `Manner` | `agent.manner` | id, manner? | 없음. 없으면 묻고 한다 | **App만** |
+| `Notes` | `agent.notes` | agent, notes? | 없음. 없으면 노트를 쓰지 않는다 | **App만** |
+| `Tool` | `tool.call` | name, arguments | `{ text, failed }` | **Tools 접속만** |
 | `Describe` | `agent.describe` | id, title, labels? | 없음. 없으면 라벨을 모두 뗀다 | App·Client |
 | `Erase` | `agent.delete` | id | 없음 | **App만** |
 | `Keep` | `profile.keep` | name, note?, `Setup`의 멤버 | 없음. 같은 이름이 있으면 바꾼다 | **App만** |
@@ -54,7 +56,9 @@
 - `Source`: `New(String)`·`Branch(String)`·`Pull(u32)`. 작업 공간을 무엇에서 만드는지다. PR 번호는 1부터다.
 - `clean_branch(&str) -> Option<&str>`는 앞뒤 공백을 빼고 git이 받는 브랜치 이름만 돌려준다. `-`로 시작하는 이름과 `HEAD`는 받지 않는다. `clean_repository(&str) -> Option<String>`은 `owner/repo`, `https://github.com/…`, `git@github.com:…`만 받아 `.git`으로 끝나는 주소 하나로 맞춘다. 읽을 때는 이미 맞춰진 이름과 주소만 받는다. `repository_name`은 주소의 저장소 이름이다.
 - `Checkup { provider, path, version, models, trouble, signed_out }`: 도구 하나를 살펴본 결과다. `path`는 찾은 프로그램, `version`은 확인한 판, `models`는 고를 수 있는 `Model { id, name }`, `trouble`은 쓸 수 없는 까닭, `signed_out`은 창에서 로그인할 수 있는 도구에 로그인해야 하는지다. 도구마다 하나까지다.
-- `Setup { provider, model, manner, cap, command }`: 에이전트를 어떻게 돌리는지다. `Provider`는 `Claude`·`Agy`·`Codex`·`Plain`(승인 없는 명령, 이름은 `command`), `model`은 고른 모델의 번호(없으면 도구의 기본), `Manner`는 `Asks`(`ask`, 묻고 하기)·`Reads`(`read`, 읽기만), `cap`은 토큰 상한(1 이상, 없으면 상한 없음)이다. `command`는 `Plain`에만 있고, `Plain`에는 다른 것을 정할 수 없다. 어긋나면 `Invalid`다. `Asks`는 쓰지 않는다. `Setup::usual(provider)`은 모두 기본값이다.
+- `Setup { provider, model, manner, cap, command, notes }`: 에이전트를 어떻게 돌리는지다. `Provider`는 `Claude`·`Agy`·`Codex`·`Plain`(승인 없는 명령, 이름은 `command`), `model`은 고른 모델의 번호(없으면 도구의 기본), `Manner`는 `Asks`(`ask`, 묻고 하기)·`Reads`(`read`, 읽기만), `cap`은 토큰 상한(1 이상, 없으면 상한 없음)이다. `command`는 `Plain`에만 있고, `Plain`에는 다른 것을 정할 수 없다. 어긋나면 `Invalid`다. `Asks`는 쓰지 않는다. `Setup::usual(provider)`은 모두 기본값이다.
+- `notes: Option<Notes>`는 없으면 쓰지 않는다. 옛 에이전트와 프로필도 그대로 읽는다. `Notes { vault, folder, adds }`는 볼트의 절대 경로, 맨 위 폴더 이름(빈 글이면 전체), 덧붙이기 여부다. 경로는 1,024바이트, 폴더 이름은 1,023바이트까지다. 둘에 제어 글자나 방향 제어 문자, 이름에 `/`나 첫 글자 `.`이 있으면 거절한다.
+- `Tools`의 인사는 덧붙이기가 가능한지 알려 준다. 그 뒤에는 `tool.call`만 받는다. 인자에 신원을 받지 않는다. 인사와 부름, 설정과 프로필을 주고받아 원래 값이 나오고 잘못된 범위는 거절되는지 확인한다.
 - `Profile { name, note, setup }`: 이름을 붙여 둔 `Setup`이다. `note`는 언제 쓰는지 적은 한 줄로 200자까지이고 비면 쓰지 않는다. 목록은 50개까지이고 이름이 겹치면 받지 않는다. `overview`의 `profiles`로 알린다.
 - `Agent { id, space, setup, title, labels, condition, opened, changed, model, tokens, asks, trail, past, archived }`: 목록에 싣는 에이전트다. `setup`의 멤버는 풀어서 쓰고, 고른 모델은 `choice`로 적는다. `model`은 도구가 알려 준 모델 이름, `Condition`은 `Waiting`(자리나 메모리를 기다림)·`Starting`·`Working`·`Resting`(다음 지시를 기다림)·`Stopped`(사용자가 멈춤)·`Failed`다. `asks`가 비어 있지 않으면 허용을 기다리는 중이다. `labels`는 5개까지이고 하나에 20자까지다. 공백·`#`·제어 문자가 없고 서로 달라야 하며, 비었으면 쓰지 않는다.
 - `split_title(&str) -> Option<(String, Vec<String>)>`은 한 줄로 적은 글을 제목과 라벨로 나눈다. 끝에 이어진 `#낱말`들이 라벨이고 겹친 것은 하나로 친다. `#`만 있는 낱말과 가운데의 `#낱말`은 제목이다. 제목이 비거나 한도를 넘으면 None이다. `join_title(&str, &[String]) -> String`은 그 반대다.
@@ -70,5 +74,5 @@
 
 1. 모든 요청·결과·알림·거절의 왕복이 같다. 요청 이름은 겹치지 않는다.
 2. 멤버가 빠짐, 형이 다름, 한도 초과, 모르는 이름과 번호를 거부하고 모르는 멤버는 무시한다.
-3. `Tool`은 `hello`와 `status`만 할 수 있다. `agent.sign_in`·`agent.settle`·`agent.cap`·`agent.manner`·`agent.delete`·`profile.keep`·`profile.forget`과 승인 없는 명령의 `agent.run`은 `App`만 할 수 있다.
+3. `Tools` 접속을 빼면 `Tool`은 `hello`와 `status`만 할 수 있다. `agent.sign_in`·`agent.settle`·`agent.cap`·`agent.manner`·`agent.notes`·`agent.delete`·`profile.keep`·`profile.forget`과 승인 없는 명령이나 노트를 지정한 `agent.run`은 `App`만 할 수 있다.
 4. 퍼즈 대상: 임의의 줄을 요청과 결과로 풀어도 패닉이 없고, 풀린 것은 다시 만들었다 풀어도 같다.

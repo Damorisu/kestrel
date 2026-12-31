@@ -231,6 +231,8 @@ fn the_arguments_never_let_it_run_unasked() {
     let plain = Claude::arguments(None);
     let opening = Opening {
         home: "/홈",
+        tools: None,
+        adds: false,
         folder: "/일감",
         session: Some("a-1"),
         model: Some("opus"),
@@ -277,6 +279,8 @@ fn the_arguments_never_let_it_run_unasked() {
 fn one_that_only_reads_has_no_other_tool() {
     let opening = Opening {
         home: "/홈",
+        tools: None,
+        adds: false,
         folder: "/일감",
         session: None,
         model: None,
@@ -876,6 +880,8 @@ fn a_number_is_never_used_twice() {
 fn a_talk_that_is_not_the_one_asked_for_never_goes_on() {
     let opening = Opening {
         home: "/홈",
+        tools: None,
+        adds: false,
         folder: "/일감",
         session: Some("a-1"),
         model: None,
@@ -1288,4 +1294,67 @@ fn many_extra_keys() {
     let heard = hear(&mut agent, &permission("c", "Bash", &input));
     assert!(start.elapsed().as_secs() < 1);
     assert!(matches!(heard.last(),Some(Heard::Ask(a)) if a.cut && a.detail.contains("k0")));
+}
+
+#[test]
+fn claude_note_server_contract() {
+    let base = Opening {
+        home: "/홈",
+        folder: "/일감",
+        tools: None,
+        adds: false,
+        session: None,
+        model: None,
+        manner: Manner::Asks,
+        instructions: None,
+        watch: None,
+        fence: None,
+    };
+    assert_eq!(Claude::arguments(Some(&base)), Claude::arguments(None));
+    let mut opening = Opening {
+        tools: Some(Path::new("/앱")),
+        ..base
+    };
+    assert_eq!(
+        Claude::arguments(Some(&opening)).last().unwrap(),
+        r#"{"mcpServers":{"kestrel":{"command":"/앱","args":["mcp"],"alwaysLoad":true}}}"#
+    );
+    let init = r#"{"type":"system","subtype":"init","permissionMode":"default","session_id":"a-1","tools":["Read","mcp__kestrel__read_note"],"mcp_servers":[{"name":"kestrel","status":"connected"}]}"#;
+    for (server, tool, adds, manner, ok) in NOTE_CASES {
+        opening.adds = adds;
+        opening.manner = manner;
+        let mut c = Claude::new(1, Some(&opening));
+        hear(&mut c, READY);
+        assert_eq!(hear(&mut c, init).len(), 1);
+        let tool = format!("mcp__kestrel__{tool}");
+        let input = r#"{"path":"a.md"}"#;
+        if ok {
+            assert!(hear(&mut c, &used("a", &tool, input)).is_empty());
+        }
+        let ask = permission("a", &tool, input).replace(
+            "\"input\":",
+            &format!(r#""mcp_server":{{"name":"{server}"}},"input":"#),
+        );
+        let answer = c
+            .hear(&value(&ask), 1, &|look| {
+                assert!(look.own);
+                Verdict::Pass
+            })
+            .unwrap();
+        assert!(sent(&answer)[0].contains(if ok { "allow" } else { "deny" }));
+        if ok {
+            assert!(hear(&mut c, &told_back("a")).is_empty());
+        }
+    }
+    let mut c = Claude::new(1, Some(&opening));
+    assert!(matches!(
+        hear(&mut c, &init.replace("connected", "failed")).last(),
+        Some(Heard::Act(Act::Trouble(_)))
+    ));
+    assert!(
+        c.hear(&value(&init.replace("read_note", "read_notE")), 1, &|_| {
+            Verdict::Pass
+        })
+        .is_err()
+    );
 }

@@ -1301,6 +1301,84 @@ fn a_new_name_is_taken_only_as_it_will_be_shown() {
 }
 
 #[test]
+fn notes_are_optional_and_tools_have_no_agent_argument() {
+    let saved = parse(br#"[{"name":"old","provider":"claude"}]"#).unwrap();
+    let mut profiles = decode_profiles(&saved).unwrap();
+    assert_eq!(profiles[0].setup.notes, None);
+    let notes = Notes {
+        vault: "/노트".into(),
+        folder: "기록".into(),
+        adds: true,
+    };
+    profiles[0].setup.notes = Some(notes.clone());
+    assert_eq!(
+        decode_profiles(&encode_profiles(&profiles)),
+        Some(profiles.clone())
+    );
+    let run = Call::Run {
+        space: id(ID),
+        setup: profiles[0].setup.clone(),
+        text: "해".into(),
+    };
+    let tool = Call::Tool {
+        name: "list_agents".into(),
+        arguments: parse(b"{}").unwrap(),
+    };
+    for role in [Role::Client, Role::App, Role::Tool] {
+        assert_eq!(run.allows(role), role == Role::App);
+        assert_eq!(tool.allows(role), role == Role::Tool);
+    }
+    for call in [run, tool, Call::Status] {
+        let line = request(key(1), &call);
+        let line = format!("{}{line}", " ".repeat(MAX_REQUEST + 1 - line.len()));
+        assert_eq!(
+            read_request(line.as_bytes()),
+            matches!(call, Call::Tool { .. }).then_some((key(1), Ok(call)))
+        );
+    }
+    let change = Call::Notes {
+        agent: id(ID),
+        notes: Some(notes),
+    };
+    assert!(change.allows(Role::App));
+    assert!(!change.allows(Role::Client));
+    for (call, reply) in [
+        (change, Reply::Done),
+        (Call::Hello { mode: Mode::Tools }, Reply::Tools(true)),
+        (
+            Call::Tool {
+                name: "list_agents".into(),
+                arguments: parse(b"{}").unwrap(),
+            },
+            Reply::Tool {
+                text: "끝".into(),
+                failed: false,
+            },
+        ),
+    ] {
+        let line = request(key(1), &call);
+        assert_eq!(
+            read_request(line.as_bytes()),
+            Some((key(1), Ok(call.clone())))
+        );
+        let Some(Incoming::Answer(_, v)) =
+            read_incoming(answer(Some(key(1)), &Ok(reply.clone())).as_bytes())
+        else {
+            panic!()
+        };
+        assert_eq!(Reply::decode(&call, &v), Ok(reply));
+    }
+    for folder in [".", "..", "a/b", "숨\n김"] {
+        profiles[0].setup.notes.as_mut().unwrap().folder = folder.into();
+        assert!(decode_profiles(&encode_profiles(&profiles)).is_none());
+    }
+    assert!(
+        read_call(r#""tool.call","params":{"agent":"a","name":"list_agents","arguments":{}}"#)
+            .is_err()
+    );
+}
+
+#[test]
 fn moments_must_fit_one_reply() {
     let moment = Moment {
         at: 1,

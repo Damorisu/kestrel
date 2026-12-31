@@ -1,4 +1,5 @@
 pub(crate) mod agents;
+mod mcp;
 
 use crate::daemon::now;
 use crate::link::{Caller, Trouble, Wire};
@@ -16,6 +17,7 @@ use std::process::ExitCode;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Command {
+    Mcp,
     Daemon,
     Status,
     Stop,
@@ -235,6 +237,7 @@ pub(crate) fn perform(wire: &mut Wire, task: Task) -> Result<String, Error> {
 pub(crate) fn run(command: Command, home: &Path) -> Result<ExitCode, Error> {
     let caller = Caller::new(home.to_owned());
     match command {
+        Command::Mcp => mcp::run(home)?,
         Command::Daemon => daemon::run(home).map_err(Error::Daemon)?,
         Command::Status => match Wire::connect(home, Mode::Command) {
             Err(Trouble::Absent) => {

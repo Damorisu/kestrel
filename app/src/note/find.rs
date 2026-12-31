@@ -115,8 +115,14 @@ impl Notes {
     }
 
     pub(crate) fn ask(&mut self, text: &str) {
+        self.ask_within(text, None);
+    }
+    pub(super) fn ask_within(&mut self, text: &str, scope: Option<HashSet<String>>) {
         let query = Query::parse(text);
-        let within = self.within(query.filters());
+        let within = match (scope, self.within(query.filters())) {
+            (Some(a), Some(b)) => Some(&a & &b),
+            (a, b) => a.or(b),
+        };
         self.finding.next = None;
         self.finding.wanted = false;
         self.finding.answer = None;

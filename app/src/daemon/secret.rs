@@ -112,7 +112,7 @@ fn is_named(name: &OsStr) -> bool {
     !sample && NAMES.iter().any(|pattern| matches(pattern, &name))
 }
 
-fn is_secret(path: &Path) -> bool {
+pub(crate) fn is_secret(path: &Path) -> bool {
     path.iter().any(is_named)
 }
 

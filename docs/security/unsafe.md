@@ -152,6 +152,9 @@
 | crates/kestrel-sys/src/apple/cf.rs | retain | 2 | CFRetain이 돌려준 비널 +1 결과를 새 Cf 소유권으로 한 번 감싼다. |
 | crates/kestrel-sys/src/apple/cf.rs | to_utf8 | 1 | 살아 있는 빌린 비널 CFString의 UTF-16 단위 길이만 읽는다. |
 | crates/kestrel-sys/src/apple/cf.rs | to_utf8 | 2 | 살아 있는 비널 CFString의 확인된 범위에서 NULL 측정 또는 독점 가변 슬라이스 길이만큼만 쓰고 지역 CFIndex 한 개에 사용 바이트를 기록한다. |
+| crates/kestrel-sys/src/apple/cf.rs | nfc | 1 | 살아 있는 비널 CFString과 기본 할당자 NULL, 길이 제한 0으로 가변 복사본을 만든다. |
+| crates/kestrel-sys/src/apple/cf.rs | nfc | 2 | CFStringCreateMutableCopy의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 한 번 소유한다. |
+| crates/kestrel-sys/src/apple/cf.rs | nfc | 3 | 독점 소유한 가변 복사본에만 정규화 형식 C를 적용하고 변환이 끝난 뒤 읽는다. |
 | crates/kestrel-sys/src/apple/cf.rs | from_utf8_bytes | 1 | 기본 할당자 NULL과 호출 동안 유효한 읽기 전용 바이트 포인터 및 확인된 길이로 새 CFString을 복사 생성한다. |
 | crates/kestrel-sys/src/apple/cf.rs | from_utf8_bytes | 2 | CFStringCreateWithBytes가 돌려준 NULL 또는 +1 CFString을 비널 확인 뒤 Cf 소유권으로 감싼다. |
 | crates/kestrel-sys/src/apple/cf/tests.rs | - | 1 | 시험 전용 CoreFoundation 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |

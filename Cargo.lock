@@ -13,6 +13,7 @@ dependencies = [
  "kestrel-guard",
  "kestrel-json",
  "kestrel-macos",
+ "kestrel-mcp",
  "kestrel-md",
  "kestrel-proto",
  "kestrel-search",
@@ -81,6 +82,14 @@ dependencies = [
  "kestrel-sys",
  "kestrel-text",
  "kestrel-ui",
+]
+
+[[package]]
+name = "kestrel-mcp"
+version = "0.0.0"
+dependencies = [
+ "kestrel-base",
+ "kestrel-json",
 ]
 
 [[package]]

@@ -4,6 +4,7 @@ mod lookout;
 mod mention;
 mod reader;
 mod store;
+pub(crate) mod tools;
 
 pub(crate) use find::{Answer, MAX_PLACES};
 pub(crate) use reader::{Pick, column};
@@ -538,6 +539,18 @@ impl Notes {
     pub(crate) fn entry(&self, id: Id) -> Option<&Entry> {
         let mut entries = self.index.entries().iter();
         entries.find(|entry| self.ids.get(&entry.path) == Some(&id))
+    }
+
+    pub(crate) fn top_folders(&self) -> impl Iterator<Item = &str> {
+        self.index
+            .entries()
+            .iter()
+            .filter(|e| {
+                e.kind == Kind::Folder
+                    && !e.path.contains('/')
+                    && !e.path.chars().any(char::is_control)
+            })
+            .map(|e| e.path.as_str())
     }
 
     pub(crate) fn folder_at(&self, path: &str) -> Option<&Entry> {

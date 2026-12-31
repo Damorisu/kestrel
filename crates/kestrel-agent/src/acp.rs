@@ -91,6 +91,7 @@ struct Wish {
 }
 
 pub struct Acp {
+    server: crate::Server,
     wish: Option<Wish>,
     step: i64,
     session: String,
@@ -296,6 +297,7 @@ impl Acp {
             manner: opening.manner,
         });
         Self {
+            server: crate::Server::new(opening),
             wish,
             step: GREETING,
             session: String::new(),
@@ -340,6 +342,13 @@ impl Acp {
                 let again = self.wish.as_ref().and_then(|wish| wish.session.clone());
                 if good.is_none() {
                     let code = within(message, &["error", "code"]).and_then(number);
+                    if code != Some(SIGNED_OUT) && self.server.command.take().is_some() {
+                        let mut heard = vec![crate::Server::failed(
+                            "agy가 노트 서버와 함께 세션을 열지 못했습니다",
+                        )];
+                        heard.extend(self.open());
+                        return Ok(heard);
+                    }
                     return Err(match again {
                         _ if code == Some(SIGNED_OUT) => UNSIGNED,
                         Some(_) => LOST,
@@ -383,7 +392,21 @@ impl Acp {
         let Some(wish) = &self.wish else {
             return Vec::new();
         };
-        let (folder, servers) = (text(&wish.folder), Value::Array(Vec::new()));
+        let folder = text(&wish.folder);
+        let servers = Value::Array(
+            self.server
+                .command
+                .iter()
+                .map(|cmd| {
+                    object([
+                        ("name", text("kestrel")),
+                        ("command", text(cmd)),
+                        ("args", Value::Array(vec![text("mcp")])),
+                        ("env", Value::Array(vec![])),
+                    ])
+                })
+                .collect(),
+        );
         let (method, params) = match &wish.session {
             None => (
                 "session/new",
@@ -539,12 +562,26 @@ impl Acp {
 
     fn is_own(&self, deed: Deed, path: &str, call: &str) -> bool {
         let home = self.wish.as_ref().map_or("", |wish| &wish.home);
+        if deed == Deed::Read
+            && path
+                .strip_prefix(&format!("{home}/.gemini/antigravity-cli/mcp/kestrel/"))
+                .and_then(|file| file.strip_suffix(".json"))
+                .is_some_and(|name| self.server.owns(name))
+        {
+            return true;
+        }
         let inner = call.split_once(':').map(|(talk, _)| talk);
         let inner = inner.filter(|talk| is_session(talk));
         let mut talks = [Some(&*self.session), inner].into_iter().flatten();
         let own = talks.any(|talk| path.starts_with(&format!("{home}{BRAIN}{talk}/")));
         let is_file = matches!(deed, Deed::Read | Deed::Write);
         is_file && own && !path.split('/').any(|part| part == "..")
+    }
+
+    fn note_tool(&self, tool: &str, input: &Value) -> bool {
+        tool == "call_mcp_tool"
+            && member(input, "ServerName") == "kestrel"
+            && self.server.owns(member(input, "ToolName"))
     }
 
     fn is_free(&self, call: &str, tool: &str, input: &Value) -> bool {
@@ -556,7 +593,10 @@ impl Acp {
         let tool = member(told, "name");
         let input = told.get("rawInput").unwrap_or(&Value::Null);
         let (deed, what) = deed(tool, input);
-        let hidden = !is_call(call) || tool == "ask_question" || !self.is_active();
+        let hidden = self.note_tool(tool, input)
+            || !is_call(call)
+            || tool == "ask_question"
+            || !self.is_active();
         let doing = Doing {
             deed,
             what: if deed == Deed::Write {
@@ -642,13 +682,23 @@ impl Acp {
             deed,
             what: &what,
             place: self.wish.as_ref().map_or("", |wish| &wish.folder),
-            own: deed == Deed::Read && self.is_own(deed, &what, &call),
+            own: self.note_tool(tool, input)
+                || deed == Deed::Read && self.is_own(deed, &what, &call),
         };
         let verdict = guard(&look);
         let free = self.calls.consent(&call) != Some(Consent::Withheld);
-        if allow.is_some() && free && deed == Deed::Read && verdict == Verdict::Pass {
+        if allow.is_some()
+            && free
+            && (deed == Deed::Read || look.own && allow.as_deref() == Some("allow"))
+            && verdict == Verdict::Pass
+        {
             self.calls.pass(&call);
             heard.push(Heard::Reply(settled(id, allow.as_deref())));
+            return Ok(heard);
+        }
+        if self.server.command.is_some() && (tool == "call_mcp_tool" || tool.starts_with("mcp_")) {
+            self.calls.withhold(&call)?;
+            heard.push(Heard::Reply(settled(id, refuse.as_deref())));
             return Ok(heard);
         }
         let notice = match verdict {

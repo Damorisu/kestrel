@@ -1,3 +1,4 @@
+pub(super) mod tools;
 use super::Event;
 use super::agent::{Runner, Task, Told, check, forget, instruct, locate, sign_in, stand_by};
 use super::audit::{Decision, record};
@@ -47,6 +48,7 @@ const PATIENCE: u64 = if cfg!(test) { 2_000 } else { 30 * 60_000 };
 const SETTLING: u64 = if cfg!(test) { 500 } else { 5_000 };
 
 struct Kept {
+    named: bool,
     shown: Agent,
     session: Option<String>,
     count: Option<u64>,
@@ -94,6 +96,7 @@ struct Lasting {
 }
 
 struct Live {
+    calls: usize,
     adapter: Box<dyn Adapter>,
     runner: Runner,
     outside: BTreeMap<u64, Outside>,
@@ -112,6 +115,7 @@ struct Live {
 }
 
 pub(super) struct Agents {
+    pub(super) tools: tools::Tools,
     home: PathBuf,
     dir: Dir,
     audit: Dir,
@@ -307,6 +311,7 @@ impl Kept {
         let session = session.filter(|session| is_session(session));
         shown.asks.clear();
         let mut kept = Self {
+            named: saved.get("named").and_then(Value::as_bool) == Some(true),
             session: session.map(str::to_owned),
             count: None,
             running: HashSet::new(),
@@ -326,7 +331,11 @@ impl Kept {
             ..self.shown.clone()
         };
         let session = self.session.clone().map_or(Value::Null, Value::String);
-        let members = [("agent", agent.encode()), ("session", session)];
+        let members = [
+            ("agent", agent.encode()),
+            ("session", session),
+            ("named", Value::Bool(self.named)),
+        ];
         let dir = dir.open_dir(Path::new(&self.shown.id.to_string())).ok()?;
         save(&dir, FILE, members)
     }
@@ -341,18 +350,14 @@ impl Kept {
                 ..*ask
             }),
             Act::Settled { .. } => act.clone(),
-            Act::Called {
-                call,
-                deed: Deed::Run,
-                what,
-            } => {
+            Act::Called { call, deed, what } if *deed == Deed::Run || call.starts_with("note-") => {
                 if self.running.len() >= MAX_CALLS {
                     self.running.clear();
                 }
                 self.running.insert(call.clone());
                 Act::Called {
                     call: call.clone(),
-                    deed: Deed::Run,
+                    deed: *deed,
                     what: brief(what.lines()),
                 }
             }
@@ -388,7 +393,7 @@ impl Kept {
                 took: told.map_or(0, |told| now.saturating_sub(told.at)),
             };
             self.shown.trace(Moment { at: now, act });
-            self.running.clear();
+            self.running.retain(|call| call.starts_with("note-"));
         }
         self.shown.condition = condition;
         self.shown.changed = now;
@@ -449,6 +454,7 @@ impl Agents {
         kept.truncate(MAX_AGENTS);
         kept.sort_by_key(|one| one.shown.id);
         Self {
+            tools: tools::Tools::default(),
             home: home.to_owned(),
             dir,
             audit,
@@ -652,6 +658,7 @@ impl Agents {
         let name = Path::new(&name);
         self.dir.create_dir(name).map_err(|_| Refusal::Unsaved)?;
         self.kept.push(Kept {
+            named: false,
             shown: Agent {
                 id,
                 space: order.space,
@@ -779,7 +786,21 @@ impl Agents {
             fence.ok_or(Refusal::Unsaved)
         });
         let fence = fence.transpose()?;
+        let program_path = setup
+            .notes
+            .as_ref()
+            .and_then(|_| std::env::current_exe().ok())
+            .filter(|p| p.to_str().is_some());
+        if setup.notes.is_some() && program_path.is_none() {
+            self.note(
+                id,
+                Act::Trouble("노트 도구를 붙이지 못했습니다. 실행 파일을 찾지 못했습니다".into()),
+                now,
+            );
+        }
         let opening = Opening {
+            tools: program_path.as_deref(),
+            adds: setup.notes.as_ref().is_some_and(|n| n.adds),
             home: self.home.to_str().ok_or(Refusal::Unusable)?,
             folder,
             session: session.as_deref(),
@@ -824,6 +845,7 @@ impl Agents {
         self.live.insert(
             id,
             Live {
+                calls: 0,
                 adapter,
                 runner,
                 outside: BTreeMap::new(),
@@ -845,21 +867,26 @@ impl Agents {
         Ok(())
     }
 
-    pub(super) fn adapt(&mut self, id: Id, manner: Manner, now: u64) -> Result<(), Refusal> {
+    pub(super) fn adapt(&mut self, id: Id, change: Decision, now: u64) -> Result<(), Refusal> {
         let kept = self.kept.iter_mut().find(|kept| kept.shown.id == id);
         let kept = kept.ok_or(Refusal::Missing)?;
         if kept.shown.setup.is_plain() {
             return Err(Refusal::Invalid);
         }
-        if kept.shown.setup.manner == manner {
+        let mut setup = kept.shown.setup.clone();
+        match &change {
+            Decision::Adapted(manner) => setup.manner = *manner,
+            Decision::Notes(notes) => setup.notes.clone_from(notes),
+            _ => return Err(Refusal::Invalid),
+        }
+        if kept.shown.setup == setup {
             return Ok(());
         }
         if kept.is_busy() {
             return Err(Refusal::Working);
         }
-        let decision = Decision::Adapted(manner);
-        record(&self.audit, &kept.shown, &decision, now).ok_or(Refusal::Unsaved)?;
-        kept.shown.setup.manner = manner;
+        record(&self.audit, &kept.shown, &change, now).ok_or(Refusal::Unsaved)?;
+        kept.shown.setup = setup;
         kept.changed = true;
         if let Some(live) = self.live.get_mut(&id) {
             live.leave(now);
@@ -981,6 +1008,11 @@ impl Agents {
             }
             Judge::End => "Nobody answered this request: the work is being stopped.",
         };
+        if self.tools.approvals.contains_key(&ask) {
+            self.settled(id, ask, allowed, judge, now);
+            self.decide(ask, allowed, why);
+            return Ok(());
+        }
         let answer = live.adapter.settle(ask, allowed, why);
         let sent = match answer.ok_or(Refusal::Missing)? {
             Answer::Reply(reply) => live.runner.write(&reply),
@@ -1165,6 +1197,7 @@ impl Agents {
             return Err(Refusal::Invalid);
         }
         let kept = self.kept(id)?;
+        kept.named = true;
         kept.shown.title = title;
         kept.shown.labels = labels;
         kept.changed = true;
@@ -1360,21 +1393,22 @@ impl Agents {
     }
 
     fn asked(&mut self, id: Id, ask: Ask, now: u64) {
-        let number = ask.id;
-        let waiting: usize = self.all().map(|agent| agent.asks.len()).sum();
         let Some(live) = self.live.get(&id) else {
             return;
         };
-        let folder = live.folder.clone();
-        let Ok(kept) = self.kept(id) else {
-            return;
-        };
-        let setup = kept.shown.setup.clone();
-        let ask = located(setup.provider, ask, &folder);
+        let Ok(agent) = self.agent(id) else { return };
+        let ask = located(agent.setup.provider, ask, &live.folder);
+        let why = barred(&agent.setup, &ask, &live.folder, &self.home);
+        self.enqueue(id, ask, why, now);
+    }
+
+    fn enqueue(&mut self, id: Id, ask: Ask, why: Option<&str>, now: u64) {
+        let number = ask.id;
+        let waiting: usize = self.all().map(|agent| agent.asks.len()).sum();
+        let Ok(kept) = self.kept(id) else { return };
         kept.shown.asks.push(ask.clone());
         kept.shown.changed = now;
         let crowded = "기다리는 요청이 많아 묻지 않고 거부했습니다";
-        let why = barred(&setup, &ask, &folder, &self.home);
         let why = why.or((waiting >= MAX_ASKS).then_some(crowded));
         self.note(id, Act::Asked(ask), now);
         if let Some(why) = why {
@@ -1416,6 +1450,7 @@ impl Agents {
                 heard: now,
             });
             live.stopping = None;
+            live.calls = 0;
             live.told = 0;
             live.used = 0;
             let condition = match end {
@@ -1439,6 +1474,9 @@ impl Agents {
         }
         if reached {
             self.note(id, Act::Trouble(REACHED.to_owned()), now);
+        }
+        if matches!(act, Act::Turned { .. }) {
+            self.cancel_tools(|c| c.owner.0 == id, "작업이 멈췄습니다", now);
         }
         self.note(id, act, now);
         self.stop_spent(id, now);
@@ -1686,6 +1724,7 @@ mod tests {
                 archived: false,
             };
             agents.kept.push(Kept {
+                named: false,
                 shown,
                 session: None,
                 count: Some(0),
@@ -1702,6 +1741,7 @@ mod tests {
             };
             let said = Arc::<Mutex<Said>>::default();
             let live = Live {
+                calls: 0,
                 adapter: Box::new(Stub(said.clone())),
                 runner: Runner::start(home, task, |_| true).unwrap(),
                 outside: BTreeMap::new(),
@@ -1746,6 +1786,161 @@ mod tests {
 
         fn live(&mut self) -> &mut Live {
             self.agents.live.get_mut(&self.id).unwrap()
+        }
+    }
+
+    #[test]
+    fn note_and_agent_names_are_masked_in_tool_replies() {
+        use crate::daemon::store::Store;
+        use kestrel_proto::{Notes, Reply};
+        let mut desk = Desk::new();
+        let home = &desk._place.0;
+        fs::create_dir(home.join(".kestrel")).unwrap();
+        let mut store = Store::open(home, Dir::open(home).unwrap());
+        let vault = home.join("vault");
+        fs::create_dir(&vault).unwrap();
+        let vault = vault.to_str().unwrap().to_owned();
+        store.add(&vault).unwrap();
+        let token = "ghp_0123456789abcdef";
+        fs::write(Path::new(&vault).join(format!("{token}.md")), "").unwrap();
+        let k = desk.agents.kept(desk.id).unwrap();
+        k.named = true;
+        k.shown.title = token.into();
+        k.shown.space = store.projects()[0].spaces[0].id;
+        k.shown.setup.notes = Some(Notes {
+            vault,
+            folder: String::new(),
+            adds: false,
+        });
+        for name in ["list_agents", "list_notes"] {
+            let client = tools::Client {
+                pid: 10,
+                owner: (desk.id, 1),
+                from: 2,
+                key: kestrel_json::rpc::Id::Int(1),
+            };
+            let arguments = kestrel_json::parse(b"{}").unwrap();
+            let reply = desk
+                .agents
+                .tool(client, &store, name.into(), arguments, false)
+                .unwrap()
+                .unwrap_or_else(|| {
+                    let Event::Note(ticket, result) =
+                        desk._events.recv_timeout(Duration::from_secs(20)).unwrap()
+                    else {
+                        panic!()
+                    };
+                    desk.agents.completed(ticket, result, 5);
+                    desk.agents.tools.finished.pop().unwrap().2
+                });
+            let Reply::Tool {
+                text,
+                failed: false,
+            } = reply
+            else {
+                panic!()
+            };
+            assert!(!text.is_empty() && !text.contains("012345"), "{text}");
+        }
+    }
+
+    #[test]
+    fn note_results_and_writes_follow_their_turn() {
+        use crate::daemon::store::Store;
+        use kestrel_proto::{Notes, Reply};
+        for case in ["stop", "rest", "allowed", "waiting", "budget"] {
+            let mut desk = Desk::new();
+            desk.said.lock().unwrap().turn = true;
+            let id = desk.id;
+            let home = &desk._place.0;
+            let store = Store::open(home, Dir::open(home).unwrap());
+            let file = home.join("a.md");
+            fs::write(&file, "before").unwrap();
+            desk.agents.kept(id).unwrap().shown.setup.notes = Some(Notes {
+                vault: home.to_str().unwrap().into(),
+                folder: String::new(),
+                adds: true,
+            });
+            let turn = Act::Turned {
+                end: End::Done,
+                input: 0,
+                output: 0,
+                took: 1,
+            };
+            let submit = |agents: &mut Agents| {
+                let client = tools::Client {
+                    pid: 10,
+                    owner: (id, 1),
+                    from: 2,
+                    key: kestrel_json::rpc::Id::Int(1),
+                };
+                let args = kestrel_json::parse(br#"{"path":"a.md","text":"after"}"#).unwrap();
+                agents
+                    .tool(client, &store, "append_to_note".into(), args, true)
+                    .unwrap()
+            };
+            if case == "budget" {
+                for _ in 0..200 {
+                    assert!(crate::note::tools::admit(&mut desk.live().calls, 0).is_ok());
+                }
+                assert!(matches!(
+                    submit(&mut desk.agents),
+                    Some(Reply::Tool { failed: true, .. })
+                ));
+                desk.agents.acted(id, turn.clone(), 3);
+                desk.agents.kept(id).unwrap().turn(Condition::Working, 4);
+            }
+            assert_eq!(submit(&mut desk.agents), None);
+            let receive = |desk: &mut Desk| {
+                let Event::Note(ticket, result) =
+                    desk._events.recv_timeout(Duration::from_secs(20)).unwrap()
+                else {
+                    panic!()
+                };
+                desk.agents.completed(ticket, result, 5);
+                ticket
+            };
+            if case == "stop" {
+                desk.live().stopping = Some(3);
+            }
+            if case == "rest" {
+                desk.agents.acted(id, turn.clone(), 3);
+            }
+            let ticket = receive(&mut desk);
+            if matches!(case, "rest" | "stop") {
+                assert!(
+                    matches!(&desk.agents.tools.finished[0].2,Reply::Tool{failed:true,text} if text=="작업이 멈췄습니다")
+                );
+            } else {
+                assert_eq!(desk.agents.agent(id).unwrap().asks.len(), 1);
+                if case == "allowed" {
+                    desk.allow(ticket).unwrap();
+                    desk.agents.cancel_tools(|c| c.from == 2, "취소했습니다", 6);
+                    assert!(desk.agents.tools.finished.is_empty());
+                    receive(&mut desk);
+                } else {
+                    desk.agents.acted(id, turn, 6);
+                }
+            }
+            let agent = desk.agents.agent(id).unwrap();
+            assert!(agent.asks.is_empty());
+            let returns = agent
+                .trail
+                .iter()
+                .filter_map(|m| match &m.act {
+                    Act::Returned { failed, .. } => Some(*failed),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(returns, [case != "allowed"]);
+            assert_eq!(
+                fs::read_to_string(file).unwrap(),
+                if case == "allowed" {
+                    "before\nafter"
+                } else {
+                    "before"
+                }
+            );
         }
     }
 

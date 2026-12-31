@@ -52,7 +52,15 @@ const REQUESTS: [&str; 10] = [
 ];
 
 const ASKED: [&str; 4] = ["turnId", "command", "cwd", "arguments"];
-const WHOLE: [&str; 6] = ["type", "changes", "tool", "command", "cwd", "arguments"];
+const WHOLE: [&str; 7] = [
+    "server",
+    "type",
+    "changes",
+    "tool",
+    "command",
+    "cwd",
+    "arguments",
+];
 
 const UNREADY: Unfit = Unfit("codex가 준비하지 못했습니다");
 const UNKNOWN_VERSION: Unfit = Unfit("확인하지 않은 codex 판이라 실행하지 않습니다");
@@ -105,6 +113,7 @@ enum Kind {
     Command,
     Tool,
     Files(Changes),
+    Note,
     Other,
     Glance,
 }
@@ -120,6 +129,7 @@ struct Turn {
 }
 
 pub struct Codex {
+    server: crate::Server,
     aim: Aim,
     step: i64,
     version: String,
@@ -184,10 +194,13 @@ fn is_own(call: &Value) -> bool {
     member(call, "tool") == TOOL && is_null(call, "namespace")
 }
 
-fn is_foreign(item: &Value) -> bool {
+fn is_foreign(item: &Value, server: &crate::Server) -> bool {
     match member(item, "type") {
         "dynamicToolCall" => !is_own(item),
-        "mcpToolCall" => member(item, "server") != OWN_SERVER,
+        "mcpToolCall" => {
+            member(item, "server") != OWN_SERVER
+                && !(member(item, "server") == "kestrel" && server.owns(member(item, "tool")))
+        }
         "collabAgentToolCall" | "subAgentActivity" | "imageGeneration" | "hookPrompt" => true,
         _ => false,
     }
@@ -270,6 +283,7 @@ impl Kind {
                 let command = member(input, "command").to_owned();
                 (Self::Tool, vec![(Deed::Run, command)])
             }
+            "mcpToolCall" if member(item, "server") == "kestrel" => (Self::Note, Vec::new()),
             "mcpToolCall" => {
                 let tool = member(item, "tool").to_owned();
                 (Self::Other, vec![(Deed::Other, tool)])
@@ -291,7 +305,7 @@ impl Kind {
     fn parts(&self, call: &str) -> Vec<String> {
         let count = match self {
             Self::Files(changes) => changes.files.len(),
-            Self::Glance => 0,
+            Self::Note | Self::Glance => 0,
             _ => 1,
         };
         (1..=count).map(|at| part(call, at)).collect()
@@ -301,8 +315,8 @@ impl Kind {
 impl Codex {
     pub const ENVIRONMENT: [(&'static str, &'static str); 1] = [("GIT_DIR", "/var/empty")];
 
-    pub fn arguments() -> Vec<OsString> {
-        settings::arguments()
+    pub fn arguments(opening: Option<&Opening>) -> Vec<OsString> {
+        settings::arguments(opening.and_then(|opening| opening.tools?.to_str()))
     }
 
     pub fn new(first_ask: u64, opening: Option<&Opening>) -> Self {
@@ -316,7 +330,10 @@ impl Codex {
                 session: opening.session.map(str::to_owned),
             })
         });
-        Self::aiming(aim, first_ask)
+        Self {
+            server: crate::Server::new(opening),
+            ..Self::aiming(aim, first_ask)
+        }
     }
 
     pub fn signing_in() -> Self {
@@ -329,6 +346,7 @@ impl Codex {
 
     fn aiming(aim: Aim, next: u64) -> Self {
         Self {
+            server: crate::Server::default(),
             aim,
             step: GREETING,
             version: String::new(),
@@ -394,7 +412,7 @@ impl Codex {
                 heard.extend(self.ask_for(SETTINGS, "config/read", Value::Object(params)));
                 Ok(heard)
             }
-            SETTINGS if !settings::is_ours(result) => Err(FOREIGN),
+            SETTINGS if !settings::is_ours(result, self.server.command.as_deref()) => Err(FOREIGN),
             SETTINGS => {
                 let (step, method, param) = match &self.aim {
                     Aim::SignIn => (SIGNING_IN, "account/login/start", ("type", text("chatgpt"))),
@@ -568,7 +586,7 @@ impl Codex {
 
     fn is_free(&self, kind: &Kind) -> bool {
         match kind {
-            Kind::Command | Kind::Other | Kind::Glance => true,
+            Kind::Note | Kind::Command | Kind::Other | Kind::Glance => true,
             Kind::Tool => false,
             Kind::Files(Changes { files, .. }) => {
                 !files.is_empty() && files.iter().all(|file| self.is_scratch(file))
@@ -646,6 +664,7 @@ impl Codex {
                 });
                 changed.collect()
             }
+            Kind::Note => vec![],
             Kind::Other if good => vec![returned("", false)],
             Kind::Glance => {
                 let told = glance(item).map(|(deed, what)| {
@@ -873,6 +892,18 @@ impl Codex {
         let Aim::Work(wish) = &self.aim else {
             return Ok(Vec::new());
         };
+        if method == "mcpServer/startupStatus/updated"
+            && self.server.command.is_some()
+            && member(params, "name") == "kestrel"
+            && member(params, "status") == "failed"
+        {
+            let reason = member(params, "error");
+            return Ok(vec![crate::Server::failed(if reason.is_empty() {
+                "codex가 서버를 시작하지 못했습니다"
+            } else {
+                reason
+            })]);
+        }
         if self.session.is_empty() || member(params, "threadId") != self.session {
             let foreign = method.starts_with("item/") && !self.session.is_empty();
             return if foreign {
@@ -883,7 +914,7 @@ impl Codex {
         }
         let within = |key: &str| params.get(key).unwrap_or(&Value::Null);
         Ok(match method {
-            "item/started" | "item/completed" if is_foreign(within("item")) => {
+            "item/started" | "item/completed" if is_foreign(within("item"), &self.server) => {
                 return Err(UNGUARDED);
             }
             "item/started" => self.began(params)?,
