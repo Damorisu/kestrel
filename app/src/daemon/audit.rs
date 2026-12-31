@@ -12,6 +12,7 @@ pub(super) enum Decision<'a> {
     Adapted(Manner),
     Launched(&'a str),
     Expelled(&'a str),
+    Notes(Option<kestrel_proto::Notes>),
     Erased,
 }
 
@@ -63,6 +64,20 @@ pub(super) fn record(dir: &Dir, agent: &Agent, decision: &Decision, at: u64) -> 
             line.insert("why".into(), text(why));
             line
         }
+        Decision::Notes(notes) => {
+            let mut line = begin("notes", at);
+            line.insert(
+                "notes".into(),
+                notes.as_ref().map_or(Value::Null, |n| {
+                    let mut value = Object::new();
+                    value.insert("vault".into(), text(&n.vault));
+                    value.insert("folder".into(), text(&n.folder));
+                    value.insert("adds".into(), Value::Bool(n.adds));
+                    Value::Object(value)
+                }),
+            );
+            line
+        }
         Decision::Erased => begin("erased", at),
     };
     line.insert("agent".into(), text(&agent.id.to_string()));
@@ -70,4 +85,53 @@ pub(super) fn record(dir: &Dir, agent: &Agent, decision: &Decision, at: u64) -> 
     line.insert("provider".into(), text(agent.setup.provider.name()));
     let line = to_string(&Value::Object(line)).ok()?;
     append(dir, FILES, format!("{line}\n").as_bytes())
+}
+
+#[derive(Default)]
+pub(super) struct Refusals {
+    last: Option<u64>,
+    count: u64,
+}
+
+impl Refusals {
+    pub(super) fn record(&mut self, dir: &Dir, pid: i32, at: u64, kind: &str) -> Option<()> {
+        self.count = self.count.saturating_add(1);
+        if self
+            .last
+            .is_some_and(|last| at.saturating_sub(last) < 60000)
+        {
+            return None;
+        }
+        let mut line = begin("refused", at);
+        line.insert("count".into(), number(self.count));
+        line.insert("kind".into(), text(kind));
+        line.insert("pid".into(), number(u64::from(pid.unsigned_abs())));
+        let line = to_string(&Value::Object(line)).ok()?;
+        append(dir, FILES, format!("{line}\n").as_bytes())?;
+        self.last = Some(at);
+        self.count = 0;
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::tests::Place;
+    #[test]
+    fn repeated_refusals_preserve_previous_decisions() {
+        let place = Place::new();
+        let dir = Dir::open(&place.0).unwrap();
+        let previous = b"{\"act\":\"settled\",\"allowed\":true}\n";
+        append(&dir, FILES, previous).unwrap();
+        let mut refusals = Refusals::default();
+        for at in 0..10000 {
+            refusals.record(&dir, 123, at, "call");
+        }
+        refusals.record(&dir, 123, 60000, "call").unwrap();
+        let log = std::fs::read_to_string(place.0.join(FILES[0])).unwrap();
+        assert!(log.as_bytes().starts_with(previous));
+        assert_eq!(log.lines().count(), 3);
+        assert!(log.contains("\"count\":10000"));
+    }
 }

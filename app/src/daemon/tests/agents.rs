@@ -1392,6 +1392,7 @@ fn another_version_waits_while_agents_work() {
     let desk = Desk::new();
     let daemon = desk.place.start_with(|mode| match mode {
         Mode::Window => Some(Role::App),
+        Mode::Tools => Some(Role::Tool),
         Mode::Command => None,
     });
     let mut wire = desk.place.join(Mode::Window);

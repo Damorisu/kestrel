@@ -42,6 +42,7 @@ pub(crate) struct Wire {
     pending: Pending<Call>,
     heard: VecDeque<News>,
     pub(crate) role: Role,
+    pub(crate) adds: bool,
 }
 
 impl Wire {
@@ -62,12 +63,18 @@ impl Wire {
             pending: Pending::default(),
             heard: VecDeque::new(),
             role: Role::Tool,
+            adds: false,
         };
-        let Reply::Welcome(role) = wire.ask(Call::Hello { mode })? else {
-            return Err(Trouble::Broken);
-        };
-        wire.role = role;
+        match wire.ask(Call::Hello { mode })? {
+            Reply::Welcome(role) => wire.role = role,
+            Reply::Tools(adds) => wire.adds = adds,
+            _ => return Err(Trouble::Broken),
+        }
         Ok(wire)
+    }
+
+    pub(crate) fn interrupt_handle(&self) -> std::io::Result<UnixStream> {
+        self.stream.try_clone()
     }
 
     pub(crate) fn ask_patiently(&mut self, call: Call) -> Result<Reply, Trouble> {

@@ -326,6 +326,10 @@ CFTypeRef (*f_retain)(CFTypeRef) = CFRetain;
 CFIndex (*f_count)(CFTypeRef) = CFGetRetainCount;
 CFStringRef (*f_create_bytes)(CFAllocatorRef, const UInt8 *, CFIndex, CFStringEncoding, Boolean) = CFStringCreateWithBytes;
 CFStringRef (*f_create_chars)(CFAllocatorRef, const UniChar *, CFIndex) = CFStringCreateWithCharacters;
+CFMutableStringRef (*f_mutable_copy)(CFAllocatorRef, CFIndex, CFStringRef) = CFStringCreateMutableCopy;
+void (*f_normalize)(CFMutableStringRef, CFStringNormalizationForm) = CFStringNormalize;
+_Static_assert(kCFStringNormalizationFormC == 2 && sizeof(CFStringNormalizationForm) == sizeof(CFIndex), "NFC");
+if (!f_mutable_copy || !f_normalize) return __LINE__;
 CFIndex (*f_get_len)(CFStringRef) = CFStringGetLength;
 CFIndex (*f_get_bytes)(CFStringRef, CFRange, CFStringEncoding, UInt8, Boolean, UInt8 *, CFIndex, CFIndex *) = CFStringGetBytes;
 CGColorSpaceRef (*f_cs_create)(CFStringRef) = CGColorSpaceCreateWithName;
@@ -428,6 +432,8 @@ if (!f_ts_create || !f_ts_line || !f_line_bounds || !f_line_offset || !f_line_in
         "CFGetRetainCount",
         "CFStringCreateWithBytes",
         "CFStringCreateWithCharacters",
+        "CFStringCreateMutableCopy",
+        "CFStringNormalize",
         "CFStringGetLength",
         "CFStringGetBytes",
         "kCGColorSpaceSRGB",

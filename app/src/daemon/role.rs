@@ -25,10 +25,28 @@ struct Ancestor {
 }
 
 pub(super) fn judge(peer: &Peer, mode: Mode, own: &Code) -> Option<Role> {
-    let family = family(peer.pid).unwrap_or_default();
     let code = peer.code().ok().filter(|code| code.hash == own.hash)?;
+    if mode == Mode::Tools {
+        return Some(Role::Tool);
+    }
+    let family = family(peer.pid).unwrap_or_default();
     let daemon = std::process::id().cast_signed();
     Some(role(mode, code.hardened, &family, daemon))
+}
+
+pub(super) fn provider<T>(pid: i32, running: impl Iterator<Item = (ProcInfo, T)>) -> Option<T> {
+    unique(&family(pid)?, running)
+}
+
+fn unique<T>(family: &[Ancestor], running: impl Iterator<Item = (ProcInfo, T)>) -> Option<T> {
+    let (_, above) = family.split_first()?;
+    let mut matches = running.filter(|(process, _)| {
+        above
+            .iter()
+            .any(|a| a.info.pid == process.pid && a.info.start == process.start)
+    });
+    let (_, only) = matches.next()?;
+    matches.next().is_none().then_some(only)
 }
 
 fn stem(path: impl AsRef<OsStr>) -> Option<String> {
@@ -115,6 +133,19 @@ mod tests {
         let above = (101..).zip(above);
         let above = above.map(|(pid, names)| ancestor(pid, 501, Some(names)));
         [own].into_iter().chain(above).collect()
+    }
+
+    #[test]
+    fn exactly_one_live_provider_above_the_peer() {
+        let f = chain(&[&["sh"], &["claude"]]);
+        let a = (f[1].info, 1);
+        let b = (f[2].info, 2);
+        assert_eq!(unique(&f, [b].into_iter()), Some(2));
+        assert_eq!(unique(&f, [a, b].into_iter()), None);
+        assert_eq!(unique(&f, [(f[0].info, 3)].into_iter()), None);
+        let mut recycled = b;
+        recycled.0.start.0 += 1;
+        assert_eq!(unique(&f, [recycled].into_iter()), None);
     }
 
     #[test]

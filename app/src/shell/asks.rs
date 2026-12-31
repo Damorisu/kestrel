@@ -49,6 +49,10 @@ const fn doing(deed: Deed) -> &'static str {
 }
 
 impl Card {
+    fn is_append(&self) -> bool {
+        self.ask.deed == Deed::Write && self.ask.what == "노트에 덧붙이기"
+    }
+
     fn new(agent: Key, ask: Ask) -> Result<Self> {
         let font = Font::new(Face::System, FONT_PT)?;
         let button = |area: Area, text: &str| -> Result<Button> {
@@ -83,10 +87,12 @@ impl Card {
         let known = |_: &crate::note::Pick| true;
         let mut page = Page::new(&known, measure);
         page.y = GAP;
-        page.lines(&exposed(&self.ask.what), false, (GAP, width))?;
+        if !self.is_append() {
+            page.lines(&exposed(&self.ask.what), false, (GAP, width))?;
+        }
         if !self.ask.detail.is_empty() {
             page.y += GAP;
-            let is_patch = self.ask.deed == Deed::Write;
+            let is_patch = self.ask.deed == Deed::Write && !self.is_append();
             page.lines(&exposed(&self.ask.detail), is_patch, (GAP, width))?;
         }
         (sheet.items, sheet.height) = (page.items, page.y + GAP);
@@ -199,7 +205,12 @@ impl Shell {
         p.text(line(inner, y, LINE)?, who, plain, Role::Muted, false)?;
         y += LINE;
         let place = agent.map(|agent| self.projects.place(agent.space));
-        let what = format!("{} · {}", doing(card.ask.deed), place.unwrap_or_default());
+        let title = if card.is_append() {
+            &card.ask.what
+        } else {
+            doing(card.ask.deed)
+        };
+        let what = format!("{title} · {}", place.unwrap_or_default());
         p.text(line(inner, y, LINE)?, &what, plain, Role::Text, false)?;
         let place = regions.get(Area::AskText);
         card.fit(place)?;

@@ -57,7 +57,7 @@ const START_TITLE: &str = "시작";
 const DEMO_QUERY: &str = "조합";
 const MAX_FOUND: usize = 200;
 const LONGEST_MOVE: Duration = Duration::from_secs(60);
-const FOCUS_ORDER: [Area; 24] = [
+const FOCUS_ORDER: [Area; 25] = [
     Area::SidebarButton,
     Area::PaletteButton,
     Area::ContextButton,
@@ -74,6 +74,7 @@ const FOCUS_ORDER: [Area; 24] = [
     Area::Composer,
     Area::Choice,
     Area::Manner,
+    Area::Scope,
     Area::Cap,
     Area::Halt,
     Area::Send,
@@ -139,6 +140,7 @@ pub(crate) struct Shell {
     terminal_button: Button,
     choice_button: Button,
     manner_button: Button,
+    scope_button: Button,
     cap_button: Button,
     send_button: Button,
     halt_button: Button,
@@ -205,6 +207,7 @@ impl Shell {
             terminal_button: wide(Area::TerminalButton, OPEN_TERMINAL)?,
             choice_button: button(Area::Choice, "")?,
             manner_button: button(Area::Manner, "")?,
+            scope_button: button(Area::Scope, "")?,
             cap_button: button(Area::Cap, "")?,
             send_button: button(Area::Send, "보내기  ⌘↩")?,
             halt_button: wide(Area::Halt, HALT)?,
@@ -321,6 +324,7 @@ impl Shell {
             Area::Page => &mut self.flow.as_mut()?.flow,
             Area::Composer => &mut self.talk_mut()?.composer,
             Area::Choice => &mut self.choice_button,
+            Area::Scope => &mut self.scope_button,
             Area::Manner => &mut self.manner_button,
             Area::Cap => &mut self.cap_button,
             Area::Send => &mut self.send_button,
@@ -355,6 +359,8 @@ impl Shell {
         let foot = Foot {
             choice: fresh,
             manner: asks,
+            scope: self.vault.is_some()
+                && (asks || agent.is_some_and(|a| !a.setup.is_plain() && !a.condition.is_busy())),
             cap: asks || agent.is_some_and(Agent::is_spent),
             halt: agent.is_some_and(|agent| agent.condition.is_busy()),
         };
@@ -551,6 +557,7 @@ impl Shell {
     ) -> kestrel_ui::Result<()> {
         let is = |id: Id, area: Area| id == area.id();
         match action {
+            Action::Activate(id) if self.palette.is_some() => self.choose(id, measure),
             Action::Activate(id) if is(id, Area::SidebarButton) => {
                 self.run(TOGGLE_SIDEBAR, measure)
             }
@@ -566,6 +573,7 @@ impl Shell {
                 self.run(OPEN_TERMINAL, measure)
             }
             Action::Activate(id) if is(id, Area::Choice) => self.run(CHOOSE, measure),
+            Action::Activate(id) if is(id, Area::Scope) => self.ask_scope(measure),
             Action::Activate(id) if is(id, Area::Manner) => self.run(MANNER, measure),
             Action::Activate(id) if is(id, Area::Cap) => self.run(CAP, measure),
             Action::Activate(id) if is(id, Area::Send) => {
@@ -577,7 +585,6 @@ impl Shell {
                 self.settle_ask(is(id, Area::Allow));
                 Ok(())
             }
-            Action::Activate(id) if self.palette.is_some() => self.choose(id, measure),
             Action::Activate(id) if area == Area::Page => {
                 if !self.open_agent(agents::owner(id), measure)? {
                     self.show_terminal(id);

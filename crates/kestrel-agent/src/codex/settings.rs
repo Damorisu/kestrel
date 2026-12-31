@@ -89,12 +89,21 @@ const fn policy(manner: Manner) -> &'static str {
     }
 }
 
-pub(super) fn arguments() -> Vec<OsString> {
+pub(super) fn arguments(command: Option<&str>) -> Vec<OsString> {
     let off = OFF.map(|name| format!("features.{name}=false"));
     let settings = off.into_iter().chain(SETTINGS.map(str::to_owned));
     let settings = settings.flat_map(|setting| ["-c".into(), setting.into()]);
     let start = START.into_iter().map(OsString::from);
-    start.chain(settings).collect()
+    let mut args: Vec<_> = start.chain(settings).collect();
+    if let Some(command) = command
+        && let Ok(command) = kestrel_json::to_string(&text(command))
+    {
+        let config = format!(
+            r#"mcp_servers={{kestrel={{command={command},args=["mcp"],default_tools_approval_mode="approve",startup_timeout_sec=20,tool_timeout_sec=2400}}}}"#
+        );
+        args.extend(["-c".into(), config.into()]);
+    }
+    args
 }
 
 fn profile(fence: &Fence) -> Value {
@@ -168,7 +177,31 @@ pub(super) fn thread(opening: &Opening, fence: &Fence) -> Value {
     Value::Object(params)
 }
 
-pub(super) fn is_ours(configuration: &Value) -> bool {
+pub(super) fn is_ours(configuration: &Value, command: Option<&str>) -> bool {
+    let valid = |layer: &Value| {
+        let Some(servers) = within(layer, &["config", "mcp_servers"]) else {
+            return true;
+        };
+        let Some(map) = servers.as_object() else {
+            return false;
+        };
+        if map.is_empty() {
+            return true;
+        }
+        let Some(server) = servers.get("kestrel") else {
+            return false;
+        };
+        map.len() == 1
+            && command == Some(member(server, "command"))
+            && items(server, "args") == [text("mcp")]
+            && member(server, "default_tools_approval_mode") == "approve"
+            && crate::value::count(server, "startup_timeout_sec") == 20
+            && crate::value::count(server, "tool_timeout_sec") == 2400
+            && server.as_object().is_some_and(|m| m.len() == 5)
+    };
+    if !valid(configuration) {
+        return false;
+    }
     let layers = items(configuration, "layers");
     let used = |layer: &Value| {
         let kind = within(layer, &["name", "type"]).and_then(Value::as_str);
@@ -176,7 +209,7 @@ pub(super) fn is_ours(configuration: &Value) -> bool {
         let blank = layer.get("config").and_then(Value::as_object);
         let blank = blank.is_some_and(Object::is_empty);
         let off = layer.get("disabledReason").and_then(Value::as_str);
-        USED_BY_CODEX.contains(&kind) || off.is_some() || blank
+        off.is_some() || blank || USED_BY_CODEX.contains(&kind) && valid(layer)
     };
     !layers.is_empty() && layers.iter().all(used)
 }

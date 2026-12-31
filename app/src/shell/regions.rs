@@ -62,6 +62,7 @@ pub(super) enum Area {
     Composer,
     Choice,
     Manner,
+    Scope,
     Cap,
     Foot,
     Halt,
@@ -93,6 +94,7 @@ impl Area {
 pub(super) struct Foot {
     pub(super) choice: bool,
     pub(super) manner: bool,
+    pub(super) scope: bool,
     pub(super) cap: bool,
     pub(super) halt: bool,
 }
@@ -290,6 +292,7 @@ fn talk(page: Rect, shown: Foot) -> Result<Vec<(Id, Rect)>> {
     let buttons = [
         (Area::Choice, CHOICE_WIDTH, shown.choice),
         (Area::Manner, MANNER_WIDTH, shown.manner),
+        (Area::Scope, 160.0, shown.scope),
         (Area::Cap, CAP_WIDTH, shown.cap),
     ];
     let buttons = buttons.into_iter().filter(|(_, _, shown)| *shown);

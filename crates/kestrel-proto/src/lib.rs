@@ -17,7 +17,7 @@ pub use project::{
     encode_projects, is_branch, is_path,
 };
 pub use setup::{
-    MAX_NOTE, MAX_PROFILES, Manner, Profile, Provider, Setup, clean_note, decode_profiles,
+    MAX_NOTE, MAX_PROFILES, Manner, Notes, Profile, Provider, Setup, clean_note, decode_profiles,
     encode_profiles, is_model,
 };
 pub use source::{MAX_BRANCHES, Source, clean_branch, clean_repository, repository_name};
@@ -26,7 +26,8 @@ pub use terminal::{
     encode_terminals,
 };
 pub use wire::{
-    Incoming, MAX_REPLY, MAX_REQUEST, answer, notice, read_incoming, read_request, request,
+    Incoming, MAX_REPLY, MAX_REQUEST, MAX_TOOL_REQUEST, answer, notice, read_incoming,
+    read_request, request,
 };
 
 use kestrel_base::id::Id;
@@ -35,6 +36,7 @@ use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
+    Tools,
     Window,
     Command,
 }
@@ -107,6 +109,14 @@ pub enum Call {
         id: Id,
         cap: Option<u64>,
     },
+    Notes {
+        agent: Id,
+        notes: Option<Notes>,
+    },
+    Tool {
+        name: String,
+        arguments: Value,
+    },
     Manner {
         id: Id,
         manner: Manner,
@@ -167,6 +177,11 @@ pub struct Overview {
 pub enum Reply {
     Done,
     Welcome(Role),
+    Tools(bool),
+    Tool {
+        text: String,
+        failed: bool,
+    },
     Status(Status),
     Overview(Overview),
     Added(Id),
@@ -216,7 +231,11 @@ pub enum Refusal {
     Invalid,
 }
 
-const MODES: [(Mode, &str); 2] = [(Mode::Window, "window"), (Mode::Command, "command")];
+const MODES: [(Mode, &str); 3] = [
+    (Mode::Tools, "tools"),
+    (Mode::Window, "window"),
+    (Mode::Command, "command"),
+];
 const ROLES: [(Role, &str); 3] = [
     (Role::App, "app"),
     (Role::Client, "client"),
@@ -340,6 +359,8 @@ impl Call {
             Self::SignIn { .. } => "agent.sign_in",
             Self::Run { .. } => "agent.run",
             Self::Cap { .. } => "agent.cap",
+            Self::Notes { .. } => "agent.notes",
+            Self::Tool { .. } => "tool.call",
             Self::Manner { .. } => "agent.manner",
             Self::Say { .. } => "agent.say",
             Self::Halt { .. } => "agent.stop",
@@ -355,15 +376,19 @@ impl Call {
 
     pub fn allows(&self, role: Role) -> bool {
         match self {
+            Self::Tool { .. } => role == Role::Tool,
             Self::Hello { .. } | Self::Status => true,
             Self::Settle { .. }
             | Self::SignIn { .. }
             | Self::Cap { .. }
+            | Self::Notes { .. }
             | Self::Manner { .. }
             | Self::Erase { .. }
             | Self::Keep { .. }
             | Self::Forget { .. } => role == Role::App,
-            Self::Run { setup, .. } if setup.is_plain() => role == Role::App,
+            Self::Run { setup, .. } if setup.is_plain() || setup.notes.is_some() => {
+                role == Role::App
+            }
             _ => role != Role::Tool,
         }
     }
@@ -417,6 +442,15 @@ impl Call {
                 members.insert("id".into(), text(id.to_string()));
                 setup::put_cap(&mut members, *cap);
                 Value::Object(members)
+            }
+            Self::Notes { agent, notes } => {
+                let mut m = Object::new();
+                m.insert("agent".into(), text(agent.to_string()));
+                Notes::put(notes, &mut m);
+                Value::Object(m)
+            }
+            Self::Tool { name, arguments } => {
+                object([("name", text(name)), ("arguments", arguments.clone())])
             }
             Self::Manner { id, manner } => {
                 let mut members = Object::new();
@@ -505,6 +539,23 @@ impl Call {
                 id: read_id(params, "id")?,
                 cap: setup::read_cap(params)?,
             },
+            "agent.notes" => Self::Notes {
+                agent: read_id(params, "agent")?,
+                notes: Notes::read(params)?,
+            },
+            "tool.call" => {
+                let arguments = params
+                    .get("arguments")
+                    .filter(|v| v.as_object().is_some())
+                    .ok_or(Refusal::Invalid)?;
+                if !params.as_object().is_some_and(|o| o.len() == 2) {
+                    return Err(Refusal::Invalid);
+                }
+                Self::Tool {
+                    name: read_text(params, "name")?.into(),
+                    arguments: arguments.clone(),
+                }
+            }
             "agent.manner" => Self::Manner {
                 id: read_id(params, "id")?,
                 manner: setup::read_manner(params)?,
@@ -576,6 +627,10 @@ impl Reply {
     fn encode(&self) -> Value {
         match self {
             Self::Done => object([]),
+            Self::Tools(adds) => object([("adds", Value::Bool(*adds))]),
+            Self::Tool { text: t, failed } => {
+                object([("text", text(t)), ("failed", Value::Bool(*failed))])
+            }
             Self::Welcome(role) => object([("role", text(role.name()))]),
             Self::Status(status) => object([
                 ("pid", number(u64::from(status.pid.unsigned_abs()))),
@@ -595,6 +650,13 @@ impl Reply {
 
     pub fn decode(call: &Call, value: &Value) -> Read<Self> {
         Ok(match call {
+            Call::Hello { mode: Mode::Tools } => {
+                Self::Tools(read_flag(value, "adds")?.ok_or(Refusal::Invalid)?)
+            }
+            Call::Tool { .. } => Self::Tool {
+                text: read_text(value, "text")?.into(),
+                failed: read_flag(value, "failed")?.ok_or(Refusal::Invalid)?,
+            },
             Call::Hello { .. } => Self::Welcome(read_word(value, "role", &ROLES)?),
             Call::Status => Self::Status(Status {
                 pid: i32::try_from(read_number(value, "pid")?).map_err(|_| Refusal::Invalid)?,
@@ -624,6 +686,7 @@ impl Reply {
             | Call::Show { .. }
             | Call::Finish { .. }
             | Call::Cap { .. }
+            | Call::Notes { .. }
             | Call::Manner { .. }
             | Call::Say { .. }
             | Call::Halt { .. }

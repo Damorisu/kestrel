@@ -149,10 +149,17 @@ impl Block {
             Act::Trouble(text) => page.small(text, Role::Danger, width)?,
             Act::Thought(text) => page.row("생각", &first_line(text), state, width)?,
             Act::Called {
-                deed: kind, what, ..
+                deed: kind,
+                what,
+                call,
             } => {
                 let what = exposed(inside(root, *kind, what));
-                page.row(deed(*kind), &first_line(&what), state, width)?;
+                let title = if *kind == Deed::Write && call.starts_with("note-") {
+                    "쓰기"
+                } else {
+                    deed(*kind)
+                };
+                page.row(title, &first_line(&what), state, width)?;
             }
             Act::Asked(ask) => {
                 let what = exposed(inside(root, ask.deed, &ask.what));

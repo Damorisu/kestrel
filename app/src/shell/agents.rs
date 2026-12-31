@@ -375,7 +375,7 @@ impl Shell {
     pub(super) fn send(&mut self) -> Result<()> {
         let agent = self.talking_to().map(|agent| agent.setup.clone());
         let setup = agent.unwrap_or_else(|| self.projects.choice());
-        let sure = !setup.is_plain() || self.is_pressed();
+        let sure = !setup.is_plain() && setup.notes.is_none() || self.is_pressed();
         let signed_out = self.projects.is_signed_out(setup.provider);
         let Some(talk) = self.talk_mut().filter(|talk| talk.sending.is_none()) else {
             return Ok(());
@@ -536,9 +536,10 @@ impl Shell {
         self.warn(match (call, refused) {
             (Call::Settle { .. }, Refusal::Missing) => "이미 끝난 요청입니다",
             (_, Refusal::Missing) => "에이전트를 찾을 수 없습니다",
-            (Call::Settle { .. } | Call::Cap { .. } | Call::Manner { .. }, Refusal::Unsaved) => {
-                "감사 기록을 남기지 못해 받아들이지 않았습니다"
-            }
+            (
+                Call::Settle { .. } | Call::Cap { .. } | Call::Manner { .. } | Call::Notes { .. },
+                Refusal::Unsaved,
+            ) => "감사 기록을 남기지 못해 받아들이지 않았습니다",
             (Call::Erase { .. }, Refusal::Working) => {
                 "보관하고 일이 끝난 에이전트만 지울 수 있습니다"
             }
@@ -626,6 +627,7 @@ impl Shell {
                 ]
             }
         };
+        relations.extend(setup.notes.as_ref().map(super::choice::scope_name));
         if !agent.labels.is_empty() {
             relations.insert(0, format!("라벨 {}", agent.labels.join(" · ")));
         }
@@ -681,6 +683,9 @@ impl Shell {
                 _ => {}
             }
             p.widget(&self.choice_button, regions.get(Area::Choice))?;
+            if regions.shows(Area::Scope) {
+                p.widget(&self.scope_button, regions.get(Area::Scope))?;
+            }
             if regions.shows(Area::Manner) {
                 p.widget(&self.manner_button, regions.get(Area::Manner))?;
             }

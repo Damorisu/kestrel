@@ -1,6 +1,18 @@
 use kestrel_agent::{Answer, Heard};
 use kestrel_json::{Value, parse, to_string};
-use kestrel_proto::{Act, Ask, Deed, End};
+use kestrel_proto::{Act, Ask, Deed, End, Manner};
+
+pub const NOTE_CASES: [(&str, &str, bool, Manner, bool); 9] = [
+    ("kestrel", "read_note", false, Manner::Reads, true),
+    ("kestrel", "append_to_note", true, Manner::Asks, true),
+    ("kestrel", "append_to_note", false, Manner::Asks, false),
+    ("kestrel", "append_to_note", true, Manner::Reads, false),
+    ("kestrel", "read_notE", true, Manner::Asks, false),
+    ("kestreL", "read_note", true, Manner::Asks, false),
+    ("kestrel", "list_agents", false, Manner::Reads, true),
+    ("kestrel", "list_notes", false, Manner::Asks, true),
+    ("kestrel", "search_notes", false, Manner::Reads, true),
+];
 
 pub fn value(text: &str) -> Value {
     parse(text.as_bytes()).unwrap()

@@ -10,6 +10,7 @@ mod log;
 mod profiles;
 mod role;
 mod secret;
+pub(crate) use secret::is_secret;
 mod store;
 mod terminals;
 #[cfg(test)]
@@ -111,7 +112,8 @@ enum Event {
     Checked(Checkup),
     Entered(u64, (Checkup, bool)),
     Left(u64),
-    Turned(Refusal),
+    Turned(Refusal, i32),
+    Note(u64, Result<crate::note::tools::Outcome, &'static str>),
     Stop,
 }
 
@@ -284,6 +286,10 @@ impl Daemon {
                 Err(_) => return,
             }
             self.agents.sweep(now());
+            self.agents.tend_notes(now());
+            for (from, key, reply) in std::mem::take(&mut self.agents.tools.finished) {
+                self.send(from, answer(Some(key), &Ok(reply)).into());
+            }
             #[cfg(test)]
             let automatic = CLOCK.get().is_none();
             #[cfg(not(test))]
@@ -311,7 +317,20 @@ impl Daemon {
                 self.agents.look(now());
                 self.publish();
             }
-            Event::Joined(id, key, member) => {
+            Event::Joined(id, key, mut member) => {
+                if member.mode == Mode::Tools {
+                    let Some((_, adds)) = self.agents.owner(member.pid) else {
+                        self.agents.refused(member.pid);
+                        let _ = member
+                            .outbox
+                            .try_send(answer(Some(key), &Err(Refusal::Denied)).into());
+                        return false;
+                    };
+                    member.role = Role::Tool;
+                    self.members.insert(id, member);
+                    self.send(id, answer(Some(key), &Ok(Reply::Tools(adds))).into());
+                    return false;
+                }
                 let (mode, role) = (member.mode, member.role);
                 self.log.note(format_args!("joined {id} {mode:?} {role:?}"));
                 self.members.insert(id, member);
@@ -339,7 +358,14 @@ impl Daemon {
                 self.publish();
             }
             Event::Left(id) => self.leave(id),
-            Event::Turned(refusal) => self.log.note(format_args!("turned away: {refusal}")),
+            Event::Turned(refusal, pid) => {
+                self.agents.refused(pid);
+                self.log.note(format_args!("turned away: {refusal}"))
+            }
+            Event::Note(ticket, result) => {
+                self.agents.completed(ticket, result, now());
+                self.publish();
+            }
             Event::Stop => return true,
         }
         false
@@ -438,6 +464,8 @@ impl Daemon {
 
     fn leave(&mut self, id: u64) {
         if self.members.remove(&id).is_some() {
+            self.agents
+                .cancel_tools(|c| c.from == id, "취소했습니다", now());
             self.log.note(format_args!("left {id}"));
         }
     }
@@ -557,7 +585,8 @@ impl Daemon {
     ) -> Result<Option<Reply>, Refusal> {
         let (call, member) = (call?, self.members.get(&from));
         let (role, pid) = member.map_or((Role::Tool, 0), |member| (member.role, member.pid));
-        if !call.allows(role) {
+        let tools = member.is_some_and(|m| m.mode == Mode::Tools);
+        if tools != matches!(call, Call::Tool { .. }) || !call.allows(role) {
             let method = call.method();
             self.log.note(format_args!("denied {from} {method}"));
             return Err(Refusal::Denied);
@@ -674,8 +703,27 @@ impl Daemon {
                 self.agents.cap(id, cap, now())?;
                 Reply::Done
             }
+            Call::Notes { agent, notes } => {
+                self.agents
+                    .adapt(agent, audit::Decision::Notes(notes), now())?;
+                Reply::Done
+            }
+            Call::Tool { name, arguments } => {
+                let Some((owner, adds)) = self.agents.owner(pid) else {
+                    self.agents.refused(pid);
+                    return Err(Refusal::Denied);
+                };
+                let client = agents::tools::Client {
+                    owner,
+                    pid,
+                    from,
+                    key: key.clone(),
+                };
+                return self.agents.tool(client, &self.store, name, arguments, adds);
+            }
             Call::Manner { id, manner } => {
-                self.agents.adapt(id, manner, now())?;
+                self.agents
+                    .adapt(id, audit::Decision::Adapted(manner), now())?;
                 Reply::Done
             }
             Call::Say { id, text } => {

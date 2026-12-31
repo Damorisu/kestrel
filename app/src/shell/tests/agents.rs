@@ -893,3 +893,69 @@ fn a_tool_that_cannot_work_tells_why_and_cannot_be_chosen() {
     super::press(&mut tied.shell, NamedKey::Escape, Modifiers::NONE);
     assert_eq!(tied.sees(Area::Choice), "claude · 기본 모델  ▾");
 }
+
+#[test]
+fn note_calls_count_once_in_both_directions() {
+    let (mut tied, hawk, mut worker) = waiting(vec![]);
+    let mut trail = Vec::new();
+    for (n, (deed, what)) in [
+        (Deed::Search, "회의"),
+        (Deed::Read, "회의/첫.md"),
+        (Deed::Write, "회의/첫.md"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let call = format!("note-{n}");
+        trail.push(Moment {
+            at: START,
+            act: Act::Called {
+                call: call.clone(),
+                deed,
+                what: what.into(),
+            },
+        });
+        trail.push(Moment {
+            at: START + 1,
+            act: Act::Returned {
+                call,
+                text: String::new(),
+                failed: false,
+            },
+        });
+    }
+    worker.trail = trail.clone();
+    tied.happen([overview(&hawk, from_ref(&worker))]);
+    command(&mut tied.shell, SHOW_FLOW);
+    assert_eq!(
+        tied.shell.flow.as_ref().unwrap().summary.list,
+        "명령 기록 6건"
+    );
+    assert!(tied.sees(Area::Page).contains("3 명령"));
+    press_text(&mut tied.shell, Area::Tree, "시험 고치기");
+    tied.happen([Happening::Answer(
+        Call::Follow { id: worker.id },
+        Ok(Reply::Timeline(Timeline {
+            first: 0,
+            moments: trail,
+        })),
+    )]);
+    let feed = tied.sees(Area::Feed);
+    for title in ["찾기", "읽기", "쓰기"] {
+        assert_eq!(feed.matches(title).count(), 1, "{feed}");
+    }
+}
+
+#[test]
+fn append_card_shows_the_path_and_every_line() {
+    let request = Ask {
+        deed: Deed::Write,
+        ..ask(1, "노트에 덧붙이기", "모임/첫.md\n첫 줄\n끝 줄")
+    };
+    let (mut tied, _, _) = waiting(vec![request]);
+    command(&mut tied.shell, SHOW_ASK);
+    let frame = show(&tied.shell, 960., 600.);
+    for part in ["노트에 덧붙이기", "모임/첫.md", "첫 줄", "끝 줄"] {
+        assert!(frame.contains(part), "{frame}");
+    }
+}

@@ -39,6 +39,8 @@ unsafe extern "C" {
         encoding: CfStringEncoding,
         is_external: Boolean,
     ) -> CfRaw;
+    fn CFStringCreateMutableCopy(alloc: CfRaw, max: CFIndex, string: CfNonNull) -> CfRaw;
+    fn CFStringNormalize(string: CfNonNull, form: CFIndex);
     fn CFStringGetLength(string: CfNonNull) -> CFIndex;
     fn CFStringGetBytes(
         string: CfNonNull,
@@ -159,6 +161,15 @@ impl<'a> CfRef<'a, CfStringTag> {
 pub struct CfString(Cf<CfStringTag>);
 
 impl CfString {
+    pub fn nfc(s: &str) -> Result<String> {
+        let source = Self::new(s)?;
+        let raw = unsafe { CFStringCreateMutableCopy(ptr::null(), 0, source.as_ptr()) };
+        let copy = Self(unsafe { Cf::from_create(raw, "CFStringCreateMutableCopy") }?);
+        const FORM_C: CFIndex = 2;
+        unsafe { CFStringNormalize(copy.as_ptr(), FORM_C) };
+        copy.to_utf8(MAX_STRING_BYTES)
+    }
+
     pub fn new(s: &str) -> Result<Self> {
         Self::from_utf8_bytes(s.as_bytes())
     }

@@ -147,6 +147,7 @@ fn parse_command(args: &[OsString]) -> Option<Result<Command, Error>> {
 
 fn command(word: &str, rest: &[OsString]) -> Option<Command> {
     match (word, rest) {
+        ("mcp", []) => Some(Command::Mcp),
         ("daemon", []) => Some(Command::Daemon),
         ("status", []) => Some(Command::Status),
         ("stop", []) => Some(Command::Stop),
@@ -449,6 +450,7 @@ mod tests {
         const TERMINAL: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
         let terminal = Id::parse(TERMINAL).unwrap();
         for (list, command) in [
+            (&["mcp"][..], Command::Mcp),
             (&["daemon"][..], Command::Daemon),
             (&["status"][..], Command::Status),
             (&["stop"][..], Command::Stop),

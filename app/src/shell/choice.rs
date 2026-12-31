@@ -7,7 +7,7 @@ use super::{FONT_PT, Palette, Shell};
 use crate::note::shorten;
 use crate::talk::counted;
 use kestrel_base::id::Id as Key;
-use kestrel_proto::{Call, Checkup, Manner, Profile, Provider, Setup};
+use kestrel_proto::{Call, Checkup, Manner, Notes, Profile, Provider, Setup};
 use kestrel_ui::{Face, Font, Id, Label, Measure, Result, Role, Row};
 
 #[derive(PartialEq)]
@@ -49,6 +49,19 @@ pub(super) fn cap_at(chosen: Id) -> Option<Option<u64>> {
 fn cap_name(cap: Option<u64>) -> String {
     let told = cap.map_or_else(|| "없음".to_owned(), counted);
     format!("상한 {told}")
+}
+
+fn access(adds: bool) -> &'static str {
+    if adds {
+        "읽고 덧붙이기"
+    } else {
+        "읽기"
+    }
+}
+
+pub(super) fn scope_name(notes: &Notes) -> String {
+    let vault = notes.vault.rsplit('/').next().unwrap_or_default();
+    format!("노트: {vault}/{} {}", notes.folder, access(notes.adds))
 }
 
 pub(super) fn manner_at(chosen: Id) -> Option<Manner> {
@@ -105,8 +118,10 @@ impl Projects {
         let setups = self.agents.iter().filter(|agent| !agent.setup.is_plain());
         let newest = setups.max_by_key(|agent| agent.opened);
         let newest = newest.map(|agent| &agent.setup);
-        let picked = self.picked.as_ref().or(newest).cloned();
-        picked.unwrap_or(Setup::usual(Provider::Claude))
+        self.picked.clone().unwrap_or_else(|| Setup {
+            notes: None,
+            ..newest.cloned().unwrap_or(Setup::usual(Provider::Claude))
+        })
     }
 
     pub(super) fn named(&self, choice: &Setup) -> String {
@@ -149,7 +164,10 @@ impl Projects {
         let path = self.checkup(choice.provider);
         let path = path.and_then(|checkup| checkup.path.as_deref());
         let told = [self.named(choice), self.diagnosis(choice.provider).0];
-        told.into_iter().chain(path.map(shorten)).collect()
+        told.into_iter()
+            .chain(choice.notes.as_ref().map(scope_name))
+            .chain(path.map(shorten))
+            .collect()
     }
 
     fn told(&self, profile: &Profile) -> String {
@@ -200,6 +218,7 @@ impl Projects {
                 provider,
                 model: None,
                 command: None,
+                notes: now.notes.clone(),
                 ..now
             };
             match self.checkup(provider) {
@@ -219,6 +238,7 @@ impl Projects {
                             provider,
                             model: Some(model.id.clone()),
                             command: None,
+                            notes: now.notes.clone(),
                             ..now
                         };
                         (Source::Model(provider, model.id.clone()), choice)
@@ -247,6 +267,71 @@ impl Shell {
             self.projects.ask(Call::SignIn { provider });
         }
         self.projects.picked = Some(choice);
+        self.place_focus(Area::Composer, measure)
+    }
+
+    pub(super) fn ask_scope(&mut self, measure: &dyn Measure) -> Result<()> {
+        let Some((vault, notes)) = self
+            .vault
+            .as_ref()
+            .and_then(|p| p.to_str())
+            .zip(self.notes.as_ref())
+        else {
+            return Ok(());
+        };
+        let agent = self.talking_to();
+        let current = agent.map_or_else(|| self.projects.choice().notes, |a| a.setup.notes.clone());
+        let mut choices = vec![None];
+        let mut rows = vec![row(Id(FIRST), "노트 쓰지 않음", true)];
+        for folder in std::iter::once("").chain(notes.top_folders()) {
+            let name = if folder.is_empty() {
+                "모든 노트".into()
+            } else {
+                format!("{folder}/")
+            };
+            for adds in [false, true] {
+                let mode = access(adds);
+                rows.push(row(
+                    Id(FIRST + rows.len() as u64),
+                    format!("{name} {mode}"),
+                    true,
+                ));
+                choices.push(Some(Notes {
+                    vault: vault.into(),
+                    folder: folder.into(),
+                    adds,
+                }));
+            }
+        }
+        for (row, choice) in rows.iter_mut().zip(&choices) {
+            if choice == &current {
+                row.detail = CHOSEN.into();
+            }
+        }
+        let palette = Palette::new(rows, "노트 범위와 권한 찾기")?;
+        self.ask(
+            Purpose::Scope(agent.map(|a| a.id), choices),
+            palette,
+            measure,
+        )
+    }
+
+    pub(super) fn set_scope(
+        &mut self,
+        agent: Option<Key>,
+        notes: Option<Notes>,
+        measure: &dyn Measure,
+    ) -> Result<()> {
+        if !self.is_pressed() {
+            self.warn(UNSURE);
+        } else if let Some(agent) = agent {
+            self.projects.ask(Call::Notes { agent, notes });
+        } else {
+            self.projects.picked = Some(Setup {
+                notes,
+                ..self.projects.choice()
+            });
+        }
         self.place_focus(Area::Composer, measure)
     }
 
@@ -327,7 +412,21 @@ impl Shell {
             .talking_to()
             .map_or(choice.cap, |agent| agent.setup.cap);
         let name = shorten(&self.projects.named(&choice));
+        let setup = self.talking_to().map_or(&choice, |a| &a.setup);
+        let scope = setup.notes.as_ref().map_or_else(
+            || "노트".into(),
+            |n| {
+                let vault = n.vault.rsplit('/').next().unwrap_or_default();
+                let label = if n.folder.is_empty() {
+                    vault.to_owned()
+                } else {
+                    format!("{vault}/{}", n.folder)
+                };
+                format!("노트: {} {label}", if n.adds { "덧붙이기" } else { "읽기" })
+            },
+        );
         let labels = [
+            (&mut self.scope_button, scope),
             (&mut self.choice_button, name),
             (
                 &mut self.manner_button,

@@ -8,6 +8,7 @@ mod providers;
 mod secret;
 mod spaces;
 mod terminals;
+mod tools;
 
 use super::{Cry, Event, Hand, Herald, LOCK, QUEUE, REST, now, serve, socket, succeed};
 use crate::link::{Caller, Happening, Link, Step, Tie, Trouble, Wire};
@@ -66,6 +67,7 @@ impl Place {
         self.start_with(|mode| {
             Some(match mode {
                 Mode::Window => Role::App,
+                Mode::Tools => Role::Tool,
                 Mode::Command => Role::Client,
             })
         })

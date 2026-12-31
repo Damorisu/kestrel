@@ -82,6 +82,24 @@ while IFS= read -r line; do
       init
       say '{"type":"assistant","message":{"id":"m-2","content":[{"type":"text","text":"알겠습니다"}],"usage":{"input_tokens":2,"output_tokens":1}}}'
       rest ;;
+    *'노트시험'*)
+      init
+      {
+        cat requests
+        until [ -f end ]; do
+          if [ -f more ]; then
+            cat more
+            mv more sent
+          fi
+          if [ -f cancel ]; then
+            cat cancel
+            break
+          fi
+          sleep 0.02
+        done
+        until [ -f end ]; do sleep 0.02; done
+      } | ./kestrel --ignored --exact daemon::tests::tools::mcp_child --nocapture > replies
+      rest ;;
     *'줄줄'*)
       init ;;
     *'많이'*)

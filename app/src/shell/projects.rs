@@ -442,6 +442,7 @@ impl Shell {
                 | Call::Follow { .. }
                 | Call::Cap { .. }
                 | Call::Manner { .. }
+                | Call::Notes { .. }
                 | Call::Settle { .. }),
                 result,
             ) => return self.agent_answered(&call, result),

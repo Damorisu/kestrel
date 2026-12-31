@@ -100,6 +100,7 @@ impl Retained for Doing {
     }
 }
 pub struct Claude {
+    server: crate::Server,
     tools: &'static [&'static str],
     session: Option<String>,
     ready: bool,
@@ -282,6 +283,7 @@ impl Claude {
         let manner = opening.map(|opening| opening.manner);
         let session = opening.and_then(|opening| opening.session);
         Self {
+            server: crate::Server::new(opening),
             tools: tools(manner.unwrap_or_default()),
             session: session.map(str::to_owned),
             ready: false,
@@ -304,6 +306,17 @@ impl Claude {
         let Some(opening) = opening else {
             return arguments;
         };
+        if let Some(path) = opening.tools.and_then(|p| p.to_str()) {
+            let config = object([
+                ("command", text(path)),
+                ("args", Value::Array(vec![text("mcp")])),
+                ("alwaysLoad", Value::Bool(true)),
+            ]);
+            let config = object([("mcpServers", object([("kestrel", config)]))]);
+            if let Ok(config) = to_string(&config) {
+                arguments.extend(["--mcp-config".into(), config.into()]);
+            }
+        }
         if let Some(path) = opening.instructions {
             arguments.extend(["--append-system-prompt-file".into(), path.into()]);
         }
@@ -351,6 +364,11 @@ impl Claude {
         Ok(vec![known, Heard::Ready])
     }
 
+    fn note_tool(&self, tool: &str) -> bool {
+        tool.strip_prefix("mcp__kestrel__")
+            .is_some_and(|name| self.server.owns(name))
+    }
+
     fn observe(&mut self, call: &str, tool: &str, deed: Deed, what: &str) -> Result<(), Unfit> {
         if !self.calls.known(call) {
             self.calls.open(call, Doing::new(deed, what))?;
@@ -383,7 +401,9 @@ impl Claude {
             own: false,
         };
         let mut notice = String::new();
-        self.calls.pass(call);
+        if self.server.command.is_none() || !tool.starts_with("mcp__") {
+            self.calls.pass(call);
+        }
         let answer = match guard(&look) {
             Verdict::Pass => respond(id, object([])),
             Verdict::Ask(why) => {
@@ -427,6 +447,35 @@ impl Claude {
         let input = request.get("input").cloned().unwrap_or(object([]));
         let (deed, what) = deed(tool, &input);
         self.observe(call, tool, deed, &what)?;
+        if self.server.command.is_some()
+            && (tool.starts_with("mcp__")
+                || request.get("mcp_server").is_some_and(|s| *s != Value::Null))
+        {
+            let own = self.note_tool(tool)
+                && within(request, &["mcp_server", "name"]).and_then(Value::as_str)
+                    == Some("kestrel");
+            if own
+                && self.calls.fits(call, &[("input", &input)])
+                && self.calls.consent(call) == Some(crate::calls::Consent::Unasked)
+                && guard(&Look {
+                    deed,
+                    what: &what,
+                    place: member(request, "cwd"),
+                    own,
+                }) == Verdict::Pass
+            {
+                self.calls.pass(call);
+                return Ok(vec![Heard::Reply(respond(
+                    id,
+                    object([("behavior", text("allow")), ("updatedInput", input)]),
+                ))]);
+            }
+            self.calls.withhold(call)?;
+            return Ok(vec![Heard::Reply(deny(
+                id,
+                "Unknown or inactive note tool.",
+            ))]);
+        }
         let notice = self.calls.get(call).and_then(|doing| doing.checked.clone());
         let fits = notice.is_some() && self.calls.fits(call, &[("input", &input)]);
         let own = member(&input, "glob").strip_suffix(&*self.except);
@@ -502,6 +551,10 @@ impl Claude {
             return Ok(None);
         };
         let fresh = self.calls.get(call).is_some_and(|doing| !doing.told);
+        if self.note_tool(tool) {
+            self.calls.tell(call, &[("input", input)]);
+            return Ok(None);
+        }
         if inner || !is_call(call) || !fresh {
             return Ok(None);
         }
@@ -666,7 +719,7 @@ impl Adapter for Claude {
                 }
                 let known = |tool: &Value| {
                     let tool = tool.as_str();
-                    tool.is_some_and(|tool| self.tools.contains(&tool))
+                    tool.is_some_and(|tool| self.tools.contains(&tool) || self.note_tool(tool))
                 };
                 let tools = items(message, "tools");
                 if tools.is_empty() || !tools.iter().all(known) {
@@ -684,10 +737,18 @@ impl Adapter for Claude {
                     return Err(LOST);
                 }
                 self.active = true;
-                vec![Heard::Session {
+                let mut heard = vec![Heard::Session {
                     id: id.to_owned(),
                     model: member(message, "model").to_owned(),
-                }]
+                }];
+                if self.server.command.is_some()
+                    && !items(message, "mcp_servers").iter().any(|s| {
+                        member(s, "name") == "kestrel" && member(s, "status") == "connected"
+                    })
+                {
+                    heard.push(crate::Server::failed("claude가 서버에 연결하지 못했습니다"));
+                }
+                heard
             }
             "system" if member(message, "subtype") == "background_tasks_changed" => {
                 self.background = !items(message, "tasks").is_empty();

@@ -24,7 +24,50 @@ pub enum Manner {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notes {
+    pub vault: String,
+    pub folder: String,
+    pub adds: bool,
+}
+
+impl Notes {
+    pub(crate) fn put(notes: &Option<Self>, members: &mut Object) {
+        if let Some(n) = notes {
+            members.insert(
+                "notes".into(),
+                crate::object([
+                    ("vault", text(&n.vault)),
+                    ("folder", text(&n.folder)),
+                    ("adds", Value::Bool(n.adds)),
+                ]),
+            );
+        }
+    }
+    pub(crate) fn read(value: &Value) -> Read<Option<Self>> {
+        let Some(n) = value.get("notes") else {
+            return Ok(None);
+        };
+        let vault = read_text(n, "vault")?;
+        let folder = read_text(n, "folder")?;
+        if !crate::is_path(vault)
+            || folder.len() > 1023
+            || folder.starts_with('.')
+            || folder.contains('/')
+            || (!folder.is_empty() && !is_plain(folder))
+        {
+            return Err(Refusal::Invalid);
+        }
+        Ok(Some(Self {
+            vault: vault.into(),
+            folder: folder.into(),
+            adds: crate::read_flag(n, "adds")?.ok_or(Refusal::Invalid)?,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setup {
+    pub notes: Option<Notes>,
     pub provider: Provider,
     pub model: Option<String>,
     pub manner: Manner,
@@ -113,6 +156,7 @@ impl Setup {
     pub const fn usual(provider: Provider) -> Self {
         Self {
             provider,
+            notes: None,
             model: None,
             manner: Manner::Asks,
             cap: None,
@@ -131,12 +175,14 @@ impl Setup {
                 members.insert(key.into(), text(value));
             }
         }
+        Notes::put(&self.notes, members);
         put_manner(members, self.manner);
         put_cap(members, self.cap);
     }
 
     pub(crate) fn read(value: &Value, model: &str) -> Read<Self> {
         let setup = Self {
+            notes: Notes::read(value)?,
             provider: read_word(value, "provider", &PROVIDERS)?,
             model: read_model(value, model)?,
             manner: read_manner(value)?,
