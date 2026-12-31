@@ -4,6 +4,7 @@ mod feed;
 pub(crate) use demo::demo;
 pub(crate) use feed::Feed;
 
+use crate::note::Cited;
 use kestrel_base::id::Id as Key;
 use kestrel_edit::Editor;
 use kestrel_proto::{Condition, Deed, End, Judge};
@@ -16,6 +17,8 @@ pub(crate) struct Talk {
     pub(crate) feed: RefCell<Feed>,
     pub(crate) composer: Editor,
     pub(crate) sending: Option<String>,
+    pub(crate) cited: Vec<Cited>,
+    pub(crate) read: Option<(u64, u64)>,
 }
 
 impl Talk {
@@ -31,11 +34,30 @@ impl Talk {
             feed: RefCell::new(Feed::within(folder)),
             composer: Editor::new(composer, String::new())?.snug(),
             sending: None,
+            cited: Vec::new(),
+            read: None,
         })
     }
 
     pub(crate) fn is_blank(&self) -> bool {
         self.sending.is_none() && self.composer.text().trim().is_empty()
+    }
+
+    pub(crate) fn cite(&mut self, name: &str) -> kestrel_ui::Result<()> {
+        let at = self.composer.selection();
+        let text = self.composer.text();
+        let before = text.get(..at.start).unwrap_or_default();
+        let after = text.get(at.end..).unwrap_or_default();
+        let gap = |beside: Option<char>| match beside {
+            Some(c) if !c.is_whitespace() => " ",
+            _ => "",
+        };
+        let (left, right) = (gap(before.chars().next_back()), gap(after.chars().next()));
+        let right = if after.is_empty() { " " } else { right };
+        let link = format!("{left}[[{name}]]{right}");
+        let end = at.start + link.len();
+        self.composer.replace(at, &link)?;
+        self.composer.show(end)
     }
 
     pub(crate) fn hand_over(&mut self) -> kestrel_ui::Result<()> {

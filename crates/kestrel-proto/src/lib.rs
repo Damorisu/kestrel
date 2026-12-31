@@ -1,4 +1,5 @@
 mod agent;
+mod excerpt;
 mod label;
 mod project;
 mod setup;
@@ -11,6 +12,7 @@ pub use agent::{
     MAX_BRIEF, MAX_DETAIL, MAX_INSTRUCTION, MAX_MODELS, MAX_MOMENTS, MAX_TRAIL, MAX_WRITING, Model,
     Moment, Past, Timeline, clean_instruction, is_call,
 };
+pub use excerpt::{Excerpt, MAX_ATTACHED, MAX_EXCERPT, MAX_EXCERPTS};
 pub use label::{join_title, split_title};
 pub use project::{
     MAX_FAMILY, MAX_PROJECTS, MAX_SPACES, Project, Space, clean_name, decode_projects,
@@ -26,8 +28,8 @@ pub use terminal::{
     encode_terminals,
 };
 pub use wire::{
-    Incoming, MAX_REPLY, MAX_REQUEST, MAX_TOOL_REQUEST, answer, notice, read_incoming,
-    read_request, request,
+    Incoming, MAX_LONG_REQUEST, MAX_REPLY, MAX_REQUEST, MAX_TOOL_REQUEST, answer, notice,
+    read_incoming, read_request, request,
 };
 
 use kestrel_base::id::Id;
@@ -104,6 +106,7 @@ pub enum Call {
         space: Id,
         setup: Setup,
         text: String,
+        attached: Vec<Excerpt>,
     },
     Cap {
         id: Id,
@@ -124,6 +127,7 @@ pub enum Call {
     Say {
         id: Id,
         text: String,
+        attached: Vec<Excerpt>,
     },
     Halt {
         id: Id,
@@ -389,6 +393,9 @@ impl Call {
             Self::Run { setup, .. } if setup.is_plain() || setup.notes.is_some() => {
                 role == Role::App
             }
+            Self::Run { attached, .. } | Self::Say { attached, .. } if !attached.is_empty() => {
+                role == Role::App
+            }
             _ => role != Role::Tool,
         }
     }
@@ -429,11 +436,13 @@ impl Call {
                 space,
                 setup,
                 text: said,
+                attached,
             } => {
                 let mut members = Object::new();
                 members.insert("space".into(), text(space.to_string()));
                 setup.put(&mut members, "model");
                 members.insert("text".into(), text(said));
+                excerpt::put_attached(&mut members, attached);
                 Value::Object(members)
             }
             Self::SignIn { provider } => object([("provider", text(provider.name()))]),
@@ -458,8 +467,16 @@ impl Call {
                 setup::put_manner(&mut members, *manner);
                 Value::Object(members)
             }
-            Self::Say { id, text: said } => {
-                object([("id", text(id.to_string())), ("text", text(said))])
+            Self::Say {
+                id,
+                text: said,
+                attached,
+            } => {
+                let mut members = Object::new();
+                members.insert("id".into(), text(id.to_string()));
+                members.insert("text".into(), text(said));
+                excerpt::put_attached(&mut members, attached);
+                Value::Object(members)
             }
             Self::Describe { id, title, labels } => {
                 let mut members = Object::new();
@@ -534,6 +551,7 @@ impl Call {
                 space: read_id(params, "space")?,
                 setup: Setup::read(params, "model")?,
                 text: agent::read_instruction(params)?,
+                attached: excerpt::read_attached(params)?,
             },
             "agent.cap" => Self::Cap {
                 id: read_id(params, "id")?,
@@ -563,6 +581,7 @@ impl Call {
             "agent.say" => Self::Say {
                 id: read_id(params, "id")?,
                 text: agent::read_instruction(params)?,
+                attached: excerpt::read_attached(params)?,
             },
             "agent.stop" => Self::Halt {
                 id: read_id(params, "id")?,

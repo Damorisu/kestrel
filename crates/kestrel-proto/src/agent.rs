@@ -1,5 +1,6 @@
+use crate::excerpt::is_writing;
 use crate::label::{put_labels, read_labels};
-use crate::project::{clean_name, is_plain};
+use crate::project::clean_name;
 use crate::setup::{PROVIDERS, Provider, Setup, read_model};
 use crate::{Read, Refusal, number, read_flag, read_id, read_number, read_text, read_word};
 use crate::{object, text, word};
@@ -188,9 +189,7 @@ const ENDS: [(End, &str); 3] = [
 pub fn clean_instruction(text: &str) -> Option<&str> {
     let text = text.trim();
     let fits = (1..=MAX_INSTRUCTION).contains(&text.len());
-    let plain = text.split(['\n', '\t']);
-    let plain = plain.filter(|part| !part.is_empty()).all(is_plain);
-    (fits && plain).then_some(text)
+    (fits && is_writing(text)).then_some(text)
 }
 
 pub fn is_call(call: &str) -> bool {

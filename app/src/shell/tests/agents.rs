@@ -177,6 +177,7 @@ fn an_agent_is_given_work_in_a_tab_of_its_own() {
         space: hawk.spaces[0].id,
         setup: Setup::usual(Provider::Claude),
         text: "시험을 고쳐 줘".to_owned(),
+        attached: Vec::new(),
     };
     assert_eq!(tied.asks(), from_ref(&run));
     assert_eq!(tied.sees(Area::Foot), "보내는 중");
@@ -204,7 +205,11 @@ fn an_agent_is_given_work_in_a_tab_of_its_own() {
     typed(&mut tied.shell, "커밋은 하지 마");
     command(&mut tied.shell, SEND);
     let text = "커밋은 하지 마".to_owned();
-    let say = Call::Say { id, text };
+    let say = Call::Say {
+        id,
+        text,
+        attached: Vec::new(),
+    };
     assert_eq!(tied.asks(), from_ref(&say));
     tied.happen([Happening::Answer(say, Ok(Reply::Done))]);
     assert_eq!(tied.sees(Area::Composer), "시킬 일을 적으세요");
@@ -696,6 +701,7 @@ fn the_tool_and_the_model_are_chosen_before_the_first_instruction() {
         space: hawk.spaces[0].id,
         setup: setup.clone(),
         text: "찾아 줘".to_owned(),
+        attached: Vec::new(),
     };
     assert_eq!(tied.asks(), from_ref(&run));
     let worker = Agent {

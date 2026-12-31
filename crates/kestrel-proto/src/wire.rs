@@ -7,6 +7,7 @@ use kestrel_json::{
 
 pub const MAX_REQUEST: usize = 64 << 10;
 pub const MAX_TOOL_REQUEST: usize = 128 << 10;
+pub const MAX_LONG_REQUEST: usize = 384 << 10;
 pub const MAX_REPLY: usize = 16 << 20;
 const MAX_DEPTH: usize = 16;
 
@@ -40,13 +41,18 @@ pub fn request(id: Id, call: &Call) -> String {
 }
 
 pub fn read_request(line: &[u8]) -> Option<(Id, Read<Call>)> {
-    let Message::Request { id, method, params } = read(line, MAX_TOOL_REQUEST)? else {
+    let Message::Request { id, method, params } = read(line, MAX_LONG_REQUEST)? else {
         return None;
     };
-    if line.len() > MAX_REQUEST && method != "tool.call" {
+    let params = params.unwrap_or(Value::Null);
+    let longest = match method.as_str() {
+        "tool.call" => MAX_TOOL_REQUEST,
+        "agent.run" | "agent.say" if params.get("attached").is_some() => MAX_LONG_REQUEST,
+        _ => MAX_REQUEST,
+    };
+    if line.len() > longest {
         return None;
     }
-    let params = params.unwrap_or(Value::Null);
     Some((id, Call::decode(&method, &params)))
 }
 

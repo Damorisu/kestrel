@@ -74,6 +74,7 @@ fn say(agent: &Agent, text: &str) -> Call {
     Call::Say {
         id: agent.id,
         text: text.to_owned(),
+        attached: Vec::new(),
     }
 }
 

@@ -1,6 +1,7 @@
 mod agents;
 mod asks;
 mod choice;
+mod cite;
 mod commands;
 mod context;
 mod crew;
@@ -22,10 +23,10 @@ use crate::args::View;
 use crate::note::Notes;
 use crate::talk::Talk;
 use commands::{
-    ADD_PLAIN, ARCHIVE_SPACE, CAP, CHOOSE, DROP_PROJECT, ERASE, FIND_TAG, FORGET_PROFILE, GO_BODY,
-    GO_TOOLBAR, HALT, KEEP_PROFILE, MAKE_SPACE, MANNER, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL,
-    RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SHELVE, SHOW_ASK, SHOW_FLOW, SHOW_TASKS,
-    SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
+    ADD_PLAIN, ARCHIVE_SPACE, CAP, CHOOSE, CITE, DROP_PROJECT, ERASE, FIND_TAG, FORGET_PROFILE,
+    GO_BODY, GO_TOOLBAR, HALT, KEEP_PROFILE, MAKE_SPACE, MANNER, NEW_AGENT, OPEN_PALETTE,
+    OPEN_TERMINAL, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SHELVE, SHOW_ASK, SHOW_FLOW,
+    SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
 };
 use context::{Context, Goal};
 use find::Finder;
@@ -363,6 +364,7 @@ impl Shell {
                 && (asks || agent.is_some_and(|a| !a.setup.is_plain() && !a.condition.is_busy())),
             cap: asks || agent.is_some_and(Agent::is_spent),
             halt: agent.is_some_and(|agent| agent.condition.is_busy()),
+            cited: self.talk().is_some_and(|talk| !talk.cited.is_empty()),
         };
         let body = match self.notes {
             _ if self.talk().is_some() => Body::Talk(foot),
@@ -390,6 +392,7 @@ impl Shell {
 
     fn arrange(&mut self, size: Size, measure: &dyn Measure) -> kestrel_ui::Result<Regions> {
         self.panes.fit(size.w())?;
+        self.read_cited();
         self.label_choice()?;
         self.read_ask(&self.panes, measure)?;
         self.settle(size, measure)?;
@@ -513,6 +516,7 @@ impl Shell {
             KEEP_PROFILE => self.ask_profile(measure)?,
             ADD_PLAIN => self.ask_plain(measure)?,
             FORGET_PROFILE => self.ask_forget(measure)?,
+            CITE => self.ask_cited(measure)?,
             SEND => self.send()?,
             HALT => self.halt(),
             SHELVE => self.shelve(true, None),
