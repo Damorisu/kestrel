@@ -20,6 +20,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kestrel-agent"
+version = "0.0.0"
+dependencies = [
+ "kestrel-base",
+ "kestrel-json",
+ "kestrel-proto",
+]
+
+[[package]]
 name = "kestrel-base"
 version = "0.0.0"
 dependencies = [

@@ -314,6 +314,7 @@ impl Worker {
             Incoming::News(News::Overview(overview)) => {
                 return self.say(Happening::Overview(overview));
             }
+            Incoming::News(News::Moments(..)) => return,
             Incoming::News(News::Stopping) => {
                 joined.parting = true;
                 return;

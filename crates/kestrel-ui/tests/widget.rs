@@ -3,7 +3,7 @@
 use kestrel_ui::{
     Action, Builder, Button, Error, Event, Face, Fixed, Font, Id,
     Key::{self, Char, Named},
-    KeyEvent, KeyState, Label, MAX_TEXT_BYTES, Mode, Modifiers,
+    KeyEvent, KeyState, Label, MAX_TEXT_BYTES, Measure, Mode, Modifiers,
     NamedKey::{Enter, Escape, Tab},
     Point, PointerButton,
     PointerButton::{Left, Right},
@@ -242,10 +242,17 @@ fn a_long_name_on_a_button_keeps_its_tail_and_its_edges() {
         assert!(shot.contains(&format!("\"{shown}\"")), "{shot}");
     }
     let longest = "a".repeat(MAX_TEXT_BYTES);
-    let nearly = rect(0., 0., 8. * (longest.len() - 1) as f64, 30.);
-    for (text, tail) in [(&*longest, ""), (&longest[1..], "v"), ("a", &longest[4..])] {
+    let joined = longest[4..].to_owned() + "e\u{0301}b";
+    let texts = [
+        (&*longest, ""),
+        (&joined, ""),
+        (&longest[1..], "v"),
+        ("a", &longest[4..]),
+    ];
+    for (text, tail) in texts {
         let label = Label::with_tail(text, tail, font).unwrap();
-        for area in [area(), nearly] {
+        let whole = Fixed.metrics(font, &format!("{text}{tail}")).unwrap();
+        for area in [area(), rect(0., 0., whole.width - 2., 30.)] {
             snapshot(&label, area, Mode::Light);
         }
     }

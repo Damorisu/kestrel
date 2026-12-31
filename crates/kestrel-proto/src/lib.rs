@@ -1,11 +1,24 @@
+mod agent;
+mod label;
 mod project;
+mod setup;
 mod source;
 mod terminal;
 mod wire;
 
+pub use agent::{
+    Act, Agent, Ask, Checkup, Condition, Deed, End, Judge, MAX_AGENTS, MAX_ASKED, MAX_ASKS,
+    MAX_BRIEF, MAX_DETAIL, MAX_INSTRUCTION, MAX_MODELS, MAX_MOMENTS, MAX_TRAIL, MAX_WRITING, Model,
+    Moment, Past, Timeline, clean_instruction, is_call,
+};
+pub use label::{join_title, split_title};
 pub use project::{
     MAX_FAMILY, MAX_PROJECTS, MAX_SPACES, Project, Space, clean_name, decode_projects,
     encode_projects, is_branch, is_path,
+};
+pub use setup::{
+    MAX_NOTE, MAX_PROFILES, Manner, Profile, Provider, Setup, clean_note, decode_profiles,
+    encode_profiles, is_model,
 };
 pub use source::{MAX_BRANCHES, Source, clean_branch, clean_repository, repository_name};
 pub use terminal::{
@@ -35,22 +48,102 @@ pub enum Role {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Call {
-    Hello { mode: Mode },
+    Hello {
+        mode: Mode,
+    },
     Status,
     Stop,
     Watch,
     Look,
-    Add { path: String },
-    Rename { id: Id, name: String },
-    Remove { id: Id },
-    Clone { repository: String, path: String },
-    Branches { project: Id },
-    Make { project: Id, source: Source },
-    Archive { id: Id, archived: bool },
-    Open { space: Id, command: Option<String> },
-    Show { id: Id },
-    Begin { id: Id },
-    Finish { id: Id, code: u8 },
+    Add {
+        path: String,
+    },
+    Rename {
+        id: Id,
+        name: String,
+    },
+    Remove {
+        id: Id,
+    },
+    Clone {
+        repository: String,
+        path: String,
+    },
+    Branches {
+        project: Id,
+    },
+    Make {
+        project: Id,
+        source: Source,
+    },
+    Archive {
+        id: Id,
+        archived: bool,
+    },
+    Open {
+        space: Id,
+        command: Option<String>,
+    },
+    Show {
+        id: Id,
+    },
+    Begin {
+        id: Id,
+    },
+    Finish {
+        id: Id,
+        code: u8,
+    },
+    Check,
+    SignIn {
+        provider: Provider,
+    },
+    Run {
+        space: Id,
+        setup: Setup,
+        text: String,
+    },
+    Cap {
+        id: Id,
+        cap: Option<u64>,
+    },
+    Manner {
+        id: Id,
+        manner: Manner,
+    },
+    Say {
+        id: Id,
+        text: String,
+    },
+    Halt {
+        id: Id,
+    },
+    Shelve {
+        id: Id,
+        archived: bool,
+    },
+    Describe {
+        id: Id,
+        title: String,
+        labels: Vec<String>,
+    },
+    Erase {
+        id: Id,
+    },
+    Follow {
+        id: Id,
+    },
+    Settle {
+        id: Id,
+        ask: u64,
+        allowed: bool,
+    },
+    Keep {
+        profile: Profile,
+    },
+    Forget {
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +158,9 @@ pub struct Status {
 pub struct Overview {
     pub projects: Vec<Project>,
     pub terminals: Vec<Terminal>,
+    pub agents: Vec<Agent>,
+    pub checkups: Vec<Checkup>,
+    pub profiles: Vec<Profile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,11 +175,13 @@ pub enum Reply {
         folder: String,
         command: Option<String>,
     },
+    Timeline(Timeline),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
     Overview(Overview),
+    Moments(Id, Timeline),
     Stopping,
 }
 
@@ -107,6 +205,13 @@ pub enum Refusal {
     Unseen,
     Gitless,
     Failed,
+    Uninstalled,
+    Armed,
+    Unguarded,
+    Busy,
+    Unstarted,
+    Spent,
+    Working,
     Unknown,
     Invalid,
 }
@@ -117,7 +222,7 @@ const ROLES: [(Role, &str); 3] = [
     (Role::Client, "client"),
     (Role::Tool, "tool"),
 ];
-const PLAIN_REFUSALS: [Refusal; 19] = [
+const PLAIN_REFUSALS: [Refusal; 26] = [
     Refusal::Denied,
     Refusal::Missing,
     Refusal::Unusable,
@@ -135,6 +240,13 @@ const PLAIN_REFUSALS: [Refusal; 19] = [
     Refusal::Unseen,
     Refusal::Gitless,
     Refusal::Failed,
+    Refusal::Uninstalled,
+    Refusal::Armed,
+    Refusal::Unguarded,
+    Refusal::Busy,
+    Refusal::Unstarted,
+    Refusal::Spent,
+    Refusal::Working,
     Refusal::Unknown,
     Refusal::Invalid,
 ];
@@ -224,24 +336,52 @@ impl Call {
             Self::Show { .. } => "terminal.show",
             Self::Begin { .. } => "terminal.begin",
             Self::Finish { .. } => "terminal.finish",
+            Self::Check => "agent.check",
+            Self::SignIn { .. } => "agent.sign_in",
+            Self::Run { .. } => "agent.run",
+            Self::Cap { .. } => "agent.cap",
+            Self::Manner { .. } => "agent.manner",
+            Self::Say { .. } => "agent.say",
+            Self::Halt { .. } => "agent.stop",
+            Self::Shelve { .. } => "agent.archive",
+            Self::Describe { .. } => "agent.describe",
+            Self::Erase { .. } => "agent.delete",
+            Self::Follow { .. } => "agent.follow",
+            Self::Settle { .. } => "agent.settle",
+            Self::Keep { .. } => "profile.keep",
+            Self::Forget { .. } => "profile.forget",
         }
     }
 
     pub fn allows(&self, role: Role) -> bool {
-        role != Role::Tool || matches!(self, Self::Hello { .. } | Self::Status)
+        match self {
+            Self::Hello { .. } | Self::Status => true,
+            Self::Settle { .. }
+            | Self::SignIn { .. }
+            | Self::Cap { .. }
+            | Self::Manner { .. }
+            | Self::Erase { .. }
+            | Self::Keep { .. }
+            | Self::Forget { .. } => role == Role::App,
+            Self::Run { setup, .. } if setup.is_plain() => role == Role::App,
+            _ => role != Role::Tool,
+        }
     }
 
     fn encode(&self) -> Option<Value> {
         Some(match self {
-            Self::Status | Self::Stop | Self::Watch | Self::Look => return None,
+            Self::Status | Self::Stop | Self::Watch | Self::Look | Self::Check => return None,
             Self::Hello { mode } => object([("mode", text(word(&MODES, mode)))]),
             Self::Add { path } => object([("path", text(path))]),
             Self::Rename { id, name } => {
                 object([("id", text(id.to_string())), ("name", text(name))])
             }
-            Self::Remove { id } | Self::Show { id } | Self::Begin { id } => {
-                object([("id", text(id.to_string()))])
-            }
+            Self::Remove { id }
+            | Self::Show { id }
+            | Self::Begin { id }
+            | Self::Halt { id }
+            | Self::Erase { id }
+            | Self::Follow { id } => object([("id", text(id.to_string()))]),
             Self::Clone { repository, path } => {
                 object([("repository", text(repository)), ("path", text(path))])
             }
@@ -249,7 +389,7 @@ impl Call {
             Self::Make { project, source } => {
                 object([("project", text(project.to_string())), source.encode()])
             }
-            Self::Archive { id, archived } => object([
+            Self::Archive { id, archived } | Self::Shelve { id, archived } => object([
                 ("id", text(id.to_string())),
                 ("archived", Value::Bool(*archived)),
             ]),
@@ -260,6 +400,47 @@ impl Call {
                 ("id", text(id.to_string())),
                 ("code", number(u64::from(*code))),
             ]),
+            Self::Run {
+                space,
+                setup,
+                text: said,
+            } => {
+                let mut members = Object::new();
+                members.insert("space".into(), text(space.to_string()));
+                setup.put(&mut members, "model");
+                members.insert("text".into(), text(said));
+                Value::Object(members)
+            }
+            Self::SignIn { provider } => object([("provider", text(provider.name()))]),
+            Self::Cap { id, cap } => {
+                let mut members = Object::new();
+                members.insert("id".into(), text(id.to_string()));
+                setup::put_cap(&mut members, *cap);
+                Value::Object(members)
+            }
+            Self::Manner { id, manner } => {
+                let mut members = Object::new();
+                members.insert("id".into(), text(id.to_string()));
+                setup::put_manner(&mut members, *manner);
+                Value::Object(members)
+            }
+            Self::Say { id, text: said } => {
+                object([("id", text(id.to_string())), ("text", text(said))])
+            }
+            Self::Describe { id, title, labels } => {
+                let mut members = Object::new();
+                members.insert("id".into(), text(id.to_string()));
+                members.insert("title".into(), text(title));
+                label::put_labels(&mut members, labels);
+                Value::Object(members)
+            }
+            Self::Settle { id, ask, allowed } => object([
+                ("id", text(id.to_string())),
+                ("ask", number(*ask)),
+                ("allowed", Value::Bool(*allowed)),
+            ]),
+            Self::Keep { profile } => profile.encode(),
+            Self::Forget { name } => object([("name", text(name))]),
         })
     }
 
@@ -311,6 +492,56 @@ impl Call {
                 id: read_id(params, "id")?,
                 code: terminal::read_code(params)?,
             },
+            "agent.check" => Self::Check,
+            "agent.sign_in" => Self::SignIn {
+                provider: read_word(params, "provider", &setup::PROVIDERS)?,
+            },
+            "agent.run" => Self::Run {
+                space: read_id(params, "space")?,
+                setup: Setup::read(params, "model")?,
+                text: agent::read_instruction(params)?,
+            },
+            "agent.cap" => Self::Cap {
+                id: read_id(params, "id")?,
+                cap: setup::read_cap(params)?,
+            },
+            "agent.manner" => Self::Manner {
+                id: read_id(params, "id")?,
+                manner: setup::read_manner(params)?,
+            },
+            "agent.say" => Self::Say {
+                id: read_id(params, "id")?,
+                text: agent::read_instruction(params)?,
+            },
+            "agent.stop" => Self::Halt {
+                id: read_id(params, "id")?,
+            },
+            "agent.archive" => Self::Shelve {
+                id: read_id(params, "id")?,
+                archived: read_flag(params, "archived")?.ok_or(Refusal::Invalid)?,
+            },
+            "agent.describe" => Self::Describe {
+                id: read_id(params, "id")?,
+                title: label::read_title(params)?,
+                labels: label::read_labels(params)?,
+            },
+            "agent.delete" => Self::Erase {
+                id: read_id(params, "id")?,
+            },
+            "agent.follow" => Self::Follow {
+                id: read_id(params, "id")?,
+            },
+            "agent.settle" => Self::Settle {
+                id: read_id(params, "id")?,
+                ask: read_number(params, "ask")?,
+                allowed: read_flag(params, "allowed")?.ok_or(Refusal::Invalid)?,
+            },
+            "profile.keep" => Self::Keep {
+                profile: Profile::decode(params)?,
+            },
+            "profile.forget" => Self::Forget {
+                name: project::read_name(params)?,
+            },
             _ => return Err(Refusal::Unknown),
         })
     }
@@ -321,15 +552,22 @@ impl Overview {
         object([
             ("projects", encode_projects(&self.projects)),
             ("terminals", encode_terminals(&self.terminals)),
+            ("agents", agent::encode_agents(&self.agents)),
+            ("checkups", agent::encode_checkups(&self.checkups)),
+            ("profiles", encode_profiles(&self.profiles)),
         ])
     }
 
     fn decode(value: &Value) -> Read<Self> {
         let projects = value.get("projects").and_then(decode_projects);
         let terminals = value.get("terminals").and_then(decode_terminals);
+        let profiles = value.get("profiles").and_then(decode_profiles);
         Ok(Self {
             projects: projects.ok_or(Refusal::Invalid)?,
             terminals: terminals.ok_or(Refusal::Invalid)?,
+            agents: agent::decode_agents(value.get("agents").ok_or(Refusal::Invalid)?)?,
+            checkups: agent::decode_checkups(value.get("checkups").ok_or(Refusal::Invalid)?)?,
+            profiles: profiles.ok_or(Refusal::Invalid)?,
         })
     }
 }
@@ -351,6 +589,7 @@ impl Reply {
             Self::Begun { folder, command } => {
                 with_command("path", folder.clone(), command.as_ref())
             }
+            Self::Timeline(timeline) => object(timeline.encode()),
         }
     }
 
@@ -364,9 +603,12 @@ impl Reply {
                 projects: read_number(value, "projects")?,
             }),
             Call::Watch => Self::Overview(Overview::decode(value)?),
-            Call::Add { .. } | Call::Clone { .. } | Call::Make { .. } | Call::Open { .. } => {
-                Self::Added(read_id(value, "id")?)
-            }
+            Call::Add { .. }
+            | Call::Clone { .. }
+            | Call::Make { .. }
+            | Call::Open { .. }
+            | Call::Run { .. } => Self::Added(read_id(value, "id")?),
+            Call::Follow { .. } => Self::Timeline(Timeline::decode(value)?),
             Call::Branches { .. } => Self::Branches(source::read_branches(value)?),
             Call::Begin { .. } => Self::Begun {
                 folder: project::read_path(value)?,
@@ -374,11 +616,23 @@ impl Reply {
             },
             Call::Stop
             | Call::Look
+            | Call::Check
+            | Call::SignIn { .. }
             | Call::Rename { .. }
             | Call::Remove { .. }
             | Call::Archive { .. }
             | Call::Show { .. }
-            | Call::Finish { .. } => Self::Done,
+            | Call::Finish { .. }
+            | Call::Cap { .. }
+            | Call::Manner { .. }
+            | Call::Say { .. }
+            | Call::Halt { .. }
+            | Call::Shelve { .. }
+            | Call::Describe { .. }
+            | Call::Erase { .. }
+            | Call::Settle { .. }
+            | Call::Keep { .. }
+            | Call::Forget { .. } => Self::Done,
         })
     }
 }
@@ -404,6 +658,13 @@ impl Refusal {
             Self::Unseen => 16,
             Self::Gitless => 17,
             Self::Failed => 18,
+            Self::Uninstalled => 19,
+            Self::Busy => 20,
+            Self::Unstarted => 21,
+            Self::Armed => 22,
+            Self::Unguarded => 23,
+            Self::Spent => 24,
+            Self::Working => 25,
             Self::Unknown => rpc::METHOD_NOT_FOUND,
             Self::Invalid => rpc::INVALID_PARAMS,
         }
@@ -438,10 +699,10 @@ impl fmt::Display for Refusal {
         f.write_str(match self {
             Self::Stranger => "a different build of kestrel is running",
             Self::Denied => "not allowed from an agent or an unknown terminal",
-            Self::Missing => "no such project, workspace or terminal",
+            Self::Missing => "no such project, workspace, terminal or agent",
             Self::Taken(_) => "already a project",
             Self::Unusable => "not a folder that can be opened",
-            Self::Full => "too many projects, workspaces or terminals",
+            Self::Full => "too many projects, workspaces, terminals or agents",
             Self::Unsaved => "the project list cannot be saved",
             Self::Absent => "Ghostty is not installed",
             Self::Barred => "macOS does not let kestrel control Ghostty",
@@ -454,6 +715,13 @@ impl fmt::Display for Refusal {
             Self::Unseen => "no such repository, branch or pull request, or no access to it",
             Self::Gitless => "git is not set up on this Mac",
             Self::Failed => "git could not do it",
+            Self::Uninstalled => "the agent program is not installed",
+            Self::Armed => "the workspace holds files the agent would run without asking",
+            Self::Unguarded => "the agent program is set to run without asking",
+            Self::Busy => "a different build of kestrel is running agents",
+            Self::Unstarted => "the agent could not be started",
+            Self::Spent => "the agent has reached its token cap",
+            Self::Working => "the agent is working",
             Self::Unknown => "unknown request",
             Self::Invalid => "invalid request",
         })

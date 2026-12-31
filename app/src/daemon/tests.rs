@@ -425,6 +425,26 @@ fn a_tool_is_denied_everything_but_the_status() {
 }
 
 #[test]
+fn a_role_is_weighed_before_the_call_is_known() {
+    let settle = |judge: fn(Mode) -> Option<Role>| {
+        let place = Place::new();
+        let running = place.start_with(judge);
+        let settle = Call::Settle {
+            id: Id::new().unwrap(),
+            ask: 1,
+            allowed: true,
+        };
+        let told = place.join(Mode::Window).ask(settle);
+        running.stop();
+        told
+    };
+    let denied = settle(|_| Some(Role::Client));
+    assert_eq!(denied, Err(Trouble::Refused(Refusal::Denied)));
+    let unknown = settle(|_| Some(Role::App));
+    assert_eq!(unknown, Err(Trouble::Refused(Refusal::Unknown)));
+}
+
+#[test]
 fn another_program_is_turned_away() {
     let place = Place::new();
     let running = place.start_with(|_| None);

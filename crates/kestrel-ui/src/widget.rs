@@ -77,12 +77,11 @@ impl Label {
             return Ok(None);
         }
         let most = MAX_TEXT_BYTES - ending.len();
-        let most = self.text.floor_char_boundary(most);
-        let end = measure.hit(self.font, &self.text, room)?.min(most);
+        let end = measure.hit(self.font, &self.text, room)?;
         let mut kept = self.text.get(..end).unwrap_or_default();
-        if measure.x(self.font, &self.text, end)? > room {
+        while kept.len() > most || measure.x(self.font, &self.text, kept.len())? > room {
             let last = graphemes(kept).last().map_or(0, str::len);
-            kept = kept.get(..end - last).unwrap_or_default();
+            kept = kept.get(..kept.len() - last).unwrap_or_default();
         }
         Ok(Some(format!("{}{ending}", kept.trim_end())))
     }

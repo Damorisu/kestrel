@@ -358,6 +358,7 @@ impl Daemon {
         self.shown = Overview {
             projects: self.store.projects().to_vec(),
             terminals: self.terminals.all().cloned().collect(),
+            ..Overview::default()
         };
         let line: Arc<str> = notice(&News::Overview(self.shown.clone())).into();
         let watching = self.members.iter().filter(|(_, member)| member.watching);
@@ -464,6 +465,7 @@ impl Daemon {
                 self.terminals.finish(id, pid, code, now())?;
                 Reply::Done
             }
+            _ => return Err(Refusal::Unknown),
         }))
     }
 }

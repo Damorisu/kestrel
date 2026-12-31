@@ -141,6 +141,9 @@ impl Object {
     pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
         self.0.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v)
     }
+    pub fn retain(&mut self, mut keep: impl FnMut(&str, &Value) -> bool) {
+        self.0.retain(|(key, value)| keep(key, value));
+    }
     pub fn insert(&mut self, key: String, value: Value) -> Option<Value> {
         if let Some(old) = self.get_mut(&key) {
             return Some(std::mem::replace(old, value));
