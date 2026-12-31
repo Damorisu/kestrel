@@ -187,6 +187,48 @@ fn marks_point_at_every_place_that_matched() {
     assert_eq!(marks("tag:검색"), [""; 0]);
 }
 
+#[test]
+fn a_title_is_sought_as_one_whole_phrase() {
+    let index = index(&[
+        ("a", "첫 모임과 첫모임, 첫-모임"),
+        ("b", "모임이 첫 번째"),
+        ("c", "tag:회의 \"Note list\""),
+        ("d", "note lists"),
+    ]);
+    let marks = |title: &str, text: &str| Query::phrase(title).marks(text).len();
+    for (title, expected) in [
+        ("첫 모임", &["a"][..]),
+        ("tag:회의", &["c"]),
+        ("note \"list", &["c"]),
+        ("!?", &[]),
+    ] {
+        let found = index.find(&Query::phrase(title), &|_| true);
+        assert_eq!(sorted(found.names), expected, "{title}");
+    }
+    assert_eq!(marks("첫 모임", "첫 모임과 첫모임, 첫-모임"), 3);
+    assert_eq!(marks("!?", "!?"), 0);
+}
+
+#[test]
+fn a_line_fits_when_every_word_is_in_it() {
+    let line = "검색 화면에서 Note를 고친다";
+    for (query, fits) in [
+        ("", true),
+        ("tag:회의", true),
+        ("고친다 검색", true),
+        ("검색 없음", false),
+        ("없음 검색", false),
+        ("no", true),
+        ("\"no\"", false),
+        ("화며", true),
+        ("화며 ", false),
+        ("검색 화며", true),
+        ("없음 화며", false),
+    ] {
+        assert_eq!(Query::parse(query).fits(line), fits, "{query}");
+    }
+}
+
 fn spelled(text: &str) -> Vec<(usize, String)> {
     let mut letters: Vec<(usize, String)> = Vec::new();
     for (run, part) in text.split([' ', '-']).enumerate() {

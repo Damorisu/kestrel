@@ -4,17 +4,27 @@ use kestrel_md::{Span, parse};
 use kestrel_ui::{Event, Id, Measure, Rect, Result, Row, Tree, Widget, visible};
 use kestrel_vault::Value;
 use std::collections::HashMap;
+use std::time::Instant;
 
 const BACKLINKS: Id = Id(1);
 const OUTLINE: Id = Id(2);
 const TAGS: Id = Id(3);
 const PROPERTIES: Id = Id(4);
-const SECTIONS: [Id; 4] = [BACKLINKS, OUTLINE, TAGS, PROPERTIES];
+const MENTIONS: Id = Id(5);
+const FOLDS: [Fold; 5] = [
+    (BACKLINKS, false),
+    (MENTIONS, true),
+    (OUTLINE, false),
+    (TAGS, false),
+    (PROPERTIES, false),
+];
 const SHARE: u64 = 1 << 20;
 const MAX_SOURCES: usize = 500;
 const MAX_LINES: usize = 10;
 const MAX_VALUES: usize = 500;
 const MAX_BYTES: usize = 3 << 20;
+
+pub(super) type Fold = (Id, bool);
 
 #[derive(Debug, Clone)]
 enum Spot {
@@ -35,7 +45,24 @@ pub(super) struct Context {
     pub(super) tree: Tree,
     spots: HashMap<Id, Spot>,
     shape: Option<(Id, u64, u64)>,
-    closed: [bool; 4],
+    folds: [Fold; 5],
+}
+
+pub(super) fn refold(tree: &mut Tree, rows: &[Row], fresh: bool, folds: &mut [Fold]) -> Result<()> {
+    for (id, closed) in &mut *folds {
+        *closed = tree.is_open(*id).map_or(*closed, |open| !open);
+    }
+    if fresh {
+        *tree = Tree::new(rows)?;
+    } else {
+        tree.update(rows, |_| true)?;
+    }
+    for (id, closed) in folds {
+        if tree.is_open(*id) == Some(*closed) {
+            tree.toggle(*id)?;
+        }
+    }
+    Ok(())
 }
 
 struct Rows {
@@ -84,10 +111,16 @@ impl Rows {
         self.push(row, spot);
     }
 
-    fn rest(&mut self, depth: usize, count: usize, shown: usize) {
-        if count > shown {
-            let more = format!("외 {}개", count - shown);
-            self.add(depth, (more, String::new()), None);
+    fn rest(&mut self, depth: usize, more: usize) {
+        if more > 0 {
+            self.add(depth, (format!("외 {more}개"), String::new()), None);
+        }
+    }
+
+    fn lines<'a>(&mut self, note: Id, lines: impl Iterator<Item = (usize, &'a String)>) {
+        for (at, text) in lines {
+            let spot = Spot::Place(note, at);
+            self.add(2, (text.clone(), String::new()), Some(spot));
         }
     }
 
@@ -101,13 +134,33 @@ impl Rows {
         self.section(BACKLINKS, "백링크", sources.len(), none);
         for (row, links) in sources.iter().take(MAX_SOURCES) {
             self.push(row.clone(), Some(Spot::Note(row.id)));
-            for link in links.iter().take(MAX_LINES) {
-                let spot = Spot::Place(row.id, link.at);
-                self.add(2, (link.text.clone(), String::new()), Some(spot));
-            }
-            self.rest(2, links.len(), MAX_LINES);
+            let lines = links.iter().take(MAX_LINES);
+            self.lines(row.id, lines.map(|link| (link.at, &link.text)));
+            self.rest(2, links.len().saturating_sub(MAX_LINES));
         }
-        self.rest(1, sources.len(), MAX_SOURCES);
+        self.rest(1, sources.len().saturating_sub(MAX_SOURCES));
+    }
+
+    fn mentions(&mut self, notes: &Notes, note: &Note) {
+        let found = notes.mentions(note);
+        let none = if found.is_some() {
+            "없음"
+        } else {
+            "찾는 중"
+        };
+        let (places, unread) = found.unwrap_or_default();
+        self.section(MENTIONS, "링크 안 된 언급", places.len(), none);
+        for (row, place) in places.iter().take(MAX_SOURCES) {
+            let titles = (row.title.clone(), row.detail.clone());
+            self.add(1, titles, Some(Spot::Note(row.id)));
+            self.lines(row.id, place.lines.iter().map(|(at, text)| (*at, text)));
+            self.rest(2, place.more);
+        }
+        self.rest(1, places.len().saturating_sub(MAX_SOURCES));
+        if unread > 0 && !places.is_empty() {
+            let unread = format!("노트 {unread}개는 읽지 않음");
+            self.add(1, (unread, String::new()), None);
+        }
     }
 
     fn outline(&mut self, headings: &[Heading]) {
@@ -141,7 +194,7 @@ impl Rows {
                 for item in items.iter().take(room) {
                     self.add(2, (item.clone(), String::new()), Some(value(name, item)));
                 }
-                self.rest(2, items.len(), room);
+                self.rest(2, items.len().saturating_sub(room));
                 room = room.saturating_sub(items.len());
                 continue;
             }
@@ -179,31 +232,22 @@ impl Context {
             tree: Tree::new(&[])?,
             spots: HashMap::new(),
             shape: None,
-            closed: [false; 4],
+            folds: FOLDS,
         })
     }
 
     fn list(&mut self, rows: Rows, same: bool) -> Result<()> {
-        for (closed, id) in self.closed.iter_mut().zip(SECTIONS) {
-            *closed = self.tree.is_open(id).map_or(*closed, |open| !open);
-        }
-        if same {
-            self.tree.update(&rows.rows, |_| true)?;
-        } else {
-            self.tree = Tree::new(&rows.rows)?;
-        }
+        refold(&mut self.tree, &rows.rows, !same, &mut self.folds)?;
         self.spots = rows.spots;
-        for (closed, id) in self.closed.iter().zip(SECTIONS) {
-            if self.tree.is_open(id) == Some(*closed) {
-                self.tree.toggle(id)?;
-            }
-        }
         Ok(())
     }
 }
 
 impl Shell {
     pub(super) fn list_context(&mut self, measure: &dyn Measure) -> Result<()> {
+        if let Some(notes) = &mut self.notes {
+            notes.seek(self.tabs.selected(), Instant::now());
+        }
         let shown = self.notes.as_ref().zip(self.note());
         let shape = shown.map(|(notes, note)| {
             let (id, parsed) = note.shape();
@@ -220,6 +264,7 @@ impl Shell {
         };
         if let Some((notes, note)) = shown {
             rows.backlinks(notes, note);
+            rows.mentions(notes, note);
             rows.outline(&note.study.outline);
             rows.tags(&note.study.meta.tags);
             rows.properties(note);

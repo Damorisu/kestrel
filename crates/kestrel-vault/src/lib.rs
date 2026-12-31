@@ -23,7 +23,7 @@ pub use daily::{day_folder, day_template, fill, templates};
 pub use index::{Index, MAX_LISTED_TAGS};
 pub use kestrel_md::{Property, Value};
 pub use links::{Change, Links, Move};
-pub use meta::{Link, Meta, Target, excerpt, fold, tags_of};
+pub use meta::{Link, Meta, Target, Task, excerpt, fold, tags_of};
 pub use path::{clean_title, join, split, stem, title_from};
 pub use place::Moved;
 pub use scan::listing;

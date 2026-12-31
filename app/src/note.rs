@@ -1,6 +1,7 @@
 mod daily;
 mod find;
 mod lookout;
+mod mention;
 mod reader;
 mod store;
 
@@ -16,6 +17,7 @@ use kestrel_vault::{
     fold, join, local, split, stem, title_from,
 };
 use lookout::{Ask, Found, Lookout, Quick};
+use mention::Seeking;
 use reader::Reader;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -77,6 +79,7 @@ pub(crate) struct Notes {
     open: Vec<Note>,
     lookout: Option<Lookout>,
     finding: Finding,
+    seeking: Seeking,
     moving: Option<(String, Receiver<Result<Moved>>)>,
     scans: u64,
     pub(crate) indexed: bool,
@@ -305,6 +308,7 @@ impl Notes {
             open: Vec::new(),
             lookout: None,
             finding: Finding::default(),
+            seeking: Seeking::default(),
             moving: None,
             scans: 0,
             indexed: false,
@@ -384,6 +388,7 @@ impl Notes {
                     relisted = Some((scans, entries));
                 }
                 Found::Answer(answer) => self.answered(answer),
+                Found::Mentions(found) => self.mentioned(found),
                 Found::Study(id, text, study) => {
                     let mut open = self.open.iter_mut();
                     let note = open.find(|note| note.id == id);

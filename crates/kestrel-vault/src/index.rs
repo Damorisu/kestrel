@@ -1,4 +1,4 @@
-use crate::meta::{Link, Meta, Target, fold, note_key};
+use crate::meta::{Link, Meta, Target, Task, fold, note_key};
 use crate::path::{split, stem};
 use crate::scan::natural_cmp;
 use crate::{Entry, Kind};
@@ -108,6 +108,13 @@ impl Index {
             (!links.is_empty()).then_some((entry, links))
         });
         linking.collect()
+    }
+
+    pub fn tasks(&self) -> impl Iterator<Item = (&Entry, &[Task])> {
+        self.notes().filter_map(|entry| {
+            let tasks = &self.notes.get(&entry.path)?.tasks;
+            (!tasks.is_empty()).then_some((entry, tasks.as_slice()))
+        })
     }
 
     fn having(&self, wanted: impl Fn(&Meta) -> bool) -> Vec<&Entry> {

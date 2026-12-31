@@ -1,4 +1,5 @@
 use super::find::{Answer, Request, answer};
+use super::mention::{Mentions, mentions};
 use super::{QUIET, Study};
 use kestrel_search::Index;
 use kestrel_ui::Id;
@@ -22,6 +23,7 @@ pub(super) enum Ask {
 
 pub(super) enum Quick {
     Find(Request),
+    Mentions(String),
     Study(Id, String, String),
 }
 
@@ -29,6 +31,7 @@ pub(super) enum Found {
     Note(String, Option<Meta>),
     List(u64, Vec<Entry>),
     Answer(Answer),
+    Mentions(Mentions),
     Study(Id, String, Option<Study>),
     One,
     Round {
@@ -50,6 +53,7 @@ impl Quick {
     fn answer(self, words: &Index, read: &dyn Fn(&str) -> Option<String>) -> Found {
         match self {
             Self::Find(request) => Found::Answer(answer(words, read, &request)),
+            Self::Mentions(path) => Found::Mentions(mentions(words, read, path)),
             Self::Study(id, path, text) => {
                 let study = Study::of(&path, &text).ok();
                 Found::Study(id, text, study)
@@ -266,6 +270,7 @@ mod tests {
                 Found::Note(path, _) => path,
                 Found::List(scans, entries) => format!("목록 {scans}: {}", entries.len()),
                 Found::Answer(answer) => answer.count.to_string(),
+                Found::Mentions(_) => "언급".to_owned(),
                 Found::Study(id, text, study) => {
                     format!("글 {} {text}: {}", id.0, study.unwrap().outline.len())
                 }

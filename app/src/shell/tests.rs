@@ -223,7 +223,7 @@ fn a_window_that_opens_active_takes_text_at_once() {
     show(&shell, 960.0, 600.0);
     assert!(shell.editor().is_some());
     typed(&mut shell, "ㅁ");
-    assert_eq!(shell.palette.as_ref().unwrap().rows, 3);
+    assert_eq!(shell.palette.as_ref().unwrap().rows, 4);
     send(&mut shell, Event::Focus(false));
     assert!(shell.editor().is_none());
 }

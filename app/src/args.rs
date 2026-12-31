@@ -22,6 +22,7 @@ pub(crate) enum View {
     Note,
     Edit,
     Search,
+    Tasks,
     Agent,
 }
 
@@ -369,6 +370,7 @@ fn parse_view(raw: &OsStr) -> Result<View, Error> {
         "edit" => Ok(View::Edit),
         "agent" => Ok(View::Agent),
         "search" => Ok(View::Search),
+        "tasks" => Ok(View::Tasks),
         _ => Err(Error::Usage("view")),
     }
 }

@@ -24,8 +24,8 @@ use crate::talk::Talk;
 use commands::{
     ADD_PLAIN, ARCHIVE_SPACE, CAP, CHOOSE, DROP_PROJECT, ERASE, FIND_TAG, FORGET_PROFILE, GO_BODY,
     GO_TOOLBAR, HALT, KEEP_PROFILE, MAKE_SPACE, MANNER, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL,
-    RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SHELVE, SHOW_ASK, SHOW_FLOW, SHOW_TERMINAL,
-    SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
+    RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SHELVE, SHOW_ASK, SHOW_FLOW, SHOW_TASKS,
+    SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
 };
 use context::{Context, Goal};
 use find::Finder;
@@ -52,6 +52,7 @@ const FLOW_TAB: Id = Id(1);
 const START_TAB: Id = Id(2);
 const SEARCH_TAB: Id = Id(3);
 const AGENT_TAB: Id = Id(4);
+const TASKS_TAB: Id = Id(5);
 const START_TITLE: &str = "시작";
 const DEMO_QUERY: &str = "조합";
 const MAX_FOUND: usize = 200;
@@ -148,7 +149,7 @@ pub(crate) struct Shell {
     shown: Option<kestrel_base::id::Id>,
     notes: Option<Notes>,
     context: Context,
-    finder: Option<Finder>,
+    finders: Vec<Finder>,
     pending: Option<Goal>,
     page: Rect,
     home: Option<PathBuf>,
@@ -215,7 +216,7 @@ impl Shell {
             shown: None,
             notes,
             context: Context::new()?,
-            finder: None,
+            finders: Vec::new(),
             pending: None,
             page: Rect::ZERO,
             home: None,
@@ -268,6 +269,7 @@ impl Shell {
             View::Shell => Ok(()),
             View::Palette => self.show_palette(true, measure),
             View::Agent => self.present_agent(measure),
+            View::Tasks => self.run(SHOW_TASKS, measure),
             View::Search => {
                 self.run(SEARCH_NOTES, measure)?;
                 let text = DEMO_QUERY.to_owned();
@@ -324,8 +326,8 @@ impl Shell {
             Area::Send => &mut self.send_button,
             Area::Halt => &mut self.halt_button,
             Area::Allow | Area::Refuse => self.card.as_mut()?.button(area),
-            Area::SearchField => &mut self.finder.as_mut()?.field,
-            Area::Found => &mut self.finder.as_mut()?.tree,
+            Area::SearchField => &mut self.finder_mut()?.field,
+            Area::Found => &mut self.finder_mut()?.tree,
             Area::ContextBar => &mut self.panes.context,
             Area::Records if self.note().is_some() => &mut self.context.tree,
             Area::Records => &mut self.flow.as_mut()?.records,
@@ -522,7 +524,8 @@ impl Shell {
             }
             GO_TOOLBAR => self.move_focus(Area::SidebarButton, measure)?,
             FIND_TAG => self.show_tags(measure)?,
-            SEARCH_NOTES if self.notes.is_some() => self.open_search(measure)?,
+            SEARCH_NOTES if self.notes.is_some() => self.open_finder(SEARCH_TAB, measure)?,
+            SHOW_TASKS if self.notes.is_some() => self.open_finder(TASKS_TAB, measure)?,
             _ => self.note_command(command, measure)?,
         }
         Ok(())

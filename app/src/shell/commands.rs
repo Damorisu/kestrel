@@ -42,6 +42,7 @@ pub(super) const KEEP_PROFILE: u16 = 38;
 pub(super) const ADD_PLAIN: u16 = 39;
 pub(super) const FORGET_PROFILE: u16 = 40;
 pub(super) const ERASE: u16 = 41;
+pub(super) const SHOW_TASKS: u16 = 42;
 
 const OWN_IDS: u16 = 1000;
 
@@ -84,7 +85,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 52] = [
+const BINDINGS: [Binding; 53] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -115,6 +116,7 @@ const BINDINGS: [Binding; 52] = [
     key(TOGGLE_SIDEBAR, VIEW, "사이드바 전환", "1"),
     key(TOGGLE_CONTEXT, VIEW, "맥락 전환", "2"),
     key(SHOW_FLOW, VIEW, "흐름 보기", "3"),
+    key(SHOW_TASKS, VIEW, "할 일 모아 보기", "5"),
     keyless(GO_BODY, VIEW, "본문으로 이동"),
     keyless(GO_TOOLBAR, VIEW, "도구 막대로 이동"),
     shifted(MAKE_SPACE, SPACE, "작업 공간 만들기…", "n"),
@@ -177,7 +179,9 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             REDO => usable.redo,
             SHOW_FLOW => usable.flow,
             Binding::OPEN_FOLDER => usable.folder,
-            NEW_NOTE | TODAY | SWITCH_NOTE | FIND_TAG | SEARCH_NOTES | RESTORE => usable.vault,
+            NEW_NOTE | TODAY | SWITCH_NOTE | FIND_TAG | SEARCH_NOTES | SHOW_TASKS | RESTORE => {
+                usable.vault
+            }
             RENAME => usable.name,
             RELOCATE | DISCARD => usable.entry,
             Binding::OPEN_PROJECT | Binding::CLONE_INTO | ADD_PLAIN => usable.link,

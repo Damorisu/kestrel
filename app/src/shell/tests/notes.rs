@@ -107,6 +107,7 @@ pub(super) fn look_around(shell: &mut Shell) -> Duration {
     loop {
         let tick = Instant::now();
         shell.on_tick(tick).unwrap();
+        shell.list_context(&Fixed).unwrap();
         longest = longest.max(tick.elapsed());
         if shell.wake() != Some(Duration::from_millis(100)) {
             break;
@@ -114,7 +115,6 @@ pub(super) fn look_around(shell: &mut Shell) -> Duration {
         assert!(clock.elapsed() < Duration::from_secs(20));
         std::thread::sleep(Duration::from_millis(1));
     }
-    shell.list_context(&Fixed).unwrap();
     longest
 }
 
@@ -122,7 +122,7 @@ pub(super) fn section(shell: &Shell, name: &str) -> String {
     let all = shown(shell, Area::Records);
     let words: Vec<_> = all.split('|').collect();
     let at = words.iter().position(|word| *word == name).unwrap();
-    let names = ["백링크", "개요", "태그", "속성"];
+    let names = ["백링크", "링크 안 된 언급", "개요", "태그", "속성"];
     let next = words.iter().skip(at + 1).position(|w| names.contains(w));
     let end = next.map_or(words.len(), |next| at + next);
     let count = [words[at - 1]];
@@ -1063,6 +1063,37 @@ fn links_are_counted_as_soon_as_they_are_saved() {
     look_around(&mut shell);
     assert!(section(&shell, "백링크").contains("바깥|[[자료]] 바깥에서"));
     assert!(shown(&shell, Area::Tree).contains("바깥"));
+}
+
+#[test]
+fn a_mention_that_is_not_a_link_is_listed_and_opens_there() {
+    let folder = Folder::with_notes();
+    let lines = "글\n\n".repeat(100);
+    let text = format!("[[자료]]를 본다\n\n{lines}자료를 더 모은다\n\n{lines}");
+    folder.write("회의/첫 모임.md", &text);
+    folder.write("다른 자료.md", "제목에만 있다\n");
+    folder.write("많은 글.md", &"자료\n\n".repeat(12));
+    let mut shell = vault(&folder);
+    press_text(&mut shell, Area::Tree, "자료");
+    let mentions = |shell: &Shell| section(shell, "링크 안 된 언급");
+    assert_eq!(mentions(&shell), "찾는 중");
+    look_around(&mut shell);
+    assert_eq!(mentions(&shell), "2");
+    press_text(&mut shell, Area::Records, "백링크");
+    press_text(&mut shell, Area::Records, "링크 안 된 언급");
+    let many = "|자료".repeat(10);
+    let found = format!("2|회의|첫 모임|자료를 더 모은다|많은 글{many}|외 2개");
+    assert_eq!(mentions(&shell), found);
+    press_text(&mut shell, Area::Records, "자료를 더 모은다");
+    assert_eq!(shown(&shell, Area::Tabs), "자료|첫 모임");
+    assert!(at_top(&shell, "자료를 더 모은다"));
+    look_around(&mut shell);
+    assert_eq!(mentions(&shell), "없음");
+    press_text(&mut shell, Area::Tabs, "자료");
+    assert_eq!(mentions(&shell), "찾는 중");
+    fs::remove_file(folder.0.join("많은 글.md")).unwrap();
+    look_around(&mut shell);
+    assert_eq!(mentions(&shell), "1|회의|첫 모임|자료를 더 모은다");
 }
 
 #[test]
