@@ -80,6 +80,7 @@ pub(crate) fn demo() -> Result<(Overview, Timeline)> {
         trail: Vec::new(),
         past: Past::default(),
         archived: false,
+        note: None,
     };
     let project = Project {
         id: project,
@@ -95,10 +96,8 @@ pub(crate) fn demo() -> Result<(Overview, Timeline)> {
     };
     let overview = Overview {
         projects: vec![project],
-        terminals: Vec::new(),
         agents: vec![agent],
-        checkups: Vec::new(),
-        profiles: Vec::new(),
+        ..Overview::default()
     };
     let moments = acts.map(|act| Moment { at: START, act });
     let moments = moments.to_vec();

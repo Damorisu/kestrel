@@ -3,6 +3,7 @@ mod codex;
 mod commands;
 mod crew;
 mod errands;
+mod journal;
 mod profiles;
 mod providers;
 mod secret;

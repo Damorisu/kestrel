@@ -411,6 +411,7 @@ mod tests {
             trail: Vec::new(),
             past: Past::default(),
             archived: false,
+            note: None,
         }
     }
 

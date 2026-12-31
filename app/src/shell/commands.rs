@@ -44,6 +44,8 @@ pub(super) const FORGET_PROFILE: u16 = 40;
 pub(super) const ERASE: u16 = 41;
 pub(super) const SHOW_TASKS: u16 = 42;
 pub(super) const CITE: u16 = 43;
+pub(super) const JOURNAL: u16 = 44;
+pub(super) const SESSION_NOTE: u16 = 45;
 
 const OWN_IDS: u16 = 1000;
 
@@ -86,7 +88,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 54] = [
+const BINDINGS: [Binding; 56] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -134,6 +136,8 @@ const BINDINGS: [Binding; 54] = [
     keyless(SHELVE, AGENT, "에이전트 보관"),
     keyless(UNSHELVE, AGENT, "보관한 에이전트 되살리기…"),
     keyless(ERASE, AGENT, "보관한 에이전트 지우기…"),
+    keyless(SESSION_NOTE, AGENT, "세션 노트 열기"),
+    keyless(JOURNAL, AGENT, "세션 노트 남기기…"),
     keyless(KEEP_PROFILE, AGENT, "프로필로 저장…"),
     keyless(ADD_PLAIN, AGENT, "승인 없는 명령 추가…"),
     keyless(FORGET_PROFILE, AGENT, "프로필 지우기…"),
@@ -171,6 +175,7 @@ pub(super) struct Usable {
     pub(super) busy: bool,
     pub(super) shelved: bool,
     pub(super) ask: bool,
+    pub(super) noted: bool,
 }
 
 pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
@@ -196,6 +201,8 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             KEEP_PROFILE => usable.fresh || usable.agent,
             FORGET_PROFILE => usable.profiles,
             HALT => usable.busy,
+            JOURNAL => usable.vault && usable.link,
+            SESSION_NOTE => usable.noted,
             SHOW_ASK => usable.ask,
             SHELVE => usable.agent,
             UNSHELVE | ERASE => usable.shelved,

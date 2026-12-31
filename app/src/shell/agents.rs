@@ -634,6 +634,8 @@ impl Shell {
             }
         };
         relations.extend(setup.notes.as_ref().map(super::choice::scope_name));
+        let note = agent.note.as_ref().map(|note| shorten(&note.path));
+        relations.extend(note.map(|note| format!("세션 노트 {note}")));
         if !agent.labels.is_empty() {
             relations.insert(0, format!("라벨 {}", agent.labels.join(" · ")));
         }

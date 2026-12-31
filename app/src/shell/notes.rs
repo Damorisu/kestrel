@@ -133,6 +133,7 @@ impl Shell {
             shelved: !self.projects.shelved().is_empty(),
             fresh: self.is_fresh(),
             ask: self.card.is_some(),
+            noted: self.session_note().is_some(),
         }
     }
 

@@ -27,6 +27,7 @@ pub(super) struct Projects {
     pub(super) agents: Vec<Agent>,
     pub(super) checkups: Vec<Checkup>,
     pub(super) profiles: Vec<Profile>,
+    journal: Option<String>,
     pub(super) picked: Option<Setup>,
     seen: Vec<Key>,
     chosen: Option<Key>,
@@ -280,6 +281,10 @@ impl Projects {
         &self.profiles
     }
 
+    pub(super) const fn journal(&self) -> Option<&String> {
+        self.journal.as_ref()
+    }
+
     pub(super) fn chosen(&self) -> Option<Key> {
         self.chosen
     }
@@ -303,7 +308,9 @@ impl Projects {
             agents,
             checkups,
             profiles,
+            journal,
         } = overview;
+        self.journal = journal;
         let inside = |project: &Project| {
             let spaces = project.spaces.iter().map(|space| space.id);
             [project.id].into_iter().chain(spaces).collect::<Vec<_>>()
@@ -492,6 +499,16 @@ impl Shell {
             }
             (Call::Remove { .. }, Ok(_)) => {
                 "프로젝트를 목록에서 뺐습니다. 폴더는 그대로입니다".to_owned()
+            }
+            (Call::Journal { vault: None }, Ok(_)) => {
+                "이제 세션 노트를 남기지 않습니다. 남긴 노트는 그대로입니다".to_owned()
+            }
+            (Call::Journal { .. }, Ok(_)) => {
+                "에이전트가 한 차례를 마칠 때마다 세션 노트를 남깁니다".to_owned()
+            }
+            (Call::Journal { .. }, Err(Refusal::Unusable)) => {
+                self.warn("그 볼트의 폴더를 열 수 없습니다");
+                return Ok(());
             }
             (call, Err(refusal)) => {
                 if call == Call::Watch {

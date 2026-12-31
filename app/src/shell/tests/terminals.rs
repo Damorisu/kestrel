@@ -35,9 +35,7 @@ fn overview(projects: &[Project], terminals: &[Terminal]) -> Happening {
     Happening::Overview(Overview {
         projects: projects.to_vec(),
         terminals: terminals.to_vec(),
-        agents: Vec::new(),
-        checkups: Vec::new(),
-        profiles: Vec::new(),
+        ..Overview::default()
     })
 }
 
@@ -75,8 +73,7 @@ fn what_shares_a_workspace_stays_together_in_the_flow() {
         projects: vec![hawk],
         terminals,
         agents,
-        checkups: Vec::new(),
-        profiles: Vec::new(),
+        ..Overview::default()
     })]);
     let parts = tied.shell.projects.log().unwrap().parts;
     let names = parts.iter().map(|part| part.title.as_str());
