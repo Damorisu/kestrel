@@ -8,6 +8,10 @@ pub const MAX_TOTAL_TEXT_BYTES: usize = 4_194_304;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    Polygon {
+        points: Vec<Point>,
+        color: Rgba,
+    },
     Fill {
         rect: Rect,
         radius: f64,
@@ -36,6 +40,7 @@ pub struct Builder {
     clips: Vec<Rect>,
     text_bytes: usize,
     failed: Option<Error>,
+    reserve: bool,
 }
 
 impl Builder {
@@ -46,11 +51,21 @@ impl Builder {
             clips: Vec::new(),
             text_bytes: 0,
             failed: None,
+            reserve: true,
+        })
+    }
+
+    pub fn for_export(size: Size) -> Result<Self> {
+        Ok(Self {
+            reserve: false,
+            ..Self::new(size)?
         })
     }
 
     pub const fn is_crowded(&self) -> bool {
-        self.commands.len() > MAX_COMMANDS / 2 || self.text_bytes > MAX_TOTAL_TEXT_BYTES / 2
+        self.reserve
+            && (self.commands.len() > MAX_COMMANDS / 2
+                || self.text_bytes > MAX_TOTAL_TEXT_BYTES / 2)
     }
 
     pub fn push(&mut self, command: Command) -> Result<()> {
@@ -68,6 +83,12 @@ impl Builder {
             return Err(Error::Limit("commands"));
         }
         match command {
+            Command::Polygon { ref points, .. } => {
+                if !(3..=16).contains(&points.len()) {
+                    return Err(Error::Invalid("polygon points"));
+                }
+                self.commands.push(command);
+            }
             Command::Fill {
                 rect,
                 radius,
@@ -194,6 +215,17 @@ impl DisplayList {
                     push_number(&mut out, *radius);
                     out.push(' ');
                     push_color(&mut out, *color);
+                    out.push('\n');
+                }
+                Command::Polygon { points, color } => {
+                    out.push_str("polygon ");
+                    push_color(&mut out, *color);
+                    for p in points {
+                        out.push(' ');
+                        push_number(&mut out, p.x());
+                        out.push(' ');
+                        push_number(&mut out, p.y());
+                    }
                     out.push('\n');
                 }
                 Command::Line {

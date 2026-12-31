@@ -44,6 +44,10 @@ pub trait Client {
     fn command(&mut self, _: u16, _: &dyn Measure) -> Result<()> {
         Ok(())
     }
+    fn save_name(&mut self) -> Option<String> {
+        None
+    }
+    fn save_path(&mut self, _: Result<Option<PathBuf>>, _: bool, _: &dyn Measure) {}
     fn requested(&mut self) -> Option<u16> {
         None
     }
@@ -102,6 +106,7 @@ trait Host: Clone + Sized + 'static {
         delay: Duration,
         f: impl FnOnce(&Self::Token) + 'static,
     ) -> Result<()>;
+    fn save_file(&self, main: &Self::Token, name: &str) -> Result<Option<PathBuf>>;
     fn choose_folder(&self, main: &Self::Token, prompt: &str) -> Result<Option<PathBuf>>;
     fn stop(&self, app: &Self::App, main: &Self::Token) -> Result<()>;
     fn run_app(
@@ -189,6 +194,9 @@ impl Host for SystemHost {
 
     fn choose_folder(&self, main: &Self::Token, prompt: &str) -> Result<Option<PathBuf>> {
         apple::choose_folder(main, prompt).map_err(Error::Sys)
+    }
+    fn save_file(&self, main: &Self::Token, name: &str) -> Result<Option<PathBuf>> {
+        apple::save_file(main, name).map_err(Error::Sys)
     }
 
     fn stop(&self, app: &Self::App, main: &Self::Token) -> Result<()> {
@@ -437,23 +445,49 @@ impl<H: Host> Controller<H> {
         let Some((win, client)) = self.active() else {
             return false;
         };
-        let (result, requested) = {
+        let (result, requested, save) = {
             let Ok(mut client) = client.try_borrow_mut() else {
                 return false;
             };
             client.touched(by_hand);
             let result = client.event(event, &self.measure);
             client.touched(false);
-            (result, client.requested())
+            (result, client.requested(), client.save_name())
         };
         if !matches!(result, Ok(false)) {
             self.respond(&win, main);
+        }
+        if let Some(name) = save {
+            let weak = Rc::downgrade(self);
+            let queued = self.host.later(main, Duration::ZERO, move |main| {
+                let Some(controller) = weak.upgrade() else {
+                    return;
+                };
+                if controller.active().is_none() {
+                    return;
+                }
+                let path = controller.host.save_file(main, &name);
+                controller.finish_save(main, path);
+            });
+            if let Err(error) = queued {
+                self.finish_save(main, Err(error))
+            }
         }
         if let Some(id) = requested {
             self.command_soon(main, id);
         }
         self.arm(main);
         result.is_ok()
+    }
+    fn finish_save(&self, main: &H::Token, path: Result<Option<PathBuf>>) {
+        let Some((win, client)) = self.active() else {
+            return;
+        };
+        let dark = self.state.borrow().metrics.is_some_and(|m| m.dark);
+        if let Ok(mut client) = client.try_borrow_mut() {
+            client.save_path(path, dark, &self.measure);
+        }
+        self.respond(&win, main);
     }
     fn command_soon(self: &Rc<Self>, main: &H::Token, id: u16) {
         let weak = Rc::downgrade(self);

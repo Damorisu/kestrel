@@ -744,3 +744,55 @@ fn error_display_and_id_rgba_format() {
     assert_eq!(Rgba::new(0x01, 0x23, 0xAB, 0xEF).to_string(), "#0123ABEF");
     assert_eq!(Rgba::rgb(0x00, 0xFF, 0x10).to_string(), "#00FF10FF");
 }
+
+#[test]
+fn polygon_limits_clip_and_changes() -> Result<()> {
+    let size = Size::new(100., 100.)?;
+    let p = [
+        Point::new(4., 7.)?,
+        Point::new(40., 30.)?,
+        Point::new(5., 25.)?,
+    ];
+    for n in [0, 1, 2, 3, 16, 17] {
+        let mut b = Builder::new(size)?;
+        let poly = Command::Polygon {
+            points: p.iter().copied().cycle().take(n).collect(),
+            color: Rgba::rgb(0, 0, 0),
+        };
+        let ok = (3..=16).contains(&n);
+        assert_eq!(b.push(poly).is_ok(), ok);
+        if ok {
+            let list = b.finish()?;
+            assert!(list.snapshot().contains("polygon #000000FF 4.000 7.000"));
+            assert_eq!(
+                list.changes(&Builder::new(size)?.finish()?).around(),
+                Some(Rect::new(4., 7., 36., 23.)?)
+            );
+            assert_eq!(
+                list.commands()[0].area(Rect::new(10., 0., 50., 20.)?),
+                Some(Rect::new(10., 7., 30., 13.)?)
+            );
+        } else {
+            assert!(b.finish().is_err())
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn export_uses_the_whole_list_and_rejects_overflow() -> Result<()> {
+    let size = Size::new(1., 1.)?;
+    let mut builder = Builder::for_export(size)?;
+    let fill = Command::Fill {
+        rect: size.rect(),
+        radius: 0.,
+        color: Rgba::new(0, 0, 0, 255),
+    };
+    for _ in 0..MAX_COMMANDS {
+        builder.push(fill.clone())?;
+        assert!(!builder.is_crowded());
+    }
+    assert_eq!(builder.push(fill), Err(Error::Limit("commands")));
+    assert!(builder.finish().is_err());
+    Ok(())
+}

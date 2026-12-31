@@ -291,6 +291,7 @@ struct NoteClient {
     multiline: bool,
     state: EditState,
     fail_folder: bool,
+    save: Option<String>,
     request: Option<u16>,
     log: Rc<RefCell<Vec<String>>>,
     frames: Turning,
@@ -304,6 +305,7 @@ impl NoteClient {
             multiline: false,
             state: EditState::new("시작").unwrap(),
             fail_folder: false,
+            save: None,
             request: None,
             log,
             frames: Turning::default(),
@@ -369,6 +371,12 @@ impl Client for NoteClient {
         Ok(false)
     }
 
+    fn save_name(&mut self) -> Option<String> {
+        self.save.take()
+    }
+    fn save_path(&mut self, path: Result<Option<PathBuf>>, _: bool, _: &dyn Measure) {
+        self.record(format!("saved {path:?}"));
+    }
     fn requested(&mut self) -> Option<u16> {
         self.request.take()
     }
@@ -815,5 +823,38 @@ fn multiline_paste_preserves_newlines_unlike_single_line() {
             vec!["insert:\"가 나 다\"", "closing", "drop"]
         };
         assert_eq!(*log.borrow(), expected, "multiline={multiline}");
+    }
+}
+
+#[test]
+fn save_panel_runs_after_the_event_and_allows_reentry() {
+    for path in [None, Some(PathBuf::from("/tmp/test.svg"))] {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut client = NoteClient::new(Rc::clone(&log));
+        client.save = Some("연표.svg".to_owned());
+        let host = FakeHost::new(move |m, c| {
+            c.launched(m);
+            log.borrow_mut().clear();
+            let expected = format!("saved Ok({path:?})");
+            let path = path.clone();
+            c.host.0.borrow_mut().folder_hook = Some(Box::new(move |_, name, ctrl| {
+                assert_eq!(name, "연표.svg");
+                assert!(ctrl.enabled(Binding::OPEN_FOLDER));
+                Ok(path.clone())
+            }));
+            c.event(m, NativeEvent::Focus(true), false);
+            assert_eq!(*log.borrow(), ["event"]);
+            let (delay, fire) = pop_timer(&c.host).unwrap();
+            assert_eq!(delay, Duration::ZERO);
+            fire(m);
+            assert!(log.borrow().contains(&expected));
+            Ok(())
+        });
+        let options = WindowOptions {
+            initial: size(320., 240.),
+            min: size(200., 200.),
+            dark: None,
+        };
+        run_with(host, options, Box::new(client)).unwrap();
     }
 }

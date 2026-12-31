@@ -56,6 +56,14 @@ impl Command {
             Self::Fill { rect, .. } | Self::PushClip(rect) => {
                 (rect.x(), rect.y(), rect.right(), rect.bottom())
             }
+            Self::Polygon { points, .. } => {
+                let p = points.first()?;
+                points
+                    .iter()
+                    .fold((p.x(), p.y(), p.x(), p.y()), |(l, t, r, b), q| {
+                        (l.min(q.x()), t.min(q.y()), r.max(q.x()), b.max(q.y()))
+                    })
+            }
             Self::Line {
                 from, to, width, ..
             } => {

@@ -124,7 +124,7 @@ fn render_to_file(spec: RenderSpec) -> Result<(), Error> {
     let size = Size::new(f64::from(spec.width), f64::from(spec.height)).map_err(Error::Ui)?;
     let dark = spec.theme.is_dark();
     let client = build_client(spec.view, spec.demo)?;
-    output::write_png(&spec.path, || render_png(&client, size, dark, spec.scale))
+    output::write_file(&spec.path, || render_png(&client, size, dark, spec.scale))
 }
 
 fn execute(options: Options) -> Result<ExitCode, Error> {

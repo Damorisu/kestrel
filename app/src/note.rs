@@ -242,7 +242,7 @@ impl Note {
         out: &mut Builder,
     ) -> UiResult<()> {
         if self.reading {
-            self.reader.borrow().paint(area, theme, out)
+            self.reader.borrow().paint(area, theme, measure, out)
         } else {
             self.editor.paint(area, theme, measure, out)
         }
@@ -479,7 +479,7 @@ impl Notes {
                 let path = local(from, address).map(|(path, _)| path);
                 path.is_none_or(|path| path == from || self.index.placed(&path).is_some())
             }
-            Pick::Tag(_) | Pick::Task(_) => true,
+            Pick::Toggle(_) | Pick::Export(..) | Pick::Tag(_) | Pick::Task(_) => true,
         }
     }
 

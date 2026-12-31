@@ -65,6 +65,7 @@ pub(crate) fn assert_rgba_near(actual: [u8; 4], expected: Rgba, label: &str) {
 
 #[derive(Debug, PartialEq)]
 enum RecordedCall {
+    Polygon(Vec<SysPoint>, SysRgba),
     Fill {
         rect: SysRect,
         radius: f64,
@@ -100,6 +101,11 @@ struct RecordingTarget {
 }
 
 impl DrawTarget<RecordedLine> for RecordingTarget {
+    fn polygon(&mut self, points: &[SysPoint], color: SysRgba) -> Result<()> {
+        self.calls
+            .push(RecordedCall::Polygon(points.to_vec(), color));
+        Ok(())
+    }
     fn fill(&mut self, rect: SysRect, radius: f64, color: SysRgba) -> Result<()> {
         self.calls.push(RecordedCall::Fill {
             rect,
@@ -1087,4 +1093,19 @@ fn renderer_line_cache_evicts_over_512_distinct_lines_in_single_frame() {
     assert!(renderer.lines.get(f, "row-7").is_none());
     assert!(renderer.lines.get(f, "row-8").is_some());
     assert!(renderer.lines.get(f, "row-519").is_some());
+}
+
+#[test]
+fn picture_pixel_limits_are_inclusive() {
+    for (w, h, scale) in [
+        (1., 1., 2),
+        (5000., 2000., 2),
+        (5000., 2001., 1),
+        (10000., 4000., 1),
+    ] {
+        assert_eq!(Renderer::picture_scale(size(w, h)).unwrap(), scale);
+    }
+    for (w, h) in [(10000., 4001.), (10001., 1.), (1., 10001.), (0., 1.)] {
+        assert!(Renderer::picture_scale(size(w, h)).is_err());
+    }
 }

@@ -646,7 +646,9 @@ impl Shell {
         let feed = regions.get(Area::Feed);
         let font = Font::new(Face::System, FONT_PT)?;
         talk.feed.borrow_mut().lay(feed, p.measure)?;
-        talk.feed.borrow().paint(feed, &p.theme, &mut p.out)?;
+        talk.feed
+            .borrow()
+            .paint(feed, &p.theme, p.measure, &mut p.out)?;
         if talk.agent.is_none() {
             let middle = (feed.y() + feed.h() / 2.0).floor();
             let title = Font::new(Face::System, FONT_PT + 2.0)?;

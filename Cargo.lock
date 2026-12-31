@@ -8,6 +8,7 @@ version = "0.0.0"
 dependencies = [
  "kestrel-agent",
  "kestrel-base",
+ "kestrel-diagram",
  "kestrel-edit",
  "kestrel-guard",
  "kestrel-json",
@@ -35,6 +36,14 @@ name = "kestrel-base"
 version = "0.0.0"
 dependencies = [
  "kestrel-sys",
+]
+
+[[package]]
+name = "kestrel-diagram"
+version = "0.0.0"
+dependencies = [
+ "kestrel-base",
+ "kestrel-ui",
 ]
 
 [[package]]

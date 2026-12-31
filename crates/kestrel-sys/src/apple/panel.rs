@@ -37,12 +37,27 @@ fn url_path(url: Id) -> Result<PathBuf> {
 }
 
 pub fn choose_folder(_: &Main, prompt: &str) -> Result<Option<PathBuf>> {
+    choose(prompt, None)
+}
+
+pub fn save_file(_: &Main, name: &str) -> Result<Option<PathBuf>> {
+    choose("저장", Some(CfString::new(name)?))
+}
+
+fn choose(prompt: &str, name: Option<CfString>) -> Result<Option<PathBuf>> {
     let prompt = CfString::new(prompt)?;
     pool(|_| {
-        let panel = required(get(class(c"NSOpenPanel")?, c"openPanel"))?;
-        flag(panel, c"setCanChooseFiles:", false);
-        flag(panel, c"setCanChooseDirectories:", true);
-        flag(panel, c"setAllowsMultipleSelection:", false);
+        let panel = if let Some(name) = name {
+            let panel = required(get(class(c"NSSavePanel")?, c"savePanel"))?;
+            set(panel, c"setNameFieldStringValue:", name.as_ptr().as_ptr());
+            panel
+        } else {
+            let panel = required(get(class(c"NSOpenPanel")?, c"openPanel"))?;
+            flag(panel, c"setCanChooseFiles:", false);
+            flag(panel, c"setCanChooseDirectories:", true);
+            flag(panel, c"setAllowsMultipleSelection:", false);
+            panel
+        };
         flag(panel, c"setCanCreateDirectories:", true);
         set(panel, c"setPrompt:", prompt.as_ptr().as_ptr());
         if integer(panel, c"runModal") != MODAL_OK {

@@ -39,6 +39,7 @@ trait ShapeBackend {
 }
 
 trait DrawTarget<L> {
+    fn polygon(&mut self, points: &[SysPoint], color: SysRgba) -> Result<()>;
     fn fill(&mut self, rect: SysRect, radius: f64, color: SysRgba) -> Result<()>;
     fn line(&mut self, from: SysPoint, to: SysPoint, width: f64, color: SysRgba) -> Result<()>;
     fn push_clip(&mut self, rect: SysRect) -> Result<()>;
@@ -66,6 +67,9 @@ impl ShapeBackend for SystemShapeBackend {
 }
 
 impl DrawTarget<SysLine> for Canvas<'_> {
+    fn polygon(&mut self, points: &[SysPoint], color: SysRgba) -> Result<()> {
+        Canvas::polygon(self, points, color).map_err(Error::Sys)
+    }
     fn fill(&mut self, rect: SysRect, radius: f64, color: SysRgba) -> Result<()> {
         Canvas::fill(self, rect, radius, color).map_err(Error::Sys)
     }
@@ -176,6 +180,10 @@ impl<B: ShapeBackend> RendererInner<B> {
                 } => {
                     target.fill(to_sys_rect(*rect), *radius, to_sys_rgba(*color))?;
                 }
+                Command::Polygon { points, color } => target.polygon(
+                    &points.iter().copied().map(to_sys_point).collect::<Vec<_>>(),
+                    to_sys_rgba(*color),
+                )?,
                 Command::Line {
                     from,
                     to,
@@ -252,12 +260,32 @@ impl<B: ShapeBackend> RendererInner<B> {
         run: impl FnOnce(PngSpec, &mut Self) -> Result<E>,
     ) -> Result<E> {
         let spec = validate_png_spec(list.size(), scale)?;
+        self.encode(list, spec, run)
+    }
+    fn encode<E>(
+        &mut self,
+        list: &DisplayList,
+        spec: PngSpec,
+        run: impl FnOnce(PngSpec, &mut Self) -> Result<E>,
+    ) -> Result<E> {
         validate_background(list)?;
         precheck_lines(list, f64::from(spec.scale))?;
         self.rendering_png = true;
         let result = run(spec, self);
         self.rendering_png = false;
         result
+    }
+}
+
+impl RendererInner<SystemShapeBackend> {
+    fn draw_png(&mut self, list: &DisplayList, mut bitmap: Bitmap, scale: u8) -> Result<Vec<u8>> {
+        self.draw_into(
+            &mut bitmap.canvas(),
+            list,
+            f64::from(scale),
+            list.size().rect(),
+        )?;
+        bitmap.png().map_err(Error::Sys)
     }
 }
 
@@ -287,10 +315,20 @@ impl Renderer {
 
     pub fn png(&mut self, list: &DisplayList, scale: u8) -> Result<Vec<u8>> {
         self.inner.png_with(list, scale, |spec, renderer| {
-            let mut bitmap = Bitmap::new(spec.width, spec.height, spec.scale)?;
-            let (scale, whole) = (f64::from(spec.scale), list.size().rect());
-            renderer.draw_into(&mut bitmap.canvas(), list, scale, whole)?;
-            bitmap.png().map_err(Error::Sys)
+            let bitmap = Bitmap::new(spec.width, spec.height, spec.scale)?;
+            renderer.draw_png(list, bitmap, spec.scale)
+        })
+    }
+
+    pub fn picture_scale(size: UiSize) -> Result<u8> {
+        picture_spec(size).map(|spec| spec.scale)
+    }
+
+    pub fn picture_png(&mut self, list: &DisplayList) -> Result<Vec<u8>> {
+        let spec = picture_spec(list.size())?;
+        self.inner.encode(list, spec, |spec, renderer| {
+            let bitmap = Bitmap::picture(spec.width, spec.height, spec.scale)?;
+            renderer.draw_png(list, bitmap, spec.scale)
         })
     }
 
@@ -353,7 +391,14 @@ fn validate_scale(scale: f64) -> Result<()> {
     Ok(())
 }
 
+fn picture_spec(size: UiSize) -> Result<PngSpec> {
+    png_size(size, 2, 1, 5000).or_else(|_| png_size(size, 1, 1, 10000))
+}
+
 fn validate_png_spec(size: UiSize, scale: u8) -> Result<PngSpec> {
+    png_size(size, scale, MIN_PNG_SIDE, MAX_PNG_SIDE)
+}
+fn png_size(size: UiSize, scale: u8, min: u32, max: u32) -> Result<PngSpec> {
     if !matches!(scale, 1 | 2) {
         return Err(Error::Invalid("scale"));
     }
@@ -362,8 +407,8 @@ fn validate_png_spec(size: UiSize, scale: u8) -> Result<PngSpec> {
     if w.fract() != 0.0 || h.fract() != 0.0 {
         return Err(Error::Invalid("png size"));
     }
-    let min_side = f64::from(MIN_PNG_SIDE);
-    let max_side = f64::from(MAX_PNG_SIDE);
+    let min_side = f64::from(min);
+    let max_side = f64::from(max);
     if w < min_side || h < min_side {
         return Err(Error::Invalid("png size"));
     }

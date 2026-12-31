@@ -284,6 +284,9 @@ impl Host for FakeHost {
         Ok(())
     }
 
+    fn save_file(&self, main: &FakeToken, name: &str) -> Result<Option<PathBuf>> {
+        self.choose_folder(main, name)
+    }
     fn choose_folder(&self, main: &FakeToken, prompt: &str) -> Result<Option<PathBuf>> {
         let (hook, ctrl) = {
             let mut st = self.0.borrow_mut();

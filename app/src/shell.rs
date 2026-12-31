@@ -167,6 +167,7 @@ pub(crate) struct Shell {
     capture: Capture,
     notice: Option<(Role, String)>,
     unseen: HashSet<kestrel_base::id::Id>,
+    export: Option<crate::output::Export>,
     requested: Option<u16>,
     clock: fn() -> kestrel_base::Result<Date>,
     size: Cell<Option<Size>>,
@@ -232,6 +233,7 @@ impl Shell {
             capture: Capture::default(),
             notice: None,
             unseen: HashSet::new(),
+            export: None,
             requested: None,
             clock: || Ok(DateTime::now_local()?.date),
             size: Cell::new(None),
@@ -812,6 +814,30 @@ impl Client for Shell {
 
     fn bindings(&self) -> Vec<Binding> {
         commands::bindings(self.usable())
+    }
+
+    fn save_name(&mut self) -> Option<String> {
+        self.export.as_mut()?.name.take()
+    }
+
+    fn save_path(
+        &mut self,
+        path: kestrel_macos::Result<Option<PathBuf>>,
+        dark: bool,
+        measure: &dyn Measure,
+    ) {
+        let Some(export) = self.export.take() else {
+            return;
+        };
+        let notice = match path {
+            Ok(None) => return,
+            Err(error) => Err(error.to_string()),
+            Ok(Some(path)) => export.write(&path, dark, measure),
+        };
+        self.notice = Some(match notice {
+            Ok(name) => (Role::Focus, format!("내보냈습니다: {name}")),
+            Err(reason) => (Role::Danger, format!("내보내지 못했습니다 · {reason}")),
+        });
     }
 
     fn requested(&mut self) -> Option<u16> {

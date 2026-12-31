@@ -387,6 +387,18 @@ impl Shell {
     ) -> kestrel_ui::Result<()> {
         match pick {
             None => Ok(()),
+            Some(Pick::Toggle(n)) => {
+                if let Some(note) = self.note_mut() {
+                    note.toggle(n);
+                }
+                Ok(())
+            }
+            Some(Pick::Export(n, format)) => {
+                if self.export.is_none() {
+                    self.export = self.note().and_then(|note| note.figure(n, format));
+                }
+                Ok(())
+            }
             Some(Pick::Tag(tag)) => self.show_tagged(&tag, measure),
             Some(Pick::Task(at)) => {
                 let checked = self.note_mut().map_or(Ok(()), |note| note.check(at));
