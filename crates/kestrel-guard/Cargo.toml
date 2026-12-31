@@ -1,0 +1,18 @@
+[package]
+name = "kestrel-guard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+kestrel-agent = { path = "../kestrel-agent" }
+kestrel-proto = { path = "../kestrel-proto" }
+kestrel-text = { path = "../kestrel-text" }
+
+[dev-dependencies]
+kestrel-base = { path = "../kestrel-base" }
+kestrel-json = { path = "../kestrel-json" }
+
+[lints]
+workspace = true

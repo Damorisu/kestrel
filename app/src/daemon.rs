@@ -2,7 +2,6 @@ mod door;
 mod ghostty;
 mod git;
 mod log;
-mod mask;
 mod role;
 mod store;
 mod terminals;
@@ -40,7 +39,6 @@ use store::Store;
 use terminals::Terminals;
 
 pub(crate) use log::file as log_file;
-pub(crate) use mask::{HIDDEN, mask};
 
 const LOCK: &str = "kestreld.lock";
 const SOCKET: &str = "kestreld.sock";
