@@ -7,6 +7,7 @@ use kestrel_ui::{Id, Measure, Result, Row};
 use kestrel_vault::Error;
 
 const WHOLE: &str = "노트 전체";
+const ALIKE: &str = "비슷한 제목이 여럿이라 붙일 수 없습니다. 제목을 그대로 적으세요";
 const TOO_MANY: &str = "노트는 한 번에 16개까지 붙일 수 있습니다";
 
 impl Shell {
@@ -97,6 +98,7 @@ impl Shell {
                             "64 KiB를 넘는 글은 붙일 수 없습니다. ⌘L로 한 부분만 고르세요"
                         }
                         Error::Invalid("place") => "없는 제목이라 붙일 수 없습니다",
+                        Error::Invalid("alike") => ALIKE,
                         Error::Invalid("blank") => "글이 없어 붙일 수 없습니다",
                         error => reason(&error),
                     };

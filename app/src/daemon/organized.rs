@@ -169,10 +169,13 @@ fn members(all: &[Organized], folders: &[(String, String)]) -> [(&'static str, V
     ]
 }
 
-fn forget(all: &mut Vec<Organized>, count: usize) {
+fn forget(all: &mut Vec<Organized>, count: usize, saved: Option<Id>) {
     for _ in 0..count {
-        let old = all.iter().position(|one| one.kept.is_none());
-        all.remove(old.unwrap_or_default());
+        let others = all.iter().enumerate();
+        let mut others = others.filter(|(_, one)| Some(one.id) != saved);
+        let first = others.clone().next();
+        let old = others.find(|(_, one)| one.kept.is_none()).or(first);
+        all.remove(old.map_or(0, |(at, _)| at));
     }
 }
 
@@ -192,13 +195,24 @@ impl Registry {
         }
     }
 
-    fn change(&mut self, change: impl FnOnce(&mut Vec<Organized>)) -> Result<(), Refusal> {
+    fn change(&mut self, id: Id, change: impl FnOnce(&mut Vec<Organized>)) -> Result<(), Refusal> {
         let mut next = self.all.clone().ok_or(Refusal::Unsaved)?;
         change(&mut next);
-        self.save(next, self.folders.clone())
+        self.save(next, self.folders.clone(), Some(id))
     }
 
-    fn save(&mut self, all: Vec<Organized>, folders: Vec<(String, String)>) -> Result<(), Refusal> {
+    fn save(
+        &mut self,
+        mut all: Vec<Organized>,
+        folders: Vec<(String, String)>,
+        saved: Option<Id>,
+    ) -> Result<(), Refusal> {
+        let extra = all.len().saturating_sub(MAX_ALL);
+        forget(&mut all, extra, saved);
+        while !all.is_empty() && text(members(&all, &folders)).is_none() {
+            let some = all.len().div_ceil(100);
+            forget(&mut all, some, saved);
+        }
         save(&self.state, FILE, members(&all, &folders)).ok_or(Refusal::Unsaved)?;
         (self.all, self.folders) = (Some(all), folders);
         self.serial += 1;
@@ -227,7 +241,7 @@ impl Registry {
         if folder != FOLDER {
             folders.insert(0, (vault.to_owned(), folder.to_owned()));
         }
-        self.save(all, folders)
+        self.save(all, folders, None)
     }
 
     pub(super) fn is_open(&self) -> bool {
@@ -255,20 +269,11 @@ impl Registry {
     }
 
     pub(super) fn add(&mut self, entry: Organized) -> Result<(), Refusal> {
-        let mut all = self.all.clone().ok_or(Refusal::Unsaved)?;
-        all.push(entry);
-        let folders = self.folders.clone();
-        let extra = all.len().saturating_sub(MAX_ALL);
-        forget(&mut all, extra);
-        while !all.is_empty() && text(members(&all, &folders)).is_none() {
-            let some = all.len().div_ceil(100);
-            forget(&mut all, some);
-        }
-        self.save(all, folders)
+        self.change(entry.id, |all| all.push(entry))
     }
 
     pub(super) fn kept(&mut self, id: Id, digest: &str) -> Result<(), Refusal> {
-        self.change(|all| {
+        self.change(id, |all| {
             if let Some(one) = all.iter_mut().find(|one| one.id == id) {
                 one.kept = Some(digest.to_owned());
             }
@@ -318,6 +323,34 @@ mod tests {
         registry.add(last.clone()).unwrap();
         let all = registry.all.unwrap();
         assert_eq!((all.len(), all[2].kept.is_some()), (MAX_ALL, true));
+        let mut registry = Registry::open(dir());
+        let draft = Organized {
+            sources: Vec::new(),
+            ..one(None)
+        };
+        let mut all = vec![draft.clone()];
+        all.resize_with(290, || one(Some(&digest)));
+        while text(members(&all, &[])).is_none() {
+            all.pop();
+        }
+        let spare = (4 << 20) - text(members(&all, &[])).unwrap().len();
+        all.last_mut().unwrap().sources[0].push_str(&"a".repeat(spare));
+        assert!(text(members(&all, &[])).is_some());
+        let count = all.len();
+        registry.all = Some(all);
+        registry.kept(draft.id, &digest).unwrap();
+        let kept = registry.get(draft.id).unwrap().kept.as_deref();
+        assert_eq!(kept, Some(&*digest));
+        assert!(registry.all.as_ref().unwrap().len() < count);
+        registry.all = Some(vec![
+            Organized {
+                sources: Vec::new(),
+                ..one(Some(&digest))
+            };
+            MAX_ALL
+        ]);
+        registry.add(last.clone()).unwrap();
+        assert_eq!(registry.all.unwrap().last(), Some(&last));
         std::fs::remove_dir_all(place).unwrap();
     }
 }

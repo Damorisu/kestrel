@@ -475,6 +475,49 @@ fn recent_notes_are_organized_on_time() {
 }
 
 #[test]
+fn a_schedule_stops_once_the_talk_it_organizes_is_gone() {
+    let desk = Desk::new();
+    let vault = desk.place.folder("볼트");
+    let daemon = desk.place.start();
+    daemon.advance(morning());
+    let mut w = desk.place.join(Mode::Window);
+    let space = desk.space(&mut w);
+    let agent = added(&mut w, begin(space, setup(), "말해"));
+    rests(&mut w, agent, Condition::Resting);
+    let mut call = add_call(space);
+    if let Call::ScheduleAdd { target, .. } = &mut call {
+        let setup = Setup {
+            notes: Some(Notes {
+                vault,
+                folder: String::new(),
+                adds: false,
+            }),
+            manner: Manner::Reads,
+            organizing: Some(Organizing {
+                from: Material::Agent(agent),
+                forms: Vec::new(),
+            }),
+            ..setup()
+        };
+        *target = Target::Space { space, setup };
+    }
+    added(&mut w, call.clone());
+    daemon.advance(one(&mut w).next_at);
+    assert_eq!((one(&mut w).runs, one(&mut w).failures), (1, 0));
+    shelve(&mut w, agent);
+    assert_eq!(erase(&mut w, agent), Ok(Reply::Done));
+    let stopped = one(&mut w);
+    assert_eq!((stopped.state, stopped.runs), (Paused, 1));
+    assert_eq!(
+        stopped.last_error.as_deref(),
+        Some("정리할 대화를 지웠습니다")
+    );
+    assert_eq!(refused(w.ask(call)), Refusal::Invalid);
+    drop(w);
+    daemon.stop();
+}
+
+#[test]
 fn a_turn_that_could_not_be_organized_is_not_counted() {
     let desk = Desk::new();
     let vault = desk.place.folder("볼트");
