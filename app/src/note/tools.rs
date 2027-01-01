@@ -1,8 +1,8 @@
-use super::{Notes, Store, ledger};
+use super::{Notes, Store, inside, ledger};
 use crate::daemon::is_secret;
 use kestrel_guard::mask_text;
 use kestrel_mcp::Action;
-use kestrel_proto::{Verdict, clean_evidence};
+use kestrel_proto::{MAX_EVIDENCE, Verdict};
 use kestrel_sys::apple::CfString;
 use kestrel_vault::{Error, Vault, stem};
 use std::{
@@ -34,13 +34,6 @@ pub(crate) enum Outcome {
 }
 type Answer = Result<Outcome, &'static str>;
 
-fn inside(path: &str, folder: &str) -> bool {
-    folder.is_empty()
-        || path
-            .strip_prefix(folder)
-            .is_some_and(|tail| tail.starts_with('/'))
-}
-
 fn visible(path: &str, folder: &str) -> bool {
     !path.chars().any(char::is_control) && !is_secret(Path::new(stem(path))) && inside(path, folder)
 }
@@ -66,6 +59,16 @@ fn page(text: &str, from: usize, count: usize) -> String {
     out
 }
 
+fn masked_evidence(evidence: &str) -> String {
+    let masked = mask_text(evidence);
+    let line = masked.split_whitespace().collect::<Vec<_>>().join(" ");
+    line.chars()
+        .take(MAX_EVIDENCE)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
 fn claim(text: &str, path: &str, item: &str, (verdict, evidence): (Verdict, &str)) -> Answer {
     let items = ledger::read(text).ok_or(PLAIN)?;
     if !items.iter().any(|one| one.name == item) {
@@ -78,7 +81,7 @@ fn claim(text: &str, path: &str, item: &str, (verdict, evidence): (Verdict, &str
         path: path.to_owned(),
         item: item.to_owned(),
         verdict,
-        evidence: clean_evidence(&mask_text(evidence)).unwrap_or_default(),
+        evidence: masked_evidence(evidence),
     }))
 }
 
@@ -126,6 +129,15 @@ impl Notes {
                 visible(&name, &folder).then_some((&e.path, name))
             })
         };
+        let read = |path: &str| {
+            let path = CfString::nfc(path).map_err(|_| MISSING)?;
+            if !visible(&path, &folder) {
+                return Err(MISSING);
+            }
+            let actual = names().find(|(_, name)| *name == path).ok_or(MISSING)?.0;
+            let seen = vault.read(actual).map_err(|_| MISSING)?;
+            Ok((actual, seen))
+        };
         match action {
             Action::List(sub) => {
                 if sub == Some("") {
@@ -154,28 +166,26 @@ impl Notes {
                 }
                 Ok(Outcome::Text(listed.join("\n")))
             }
-            Action::Read(path, _, _) | Action::Append(path, _) | Action::Propose { path, .. } => {
-                let path = CfString::nfc(path).map_err(|_| MISSING)?;
-                if !visible(&path, &folder) {
-                    return Err(MISSING);
-                }
-                let actual = names().find(|(_, name)| *name == path).ok_or(MISSING)?.0;
-                let seen = vault.read(actual).map_err(|_| MISSING)?;
-                match action {
-                    Action::Read(_, from, count) => Ok(Outcome::Text(page(&seen, from, count))),
-                    Action::Propose {
-                        item,
-                        verdict,
-                        evidence,
-                        ..
-                    } => claim(&seen, actual, item, (verdict, &evidence)),
-                    Action::Append(_, text) => Ok(Outcome::Ask(
-                        vault.try_clone().map_err(|_| MISSING)?,
-                        actual.clone(),
-                        text.into(),
-                    )),
-                    _ => Err(MISSING),
-                }
+            Action::Read(path, from, count) => {
+                let (_, seen) = read(path)?;
+                Ok(Outcome::Text(page(&seen, from, count)))
+            }
+            Action::Propose {
+                path,
+                item,
+                verdict,
+                evidence,
+            } => {
+                let (actual, seen) = read(path)?;
+                claim(&seen, actual, item, (verdict, &evidence))
+            }
+            Action::Append(path, text) => {
+                let (actual, _) = read(path)?;
+                Ok(Outcome::Ask(
+                    vault.try_clone().map_err(|_| MISSING)?,
+                    actual.clone(),
+                    text.into(),
+                ))
             }
             Action::Search(query, limit) => {
                 let scope = names().map(|(p, _)| p.clone()).collect();
@@ -239,6 +249,13 @@ pub(crate) fn admit(calls: &mut usize, waiting: usize) -> Result<(), &'static st
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink, path::PathBuf};
+    #[test]
+    fn evidence_keeps_the_first_500_characters_after_masking() {
+        let prefix = "가".repeat(MAX_EVIDENCE - 8);
+        let original = format!("{prefix} TOKEN=x");
+        assert_eq!(masked_evidence(&original), format!("{prefix} TOKEN=•"));
+    }
+
     struct Root(PathBuf);
     impl Root {
         fn new() -> Self {

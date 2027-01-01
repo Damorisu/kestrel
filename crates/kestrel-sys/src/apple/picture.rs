@@ -1,5 +1,7 @@
 use super::{
+    Boolean, CFIndex,
     cf::{Cf, CfDictionaryTag, CfNonNull, CfRaw, CfRef, CfString, CfStringTag, CfType, dictionary},
+    code::NUMBER_INT64,
     png::CgImageTag,
 };
 use std::{ptr, sync::OnceLock};
@@ -8,13 +10,18 @@ use std::{ptr, sync::OnceLock};
 unsafe extern "C" {
     static kCFTypeArrayCallBacks: u8;
     static kCFBooleanTrue: CfRaw;
-    fn CFArrayCreate(a: CfRaw, v: *const CfRaw, n: isize, c: CfRaw) -> CfRaw;
-    fn CFDataCreate(a: CfRaw, b: *const u8, n: isize) -> CfRaw;
-    fn CFDictionaryGetValue(d: CfNonNull, k: CfRaw) -> CfRaw;
-    fn CFNumberCreate(a: CfRaw, t: isize, v: *const i32) -> CfRaw;
-    fn CFNumberGetValue(n: CfNonNull, t: isize, v: *mut std::ffi::c_void) -> u8;
+    fn CFArrayCreate(
+        allocator: CfRaw,
+        values: *const CfRaw,
+        count: CFIndex,
+        callbacks: CfRaw,
+    ) -> CfRaw;
+    fn CFDataCreate(allocator: CfRaw, bytes: *const u8, count: CFIndex) -> CfRaw;
+    fn CFDictionaryGetValue(dictionary: CfNonNull, key: CfRaw) -> CfRaw;
+    fn CFNumberCreate(allocator: CfRaw, kind: CFIndex, value: *const i32) -> CfRaw;
+    fn CFNumberGetValue(number: CfNonNull, kind: CFIndex, value: *mut std::ffi::c_void) -> Boolean;
     safe fn CFNumberGetTypeID() -> usize;
-    fn CFGetTypeID(v: CfNonNull) -> usize;
+    fn CFGetTypeID(value: CfNonNull) -> usize;
 }
 
 #[link(name = "ImageIO", kind = "framework")]
@@ -26,20 +33,27 @@ unsafe extern "C" {
     static kCGImageSourceCreateThumbnailFromImageAlways: CfRaw;
     static kCGImageSourceCreateThumbnailWithTransform: CfRaw;
     static kCGImageSourceShouldCacheImmediately: CfRaw;
-    fn CGImageSourceSetAllowableTypes(a: CfNonNull) -> i32;
-    fn CGImageSourceCreateWithData(d: CfNonNull, o: CfRaw) -> CfRaw;
-    fn CGImageSourceGetType(s: CfNonNull) -> CfRaw;
-    fn CGImageSourceCopyPropertiesAtIndex(s: CfNonNull, i: usize, o: CfRaw) -> CfRaw;
-    fn CGImageSourceCreateThumbnailAtIndex(s: CfNonNull, i: usize, o: CfNonNull) -> CfRaw;
-    fn CGImageSourceGetStatusAtIndex(s: CfNonNull, i: usize) -> i32;
+    fn CGImageSourceSetAllowableTypes(types: CfNonNull) -> i32;
+    fn CGImageSourceCreateWithData(data: CfNonNull, options: CfRaw) -> CfRaw;
+    fn CGImageSourceGetType(source: CfNonNull) -> CfRaw;
+    fn CGImageSourceCopyPropertiesAtIndex(source: CfNonNull, index: usize, options: CfRaw)
+    -> CfRaw;
+    fn CGImageSourceCreateThumbnailAtIndex(
+        source: CfNonNull,
+        index: usize,
+        options: CfNonNull,
+    ) -> CfRaw;
+    fn CGImageSourceGetStatusAtIndex(source: CfNonNull, index: usize) -> i32;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn CGImageGetBytesPerRow(i: CfNonNull) -> usize;
-    fn CGImageGetHeight(i: CfNonNull) -> usize;
-    fn CGImageGetWidth(i: CfNonNull) -> usize;
+    fn CGImageGetBytesPerRow(image: CfNonNull) -> usize;
+    fn CGImageGetHeight(image: CfNonNull) -> usize;
+    fn CGImageGetWidth(image: CfNonNull) -> usize;
 }
+
+const NUMBER_INT32: CFIndex = 3;
 
 enum Array {}
 enum Data {}
@@ -95,7 +109,7 @@ fn property(props: &Cf<CfDictionaryTag>, key: CfRaw) -> Option<u32> {
         return None;
     }
     let mut n = 0i64;
-    let ok = unsafe { CFNumberGetValue(value, 4, ptr::from_mut(&mut n).cast()) };
+    let ok = unsafe { CFNumberGetValue(value, NUMBER_INT64, ptr::from_mut(&mut n).cast()) };
     (ok != 0).then_some(())?;
     u32::try_from(n).ok()
 }
@@ -182,7 +196,7 @@ pub fn thumbnail(bytes: &[u8], width_pt: f64) -> Result<Picture, Failure> {
     let longest = (f64::from(width.max(height)) * scale * 2.)
         .ceil()
         .clamp(1., 4000.) as i32;
-    let raw = unsafe { CFNumberCreate(ptr::null(), 3, &longest) };
+    let raw = unsafe { CFNumberCreate(ptr::null(), NUMBER_INT32, &longest) };
     let number = unsafe { Cf::<Number>::from_create(raw, "CFNumberCreate") }.map_err(|_| Read)?;
     let yes = unsafe { kCFBooleanTrue };
     let pairs = [

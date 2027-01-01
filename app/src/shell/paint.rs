@@ -2,6 +2,7 @@ use super::Shell;
 use super::commands::{NEW_NOTE, OPEN_PALETTE, SEARCH_NOTES, SWITCH_NOTE, TODAY, hint};
 use super::flow::Summary;
 use super::regions::{Area, GAP, OPEN_HEIGHT};
+use kestrel_proto::ScheduleState;
 use kestrel_ui::{
     Builder, Command, DisplayList, Face, Font, Label, Measure, Mode, Rect, Result, Role, Size,
     Theme, Widget,
@@ -156,7 +157,7 @@ impl Shell {
             vec![("프로젝트 없음", Face::System, Role::Muted)]
         };
         p.inline(area(Area::Title), &title)?;
-        self.crew(&mut p, area(Area::ToolbarSpace))?;
+        self.paint_crew(&mut p, area(Area::ToolbarSpace))?;
         p.widget(&self.sidebar_button, area(Area::SidebarButton))?;
         p.widget(&self.palette_button, area(Area::PaletteButton))?;
         p.widget(&self.context_button, area(Area::ContextButton))?;
@@ -225,31 +226,28 @@ impl Shell {
         p.out.finish()
     }
 
-    fn crew(&self, p: &mut Painter<'_>, area: Rect) -> Result<()> {
-        let busy = self
-            .projects
-            .agents()
-            .iter()
-            .filter(|one| one.condition.is_busy());
-        let (busy, asks) = (busy.count(), self.projects.asks().len());
-        let count = self
-            .projects
-            .schedules
-            .iter()
-            .filter(|s| s.state == kestrel_proto::ScheduleState::Active)
-            .count();
-        if busy + asks + count == 0 {
-            return Ok(());
-        }
-        let font = Font::new(Face::System, FONT_PT)?;
-        let schedules = if count == 0 {
-            String::new()
-        } else {
-            format!(" · 일정 {count}")
+    pub(super) fn crew(&self) -> Option<String> {
+        let busy = self.projects.agents().iter();
+        let busy = busy.filter(|one| one.condition.is_busy()).count();
+        let asks = self.projects.asks().len();
+        let schedules = self.projects.schedules.iter();
+        let count = schedules.filter(|one| one.state == ScheduleState::Active);
+        let count = count.count();
+        let schedules = match count {
+            0 => String::new(),
+            count => format!(" · 일정 {count}"),
         };
         let told = format!("에이전트 {busy}{schedules} · 허용 대기 {asks}");
+        (busy + asks + count > 0).then_some(told)
+    }
+
+    fn paint_crew(&self, p: &mut Painter<'_>, area: Rect) -> Result<()> {
+        let Some(told) = self.crew() else {
+            return Ok(());
+        };
+        let font = Font::new(Face::System, FONT_PT)?;
         let area = inset(area, GAP)?;
-        let (role, mark) = if asks > 0 {
+        let (role, mark) = if !self.projects.asks().is_empty() {
             (Role::Warning, DOT + GAP)
         } else {
             (Role::Muted, 0.0)

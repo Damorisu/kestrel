@@ -1,6 +1,7 @@
 use crate::{
-    Call, Read, Refusal, Setup, clean_instruction, clean_name, number, object, read_id,
-    read_number, read_text, read_word, text, word,
+    Call, Read, Refusal, Setup,
+    agent::{read_instruction, read_name},
+    number, object, read_id, read_number, read_text, read_word, text, word,
 };
 use kestrel_base::{cron::Cron, id::Id};
 use kestrel_json::{Object, Value};
@@ -63,14 +64,16 @@ pub struct Schedule {
 }
 
 impl Cadence {
-    pub fn parse(s: &str) -> Option<Self> {
-        (s.len() <= 256 && !s.chars().any(char::is_control) && Cron::parse(s).is_ok())
-            .then(|| Self::Cron(s.into()))
+    pub fn parse(expression: &str) -> Option<Self> {
+        (expression.len() <= 256
+            && !expression.chars().any(char::is_control)
+            && Cron::parse(expression).is_ok())
+        .then(|| Self::Cron(expression.into()))
     }
 
     pub fn label(&self) -> String {
         match self {
-            Self::Cron(s) => s.clone(),
+            Self::Cron(expression) => expression.clone(),
             Self::Every(ms) if ms.is_multiple_of(3600000) => format!("{}h", ms / 3600000),
             Self::Every(ms) if ms.is_multiple_of(60000) => format!("{}m", ms / 60000),
             Self::Every(ms) => format!("{ms}ms"),
@@ -86,191 +89,202 @@ pub(super) fn fields(
     max: Option<u32>,
     expires: Option<u64>,
 ) -> Object {
-    let mut m = Object::new();
+    let mut members = Object::new();
     if let Some(name) = name {
-        m.insert("name".into(), text(name));
+        members.insert("name".into(), text(name));
     }
     let target = match target {
         Target::Space { space, setup } => {
-            let mut t = Object::new();
-            t.insert("space".into(), text(space.to_string()));
-            setup.put(&mut t, "model");
-            Value::Object(t)
+            let mut target_fields = Object::new();
+            target_fields.insert("space".into(), text(space.to_string()));
+            setup.put(&mut target_fields, "model");
+            Value::Object(target_fields)
         }
         Target::Agent { agent } => object([("agent", text(agent.to_string()))]),
     };
-    m.insert("target".into(), target);
-    m.insert(
+    members.insert("target".into(), target);
+    members.insert(
         "cadence".into(),
         match cadence {
-            Cadence::Cron(s) => object([("cron", text(s))]),
+            Cadence::Cron(expression) => object([("cron", text(expression))]),
             Cadence::Every(ms) => object([("every", number(*ms))]),
         },
     );
-    m.insert("text".into(), text(instruction));
-    for (key, n) in [("max_runs", max.map(u64::from)), ("expires_at", expires)] {
-        if let Some(n) = n {
-            m.insert(key.into(), number(n));
+    members.insert("text".into(), text(instruction));
+    for (key, amount) in [("max_runs", max.map(u64::from)), ("expires_at", expires)] {
+        if let Some(amount) = amount {
+            members.insert(key.into(), number(amount));
         }
     }
-    m
+    members
 }
 
-fn optional(v: &Value, k: &str) -> Read<Option<u64>> {
-    v.get(k).map(|_| read_number(v, k)).transpose()
+fn optional(value: &Value, key: &str) -> Read<Option<u64>> {
+    value.get(key).map(|_| read_number(value, key)).transpose()
 }
 
-pub(super) fn add(v: &Value) -> Read<Call> {
+pub(super) fn add(value: &Value) -> Read<Call> {
     let bad = Refusal::Invalid;
-    let t = v.get("target").ok_or(bad)?;
-    let c = v.get("cadence").ok_or(bad)?;
-    let target = match (t.get("space"), t.get("agent")) {
+    let target_fields = value.get("target").ok_or(bad)?;
+    let cadence_fields = value.get("cadence").ok_or(bad)?;
+    let target = match (target_fields.get("space"), target_fields.get("agent")) {
         (Some(_), None) => {
-            let setup = Setup::read(t, "model")?;
+            let setup = Setup::read(target_fields, "model")?;
             if setup.is_plain() || setup.cap.is_none() {
                 return Err(bad);
             }
             Target::Space {
-                space: read_id(t, "space")?,
+                space: read_id(target_fields, "space")?,
                 setup,
             }
         }
         (None, Some(_)) => Target::Agent {
-            agent: read_id(t, "agent")?,
+            agent: read_id(target_fields, "agent")?,
         },
         _ => return Err(bad),
     };
-    let cadence = match (c.get("cron"), optional(c, "every")?) {
-        (Some(_), None) => Cadence::parse(read_text(c, "cron")?).ok_or(bad)?,
+    let cadence = match (
+        cadence_fields.get("cron"),
+        optional(cadence_fields, "every")?,
+    ) {
+        (Some(_), None) => Cadence::parse(read_text(cadence_fields, "cron")?).ok_or(bad)?,
         (None, Some(ms @ 60000..=MAX_INTERVAL)) if matches!(target, Target::Agent { .. }) => {
             Cadence::Every(ms)
         }
         _ => return Err(bad),
     };
-    let name = v.get("name").map(|_| read_text(v, "name")).transpose()?;
-    let instruction = read_text(v, "text")?;
-    let max = optional(v, "max_runs")?;
-    if name.is_some_and(|n| clean_name(n) != Some(n))
-        || clean_instruction(instruction) != Some(instruction)
-        || max.is_some_and(|n| !(1..=u64::from(MAX_RUNS)).contains(&n))
-    {
+    let name = value
+        .get("name")
+        .map(|_| read_name(value, "name"))
+        .transpose()?;
+    let instruction = read_instruction(value)?;
+    let max = optional(value, "max_runs")?;
+    if max.is_some_and(|count| !(1..=u64::from(MAX_RUNS)).contains(&count)) {
         return Err(bad);
     }
     Ok(Call::ScheduleAdd {
-        name: name.map(String::from),
-        target,
-        cadence,
-        text: instruction.into(),
-        max_runs: max.map(|n| n as u32),
-        expires_at: optional(v, "expires_at")?,
-    })
-}
-
-fn encode(s: &Schedule) -> Value {
-    let mut m = fields(
-        Some(&s.name),
-        &s.target,
-        &s.cadence,
-        &s.text,
-        s.max_runs,
-        s.expires_at,
-    );
-    m.insert("id".into(), text(s.id.to_string()));
-    m.insert("state".into(), text(s.state.name()));
-    for (key, n) in [
-        ("runs", Some(s.runs.into())),
-        ("failures", Some(s.failures.into())),
-        ("created", Some(s.created)),
-        ("next_at", s.next_at),
-        ("last_at", s.last_at),
-    ] {
-        if let Some(n) = n {
-            m.insert(key.into(), number(n));
-        }
-    }
-    if let Some(id) = s.last_agent {
-        m.insert("last_agent".into(), text(id.to_string()));
-    }
-    if let Some(error) = &s.last_error {
-        m.insert("last_error".into(), text(error));
-    }
-    Value::Object(m)
-}
-
-fn decode(v: &Value) -> Read<Schedule> {
-    let bad = Refusal::Invalid;
-    let Call::ScheduleAdd {
-        name: Some(name),
-        target,
-        cadence,
-        text,
-        max_runs,
-        expires_at,
-    } = add(v)?
-    else {
-        return Err(bad);
-    };
-    let state = read_word(v, "state", &STATES)?;
-    let next_at = optional(v, "next_at")?;
-    let created = read_number(v, "created")?;
-    let runs = read_number(v, "runs")?.try_into().map_err(|_| bad)?;
-    let last_error = v
-        .get("last_error")
-        .map(|_| read_text(v, "last_error"))
-        .transpose()?;
-    if (state == ScheduleState::Active) != next_at.is_some()
-        || last_error
-            .is_some_and(|e| e.len() > MAX_ERROR || e.chars().any(crate::project::is_hidden))
-        || expires_at.is_some_and(|e| {
-            e <= created || e - created > MAX_LIFETIME || next_at.is_some_and(|n| n > e)
-        })
-        || max_runs.is_some_and(|m| runs > m || runs == m && state != ScheduleState::Ended)
-    {
-        return Err(bad);
-    }
-    Ok(Schedule {
-        id: read_id(v, "id")?,
         name,
         target,
         cadence,
-        text,
-        max_runs,
-        expires_at,
-        state,
-        runs,
-        failures: read_number(v, "failures")?.try_into().map_err(|_| bad)?,
-        created,
-        next_at,
-        last_at: optional(v, "last_at")?,
-        last_agent: v
-            .get("last_agent")
-            .map(|_| read_id(v, "last_agent"))
-            .transpose()?,
-        last_error: last_error.map(String::from),
+        text: instruction,
+        max_runs: max.map(|count| count as u32),
+        expires_at: optional(value, "expires_at")?,
     })
 }
 
-pub fn encode_schedules(all: &[Schedule]) -> Value {
-    Value::Array(all.iter().map(encode).collect())
+impl Schedule {
+    fn encode(&self) -> Value {
+        let mut members = fields(
+            Some(&self.name),
+            &self.target,
+            &self.cadence,
+            &self.text,
+            self.max_runs,
+            self.expires_at,
+        );
+        members.insert("id".into(), text(self.id.to_string()));
+        members.insert("state".into(), text(self.state.name()));
+        for (key, amount) in [
+            ("runs", Some(self.runs.into())),
+            ("failures", Some(self.failures.into())),
+            ("created", Some(self.created)),
+            ("next_at", self.next_at),
+            ("last_at", self.last_at),
+        ] {
+            if let Some(amount) = amount {
+                members.insert(key.into(), number(amount));
+            }
+        }
+        if let Some(id) = self.last_agent {
+            members.insert("last_agent".into(), text(id.to_string()));
+        }
+        if let Some(error) = &self.last_error {
+            members.insert("last_error".into(), text(error));
+        }
+        Value::Object(members)
+    }
+
+    fn decode(value: &Value) -> Read<Self> {
+        let bad = Refusal::Invalid;
+        let Call::ScheduleAdd {
+            name: Some(name),
+            target,
+            cadence,
+            text,
+            max_runs,
+            expires_at,
+        } = add(value)?
+        else {
+            return Err(bad);
+        };
+        let state = read_word(value, "state", &STATES)?;
+        let next_at = optional(value, "next_at")?;
+        let created = read_number(value, "created")?;
+        let runs = read_number(value, "runs")?.try_into().map_err(|_| bad)?;
+        let last_error = value
+            .get("last_error")
+            .map(|_| read_text(value, "last_error"))
+            .transpose()?;
+        if (state == ScheduleState::Active) != next_at.is_some()
+            || last_error.is_some_and(|error| {
+                error.len() > MAX_ERROR || error.chars().any(crate::project::is_hidden)
+            })
+            || expires_at.is_some_and(|expiry| {
+                expiry <= created
+                    || expiry - created > MAX_LIFETIME
+                    || next_at.is_some_and(|next| next > expiry)
+            })
+            || max_runs
+                .is_some_and(|limit| runs > limit || runs == limit && state != ScheduleState::Ended)
+        {
+            return Err(bad);
+        }
+        Ok(Schedule {
+            id: read_id(value, "id")?,
+            name,
+            target,
+            cadence,
+            text,
+            max_runs,
+            expires_at,
+            state,
+            runs,
+            failures: read_number(value, "failures")?
+                .try_into()
+                .map_err(|_| bad)?,
+            created,
+            next_at,
+            last_at: optional(value, "last_at")?,
+            last_agent: value
+                .get("last_agent")
+                .map(|_| read_id(value, "last_agent"))
+                .transpose()?,
+            last_error: last_error.map(String::from),
+        })
+    }
 }
 
-pub fn decode_schedules(v: &Value) -> Option<Vec<Schedule>> {
-    let list = v.as_array()?;
+pub fn encode_schedules(all: &[Schedule]) -> Value {
+    Value::Array(all.iter().map(Schedule::encode).collect())
+}
+
+pub fn decode_schedules(value: &Value) -> Option<Vec<Schedule>> {
+    let list = value.as_array()?;
     if list.len() > MAX_SCHEDULES {
         return None;
     }
     let mut ids = HashSet::new();
     let mut active = HashSet::new();
     list.iter()
-        .map(|v| {
-            let s = decode(v).ok()?;
-            if s.state == ScheduleState::Active
-                && let Target::Agent { agent } = s.target
+        .map(|value| {
+            let schedule = Schedule::decode(value).ok()?;
+            if schedule.state == ScheduleState::Active
+                && let Target::Agent { agent } = schedule.target
                 && !active.insert(agent)
             {
                 return None;
             }
-            ids.insert(s.id).then_some(s)
+            ids.insert(schedule.id).then_some(schedule)
         })
         .collect()
 }

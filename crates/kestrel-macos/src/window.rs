@@ -243,7 +243,7 @@ impl Host for SystemHost {
         win.announce(main, text).map_err(Error::Sys)
     }
     fn save_file(&self, main: &Self::Token, name: &str) -> Result<Option<PathBuf>> {
-        apple::save_file(main, name).map_err(Error::Sys)
+        apple::save_file(main, "저장", name).map_err(Error::Sys)
     }
 
     fn stop(&self, app: &Self::App, main: &Self::Token) -> Result<()> {

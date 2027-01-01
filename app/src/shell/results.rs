@@ -140,7 +140,7 @@ impl Shell {
     }
 
     pub(super) fn move_shelf(&mut self, folder: String) {
-        let vault = self.vault.as_ref().and_then(|vault| vault.to_str());
+        let vault = self.open_vault_path();
         match vault.map(str::to_owned) {
             Some(vault) if self.is_pressed() => self.projects.ask(Call::Shelf { vault, folder }),
             _ => self.warn(UNSURE),

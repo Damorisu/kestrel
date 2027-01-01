@@ -412,6 +412,14 @@ fn guarded_buttons_and_palette_items_block_calls_and_keep_state() {
     assert_eq!(tied.asks(), []);
 }
 
+pub(super) fn pressed(shell: &mut Shell, area: Area, label: &str) {
+    let tree = shell.access(size(1440.0, 900.0), &Fixed).unwrap();
+    let named = |n: &Node| n.key.area == area.id() && n.label.starts_with(label);
+    let found = find_by(tree.root(), &named).unwrap();
+    let answer = shell.act(found.key, AxAction::Press, &Fixed).unwrap();
+    assert_eq!(answer, None);
+}
+
 #[test]
 fn normal_controls_work_through_act_without_pressed_flag() {
     let mut shell = opened(1440.0, 900.0);

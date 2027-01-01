@@ -4,9 +4,10 @@ use crate::page::{Item, Page, draw};
 use kestrel_proto::{Act, Deed, Moment, Timeline};
 use kestrel_ui::{
     Builder, Command, Event, Id, Measure, Point, PointerButton, PointerKind, Rect, Result, Role,
-    Scroll, Size, Theme, ax, exposed, is_hidden,
+    Scroll, Size, Theme, ax, exposed,
 };
 
+const DETAIL_TAG: u64 = 1 << 40;
 const TOP: f64 = 20.0;
 const BOTTOM: f64 = 24.0;
 const GAP: f64 = 14.0;
@@ -154,11 +155,7 @@ impl Block {
                 call,
             } => {
                 let what = exposed(inside(root, *kind, what));
-                let title = if *kind == Deed::Write && call.starts_with("note-") {
-                    "쓰기"
-                } else {
-                    deed(*kind)
-                };
+                let title = call_title(*kind, call);
                 page.row(title, &first_line(&what), state, width)?;
             }
             Act::Asked(ask) => {
@@ -174,11 +171,7 @@ impl Block {
                 output,
                 took,
             } => {
-                let tokens = match input.saturating_add(*output) {
-                    0 => String::new(),
-                    tokens => format!(" · 토큰 {}", counted(tokens)),
-                };
-                let told = format!("{} · {}{tokens}", ended(*end), length(*took));
+                let told = turn_summary(*end, *input, *output, *took);
                 page.small(&told, Role::Muted, width)?;
             }
         }
@@ -371,7 +364,6 @@ impl Feed {
 
     pub(crate) fn ax_rows(&self, area: Rect, area_id: Id) -> Result<Vec<ax::Node>> {
         const BUFFER: usize = 32;
-        const DETAIL_TAG: u64 = 1 << 40;
         let column = column(area)?;
         let top = self.scroll.position().y();
         let bottom = top + area.h();
@@ -427,7 +419,10 @@ impl Feed {
                 children.push(ax::Node::new(sub_key, ax::Role::Text, chunk, rect));
             }
             if let Some((detail, _)) = block.detail() {
-                for chunk in split_ax_text(&clean_ax_text(&detail)).into_iter().take(16) {
+                for chunk in ax::split_label(&ax::clean_text(&detail))
+                    .into_iter()
+                    .take(16)
+                {
                     let sub_key =
                         ax::Key::new(area_id, DETAIL_TAG | ((raw_idx as u64) << 12) | sub);
                     sub += 1;
@@ -443,7 +438,6 @@ impl Feed {
     }
 
     pub(crate) fn ax_toggle(&mut self, item: u64, want: Option<bool>) -> bool {
-        const DETAIL_TAG: u64 = 1 << 40;
         if item == 0 || item >= DETAIL_TAG {
             return false;
         }
@@ -464,7 +458,6 @@ impl Feed {
     }
 
     pub(crate) fn ax_reveal(&mut self, item: u64, area: Rect) -> Result<bool> {
-        const DETAIL_TAG: u64 = 1 << 40;
         if item == 0 || item >= DETAIL_TAG {
             return Ok(false);
         }
@@ -493,7 +486,7 @@ impl Block {
         let (state, _) = self.state();
         let state = (!state.is_empty()).then_some(state);
         let chunked = |text: &str, kind: &str| {
-            let chunks = split_ax_text(&clean_ax_text(text));
+            let chunks = ax::split_label(&ax::clean_text(text));
             let mut iter = chunks.into_iter().take(16);
             let first = iter.next().unwrap_or_default();
             (first, Some(kind.to_owned()), iter.collect())
@@ -504,7 +497,7 @@ impl Block {
             Act::Said(text) => chunked(text, "답"),
             Act::Trouble(text) => chunked(text, "오류"),
             Act::Thought(text) => (
-                clean_ax_text(&format!("생각 · {}", first_line(text))),
+                ax::clean_text(&format!("생각 · {}", first_line(text))),
                 state,
                 Vec::new(),
             ),
@@ -514,13 +507,9 @@ impl Block {
                 call,
             } => {
                 let what = exposed(inside(root, *kind, what));
-                let title = if *kind == Deed::Write && call.starts_with("note-") {
-                    "쓰기"
-                } else {
-                    deed(*kind)
-                };
+                let title = call_title(*kind, call);
                 (
-                    clean_ax_text(&format!("{title} · {}", first_line(&what))),
+                    ax::clean_text(&format!("{title} · {}", first_line(&what))),
                     state,
                     Vec::new(),
                 )
@@ -528,18 +517,18 @@ impl Block {
             Act::Asked(ask) => {
                 let what = exposed(inside(root, ask.deed, &ask.what));
                 (
-                    clean_ax_text(&format!("허용 요청 · {}", first_line(&what))),
+                    ax::clean_text(&format!("허용 요청 · {}", first_line(&what))),
                     state,
                     Vec::new(),
                 )
             }
             Act::Returned { text, .. } => (
-                clean_ax_text(&format!("결과 · {}", first_line(text))),
+                ax::clean_text(&format!("결과 · {}", first_line(text))),
                 state,
                 Vec::new(),
             ),
             Act::Changed { path, .. } => (
-                trim_ax(&clean_ax_text(&format!("변경 · {path}"))),
+                ax::trim_label(&ax::clean_text(&format!("변경 · {path}"))),
                 state,
                 Vec::new(),
             ),
@@ -549,60 +538,22 @@ impl Block {
                 input,
                 output,
                 took,
-            } => {
-                let tokens = match input.saturating_add(*output) {
-                    0 => String::new(),
-                    tokens => format!(" · 토큰 {}", counted(tokens)),
-                };
-                (
-                    format!("{} · {}{tokens}", ended(*end), length(*took)),
-                    None,
-                    Vec::new(),
-                )
-            }
+            } => (turn_summary(*end, *input, *output, *took), None, Vec::new()),
         }
     }
 }
 
-fn clean_ax_text(text: &str) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if is_hidden(ch) && !matches!(ch, '\n' | '\t') {
-            let _ = write!(out, "<U+{:04X}>", u32::from(ch));
-        } else {
-            out.push(ch);
-        }
+fn call_title(kind: Deed, call: &str) -> &'static str {
+    if kind == Deed::Write && call.starts_with("note-") {
+        "쓰기"
+    } else {
+        deed(kind)
     }
-    out
 }
-
-fn trim_ax(text: &str) -> String {
-    if text.len() <= ax::MAX_LABEL_BYTES {
-        return text.to_owned();
-    }
-    let end = text.floor_char_boundary(ax::MAX_LABEL_BYTES);
-    text.get(..end).unwrap_or_default().to_owned()
-}
-
-fn split_ax_text(text: &str) -> Vec<String> {
-    let limit = ax::MAX_LABEL_BYTES;
-    if text.len() <= limit {
-        return vec![text.to_owned()];
-    }
-    let mut out = Vec::new();
-    let mut rest = text;
-    while !rest.is_empty() {
-        let end = rest.floor_char_boundary(limit.min(rest.len()));
-        let end = if end == 0 {
-            rest.chars().next().map_or(0, char::len_utf8)
-        } else {
-            end
-        };
-        if let Some(chunk) = rest.get(..end) {
-            out.push(chunk.to_owned());
-        }
-        rest = rest.get(end..).unwrap_or_default();
-    }
-    out
+fn turn_summary(end: kestrel_proto::End, input: u64, output: u64, took: u64) -> String {
+    let tokens = match input.saturating_add(output) {
+        0 => String::new(),
+        tokens => format!(" · 토큰 {}", counted(tokens)),
+    };
+    format!("{} · {}{tokens}", ended(end), length(took))
 }

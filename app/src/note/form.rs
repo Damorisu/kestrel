@@ -55,27 +55,16 @@ fn says(blocks: &[Block]) -> bool {
     })
 }
 
-fn cells(line: &str) -> usize {
-    let line = line.trim();
-    let line = line.strip_prefix('|').unwrap_or(line);
-    let mut count = 1;
-    let mut escaped = false;
-    let mut ends = false;
-    for c in line.chars() {
-        ends = c == '|' && !escaped;
-        count += usize::from(ends);
-        escaped = c == '\\' && !escaped;
-    }
-    count - usize::from(ends)
-}
-
 fn compares(text: &str, block: &Block) -> bool {
     let Kind::Table { head, rows, .. } = &block.kind else {
         return false;
     };
     let written = text.get(block.source.clone()).unwrap_or_default();
     let mut lines = written.lines().filter(|line| !line.trim().is_empty());
-    let even = lines.all(|line| cells(line.trim_start_matches(['>', ' '])) == head.len());
+    let even = lines.all(|line| {
+        let line = line.trim_start_matches(['>', ' ']).trim();
+        kestrel_md::cells(line, 0..line.len()).len() == head.len()
+    });
     head.len() >= 2 && rows.len() >= 2 && even
 }
 

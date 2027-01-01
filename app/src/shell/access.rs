@@ -7,16 +7,16 @@ use super::commands::{
 };
 use super::places::{self, Purpose};
 use super::regions::{Area, Regions};
-use super::{ORGANIZED_TAB, Shell, TASKS_TAB, agents};
+use super::{ORGANIZED_TAB, Shell, TASKS_TAB};
 use crate::note::shorten;
 use crate::page::PAGE_PICK_TAG;
 use crate::talk::Talk;
 use kestrel_macos::{Binding, Client};
 use kestrel_ui::ax::{
-    Action as AxAction, Key, MAX_LABEL_BYTES, Node, Role as AxRole, Tree, Written,
+    Action as AxAction, Key, Node, Role as AxRole, Tree, Written, clean_text, split_label,
+    trim_label,
 };
-use kestrel_ui::{Button, Id, Measure, Result, Role, Size, exposed, is_hidden};
-use std::fmt::Write as _;
+use kestrel_ui::{Button, Id, Measure, Result, Role, Size, exposed};
 
 const DIRECT: &str = "직접 눌러야 합니다";
 
@@ -32,8 +32,8 @@ impl Shell {
         if let Some(card) = &self.card {
             card.fit(regions.get(Area::AskText))?;
         }
-        let children = if self.palette.is_some() {
-            vec![self.ax_palette(&regions)?]
+        let children = if let Some(palette) = &self.palette {
+            vec![self.ax_palette(palette, &regions)?]
         } else {
             self.ax_window_children(&regions, measure)?
         };
@@ -89,11 +89,8 @@ impl Shell {
         }
     }
 
-    fn is_palette_row_guarded(&self, id: Id) -> bool {
-        let Some(palette) = &self.palette else {
-            return false;
-        };
-        match &palette.purpose {
+    fn is_palette_row_guarded(&self, purpose: &Purpose, id: Id) -> bool {
+        match purpose {
             Purpose::Open => match u16::try_from(id.0) {
                 Ok(
                     MANNER | CAP | HELPERS | KEEP_PROFILE | ADD_PLAIN | FORGET_PROFILE | JOURNAL
@@ -115,8 +112,9 @@ impl Shell {
             | Purpose::Shelf(_)
             | Purpose::Schedule(_)
             | Purpose::Doomed => true,
-            Purpose::Confirm(_) | Purpose::Forms(_) => id == places::NEW,
-            Purpose::Erase(_) | Purpose::Reopen(_) => id == places::NEW,
+            Purpose::Confirm(_) | Purpose::Forms(_) | Purpose::Erase(_) | Purpose::Reopen(_) => {
+                id == places::NEW
+            }
             Purpose::Choice(choices) => {
                 let at =
                     id.0.checked_sub(places::FIRST)
@@ -221,18 +219,11 @@ impl Shell {
             regions.get(Area::Title),
         ));
         children.push(self.ax_button(Area::PaletteButton, &self.palette_button, regions));
-        let busy = self
-            .projects
-            .agents()
-            .iter()
-            .filter(|one| one.condition.is_busy())
-            .count();
-        let asks = self.projects.asks().len();
-        if busy + asks > 0 {
+        if let Some(told) = self.crew() {
             children.push(Node::new(
                 Key::area(Area::ToolbarSpace.id()),
                 AxRole::Text,
-                format!("에이전트 {busy} · 허용 대기 {asks}"),
+                told,
                 regions.get(Area::ToolbarSpace),
             ));
         }
@@ -343,16 +334,7 @@ impl Shell {
             );
         } else if let Some(finder) = self.finder() {
             let field_area = regions.get(Area::SearchField);
-            let is_tasks = self.tabs.selected() == Some(TASKS_TAB);
-            let field_label = if finder.field.hint().is_empty() {
-                if is_tasks {
-                    "할 일 거르기"
-                } else {
-                    "검색"
-                }
-            } else {
-                finder.field.hint()
-            };
+            let field_label = finder.field.hint();
             let state = finder.field.state();
             children.push(
                 Node::new(
@@ -525,8 +507,10 @@ impl Shell {
 
     fn ax_context(&self, regions: &Regions) -> Result<Node> {
         let mut children = Vec::new();
-        if self.card.is_some() && regions.shows(Area::Ask) {
-            children.push(self.ax_ask(regions));
+        if let Some(card) = &self.card
+            && regions.shows(Area::Ask)
+        {
+            children.push(self.ax_ask(card, regions));
         }
         if let Some(about) = self.about()
             && regions.shows(Area::Summary)
@@ -637,11 +621,8 @@ impl Shell {
         .children(children))
     }
 
-    fn ax_ask(&self, regions: &Regions) -> Node {
+    fn ax_ask(&self, card: &super::asks::Card, regions: &Regions) -> Node {
         let area = regions.get(Area::Ask);
-        let Some(card) = &self.card else {
-            return Node::new(Key::area(Area::Ask.id()), AxRole::Group, "허용 요청", area);
-        };
         let [heading, who, what] = self.ask_head(card);
         let mut children = vec![
             Node::new(
@@ -744,17 +725,8 @@ impl Shell {
         .children(children)
     }
 
-    fn ax_palette(&self, regions: &Regions) -> Result<Node> {
+    fn ax_palette(&self, palette: &super::Palette, regions: &Regions) -> Result<Node> {
         let palette_area = regions.get(Area::Palette);
-        let Some(palette) = &self.palette else {
-            return Ok(Node::new(
-                Key::area(Area::Palette.id()),
-                AxRole::Group,
-                "명령 팔레트",
-                palette_area,
-            )
-            .modal(true));
-        };
         let field_area = regions.get(Area::Field);
         let hint = palette.field.hint();
         let field_label = if hint.is_empty() { "입력" } else { hint };
@@ -783,7 +755,9 @@ impl Shell {
                 .results
                 .ax_rows(results_area, Area::Results.id(), false)?;
             for row in &mut rows {
-                if row.key.item > 0 && self.is_palette_row_guarded(Id(row.key.item - 1)) {
+                if row.key.item > 0
+                    && self.is_palette_row_guarded(&palette.purpose, Id(row.key.item - 1))
+                {
                     row.state.guarded = true;
                 }
             }
@@ -818,13 +792,15 @@ impl Shell {
             }
             Area::Results if item > 0 => {
                 let row_id = Id(item - 1);
-                if action == AxAction::Press && self.is_palette_row_guarded(row_id) {
+                let Some(palette) = &self.palette else {
+                    return Ok(None);
+                };
+                if action == AxAction::Press
+                    && self.is_palette_row_guarded(&palette.purpose, row_id)
+                {
                     return Ok(Some(DIRECT));
                 }
-                let enabled = self
-                    .palette
-                    .as_ref()
-                    .is_some_and(|p| p.results.is_enabled(row_id));
+                let enabled = palette.results.is_enabled(row_id);
                 match action {
                     AxAction::Press if enabled => {
                         self.choose(row_id, measure)?;
@@ -860,28 +836,29 @@ impl Shell {
         action: AxAction,
         measure: &dyn Measure,
     ) -> Result<()> {
+        let mut button = |command| match action {
+            AxAction::Press => self.run(command, measure),
+            AxAction::Focus => self.place_focus(area, measure),
+            _ => Ok(()),
+        };
         match area {
-            Area::SidebarButton => match action {
+            Area::SidebarButton | Area::SidebarBar => match action {
                 AxAction::Press => self.run(TOGGLE_SIDEBAR, measure)?,
                 AxAction::Open(want) if (self.panes.sidebar.width() > 0.0) != want => {
                     self.run(TOGGLE_SIDEBAR, measure)?;
                 }
-                AxAction::Focus => self.place_focus(Area::SidebarButton, measure)?,
+                AxAction::Focus => self.place_focus(area, measure)?,
                 _ => {}
             },
-            Area::ContextButton => match action {
+            Area::ContextButton | Area::ContextBar => match action {
                 AxAction::Press => self.run(TOGGLE_CONTEXT, measure)?,
                 AxAction::Open(want) if (self.panes.context.width() > 0.0) != want => {
                     self.run(TOGGLE_CONTEXT, measure)?;
                 }
-                AxAction::Focus => self.place_focus(Area::ContextButton, measure)?,
+                AxAction::Focus => self.place_focus(area, measure)?,
                 _ => {}
             },
-            Area::PaletteButton => match action {
-                AxAction::Press => self.run(OPEN_PALETTE, measure)?,
-                AxAction::Focus => self.place_focus(Area::PaletteButton, measure)?,
-                _ => {}
-            },
+            Area::PaletteButton => button(OPEN_PALETTE)?,
             Area::OpenButton => match action {
                 AxAction::Press if self.notes.is_none() && self.open_flow().is_none() => {
                     self.run(Binding::OPEN_FOLDER, measure)?;
@@ -889,26 +866,10 @@ impl Shell {
                 AxAction::Focus => self.place_focus(Area::OpenButton, measure)?,
                 _ => {}
             },
-            Area::AgentButton => match action {
-                AxAction::Press => self.run(NEW_AGENT, measure)?,
-                AxAction::Focus => self.place_focus(Area::AgentButton, measure)?,
-                _ => {}
-            },
-            Area::TerminalButton => match action {
-                AxAction::Press => self.run(OPEN_TERMINAL, measure)?,
-                AxAction::Focus => self.place_focus(Area::TerminalButton, measure)?,
-                _ => {}
-            },
-            Area::Choice => match action {
-                AxAction::Press => self.run(CHOOSE, measure)?,
-                AxAction::Focus => self.place_focus(Area::Choice, measure)?,
-                _ => {}
-            },
-            Area::Halt => match action {
-                AxAction::Press => self.run(HALT, measure)?,
-                AxAction::Focus => self.place_focus(Area::Halt, measure)?,
-                _ => {}
-            },
+            Area::AgentButton => button(NEW_AGENT)?,
+            Area::TerminalButton => button(OPEN_TERMINAL)?,
+            Area::Choice => button(CHOOSE)?,
+            Area::Halt => button(HALT)?,
             Area::Send => match action {
                 AxAction::Press => {
                     self.run(SEND, measure)?;
@@ -922,38 +883,17 @@ impl Shell {
                     self.place_focus(area, measure)?;
                 }
             }
-            Area::SidebarBar => match action {
-                AxAction::Press => self.run(TOGGLE_SIDEBAR, measure)?,
-                AxAction::Open(want) if (self.panes.sidebar.width() > 0.0) != want => {
-                    self.run(TOGGLE_SIDEBAR, measure)?;
-                }
-                AxAction::Focus => self.place_focus(Area::SidebarBar, measure)?,
-                _ => {}
-            },
-            Area::ContextBar => match action {
-                AxAction::Press => self.run(TOGGLE_CONTEXT, measure)?,
-                AxAction::Open(want) if (self.panes.context.width() > 0.0) != want => {
-                    self.run(TOGGLE_CONTEXT, measure)?;
-                }
-                AxAction::Focus => self.place_focus(Area::ContextBar, measure)?,
-                _ => {}
-            },
             Area::Tabs => self.act_tabs(item, action, measure)?,
             Area::Tree => self.act_sidebar_tree(item, action, measure)?,
             Area::Records => self.act_records(item, action, measure)?,
-            Area::SearchField => {
+            Area::SearchField | Area::Composer => {
                 if matches!(action, AxAction::Focus | AxAction::Press | AxAction::Show) {
-                    self.place_focus(Area::SearchField, measure)?;
+                    self.place_focus(area, measure)?;
                 }
             }
             Area::Found => self.act_found(item, action, measure)?,
             Area::Page => self.act_page(item, action, measure)?,
             Area::Feed => self.act_feed(item, action, measure)?,
-            Area::Composer => {
-                if matches!(action, AxAction::Focus | AxAction::Press | AxAction::Show) {
-                    self.place_focus(Area::Composer, measure)?;
-                }
-            }
             Area::AskText => {
                 if matches!(action, AxAction::Focus | AxAction::Show) {
                     self.place_focus(Area::AskText, measure)?;
@@ -1011,10 +951,7 @@ impl Shell {
                 }
                 self.place_focus(Area::Tree, measure)?;
                 let _ = self.tree.show(row_id);
-                if !self.open_note(row_id, measure)? && !self.open_agent(row_id, measure)? {
-                    self.pick(row_id)?;
-                    let _ = self.tree.toggle(row_id);
-                }
+                self.open_row(row_id, measure)?;
             }
             AxAction::Focus => {
                 if !self.tree.is_enabled(row_id) {
@@ -1198,10 +1135,8 @@ impl Shell {
                     None => None,
                 };
                 self.place_focus(Area::Page, measure)?;
-                if let Some(kestrel_ui::Action::Activate(id)) = activated
-                    && !self.open_agent(agents::owner(id), measure)?
-                {
-                    self.show_terminal(id);
+                if let Some(kestrel_ui::Action::Activate(id)) = activated {
+                    self.open_card(id, measure)?;
                 }
             }
             return Ok(());
@@ -1244,47 +1179,6 @@ impl Shell {
     }
 }
 
-fn clean_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if is_hidden(ch) && !matches!(ch, '\n' | '\t') {
-            let _ = write!(out, "<U+{:04X}>", u32::from(ch));
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
 fn clean_exposed(text: &str) -> String {
     clean_text(&exposed(text))
-}
-
-fn trim_label(text: &str) -> String {
-    if text.len() <= MAX_LABEL_BYTES {
-        return text.to_owned();
-    }
-    let end = text.floor_char_boundary(MAX_LABEL_BYTES);
-    text.get(..end).unwrap_or_default().to_owned()
-}
-
-fn split_label(text: &str) -> Vec<String> {
-    if text.len() <= MAX_LABEL_BYTES {
-        return vec![text.to_owned()];
-    }
-    let mut out = Vec::new();
-    let mut rest = text;
-    while !rest.is_empty() {
-        let end = rest.floor_char_boundary(MAX_LABEL_BYTES.min(rest.len()));
-        let end = if end == 0 {
-            rest.chars().next().map_or(0, char::len_utf8)
-        } else {
-            end
-        };
-        if let Some(chunk) = rest.get(..end) {
-            out.push(chunk.to_owned());
-        }
-        rest = rest.get(end..).unwrap_or_default();
-    }
-    out
 }

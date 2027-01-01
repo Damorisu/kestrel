@@ -62,9 +62,7 @@ fn pause(s: &mut Schedule, why: &str) {
 
 fn fail(s: &mut Schedule, error: Refusal, at: u64) {
     s.failures = s.failures.saturating_add(1);
-    let mut reason = mask_text(crate::reason::reason(error));
-    reason.truncate(reason.floor_char_boundary(kestrel_proto::MAX_ERROR));
-    s.last_error = Some(reason);
+    s.last_error = Some(crate::reason::reason(error).into());
     s.last_at = Some(at);
 }
 
@@ -415,7 +413,7 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     const MIN: u64 = 60_000;
 
@@ -505,13 +503,10 @@ mod tests {
 
     #[test]
     fn restart_skips_missed_turns_and_preserves_invalid_files() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../target")
-            .join(Key::new().unwrap().to_string());
-        fs::create_dir_all(&path).unwrap();
-        let path = path.canonicalize().unwrap();
+        let place = crate::daemon::tests::Place::new();
+        let path = &place.0;
         let file = path.join(FILE);
-        let open = |at| Schedules::open(Dir::open(&path).unwrap(), at);
+        let open = |at| Schedules::open(Dir::open(path).unwrap(), at);
         let mut list = open(0);
         list.all.push(sample());
         list.dirty = true;
@@ -534,6 +529,5 @@ mod tests {
             assert_eq!(list.write(&[]), Err(Refusal::Unsaved));
             assert_eq!(fs::read_to_string(&file).unwrap(), bad);
         }
-        fs::remove_dir_all(path).unwrap();
     }
 }

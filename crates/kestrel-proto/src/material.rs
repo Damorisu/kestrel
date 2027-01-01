@@ -7,7 +7,7 @@ const MAX_NAMES: usize = 4 << 10;
 const MAX_FORMS: usize = 8;
 const MAX_FORM: usize = 20;
 const MAX_DAYS: u32 = 366;
-const MAX_FOLDER: usize = 1_023;
+pub(crate) const MAX_FOLDER: usize = 1_023;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Material {
@@ -23,7 +23,7 @@ pub struct Organizing {
     pub forms: Vec<String>,
 }
 
-fn is_inside(path: &str) -> bool {
+pub(crate) fn is_inside(path: &str) -> bool {
     let inside = |part: &str| !part.is_empty() && !part.starts_with('.');
     is_plain(path) && path.split('/').all(inside)
 }

@@ -107,8 +107,9 @@ type Wanted<'a> = Option<(&'a dyn Fn(&str) -> bool, &'a mut Vec<String>)>;
 
 fn is_picture(name: &str) -> bool {
     let ending = name.rsplit_once('.').map(|(_, ending)| ending);
-    let known = |ending: &str| matches!(ending, "png" | "jpg" | "jpeg");
-    ending.is_some_and(|ending| known(&ending.to_ascii_lowercase()))
+    ending.is_some_and(|ending| {
+        crate::attach::PICTURES.contains(&ending.to_ascii_lowercase().as_str())
+    })
 }
 
 pub(super) fn pictures(dir: &Dir) -> Result<Vec<String>> {

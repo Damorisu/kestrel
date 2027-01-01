@@ -203,5 +203,5 @@ pub enum Node {
 - `Role`은 `Window`·`Toolbar`·`Group`·`Button`·`Tabs`·`Tab`·`List`·`Row`·`Text`·`Heading(u8)`·`Link`·`Check`·`Field`·`Editor`·`Image`·`Table`·`Cell`·`Splitter`다. `Heading`은 1~6단계만 받는다.
 - `Key { area: Id, item: u64 }`는 화면 영역(`item = 0`)과 그 안의 항목을 구분한다. `State`는 `enabled`·`focused`·`selected`·`guarded`·`modal`과 `open`·`checked`·`level`·`place`(1부터 센 `(차례, 전체)`)를 담는다. `Written { text, selected }`는 `Field`·`Editor`의 UTF-8 글과 바이트 선택 범위다.
 - `Tree::new(Node) -> Result<Tree>`는 중복 `Key`, 잘못된 제목 단계·`place`·문자 경계 밖 선택을 `Invalid`로, 노드 2,000개·깊이 16·글 합계 1 MiB·이름 4 KiB 초과를 `Limit`로 거부한다.
-- `Tree::find(Key)`는 그 열쇠의 노드를, `Tree::hit(Point)`는 그 점을 담은 가장 깊은 노드(나중 형제 우선)를, `Tree::focused()`는 초점이 있는 가장 깊은 노드를 돌려준다. `Tree::snapshot() -> String`은 들여쓰기 한 줄에 노드 하나씩 역할·이름·값·글·상태·자리를 결정적으로 적는다.
+- `Tree::find(Key)`는 그 열쇠의 노드를, `Tree::focused()`는 초점이 있는 가장 깊은 노드를 돌려준다. `Tree::snapshot() -> String`은 들여쓰기 한 줄에 노드 하나씩 역할·이름·값·글·상태·자리를 결정적으로 적는다.
 - `Action`은 `Press`·`Focus`·`Open(bool)`·`Show`다. `Tree::ax_rows`·`Tabs::ax_tabs`·`Flow::ax_children`은 보이는 범위와 앞뒤 32개(흐름은 최대 256개)만 노드로 만들고 `place`에 전체 수를 담는다.

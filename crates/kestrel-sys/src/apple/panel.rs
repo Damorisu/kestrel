@@ -90,8 +90,8 @@ pub fn reveal(_: &Main, path: &Path) -> Result<()> {
     })
 }
 
-pub fn save_file(_: &Main, name: &str) -> Result<Option<PathBuf>> {
-    choose("저장", Some(CfString::new(name)?))
+pub fn save_file(_: &Main, prompt: &str, name: &str) -> Result<Option<PathBuf>> {
+    choose(prompt, Some(CfString::new(name)?))
 }
 
 fn open_panel(files: bool) -> Result<Id> {

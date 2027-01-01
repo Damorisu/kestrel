@@ -1,7 +1,7 @@
 use crate::excerpt::is_writing;
 use crate::label::{put_labels, read_labels};
 use crate::organized::read_note_path;
-use crate::project::{clean_name, is_path};
+use crate::project::clean_name;
 use crate::setup::{PROVIDERS, Provider, Setup, read_model};
 use crate::source::{GITHUB, clean_repository};
 use crate::{Read, Refusal, number, read_flag, read_id, read_number, read_text, read_word};
@@ -390,9 +390,8 @@ impl Ask {
 
 impl Noted {
     fn read(value: &Value) -> Read<Self> {
-        let vault = Some(read_text(value, "vault")?).filter(|vault| is_path(vault));
         Ok(Self {
-            vault: vault.ok_or(Refusal::Invalid)?.to_owned(),
+            vault: crate::project::read_path(value, "vault")?,
             path: read_note_path(value)?,
         })
     }

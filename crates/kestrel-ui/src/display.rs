@@ -315,7 +315,7 @@ fn push_color(out: &mut String, color: Rgba) {
     let _ = write!(out, "{color}");
 }
 
-fn push_number(out: &mut String, value: f64) {
+pub(crate) fn push_number(out: &mut String, value: f64) {
     let start = out.len();
     let _ = write!(out, "{value:.3}");
     if out.get(start..) == Some("-0.000") {

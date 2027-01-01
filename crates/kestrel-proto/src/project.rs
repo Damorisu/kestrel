@@ -57,8 +57,8 @@ pub(crate) fn read_name(value: &Value) -> Read<String> {
     name.map(str::to_owned).ok_or(Refusal::Invalid)
 }
 
-pub(crate) fn read_path(value: &Value) -> Read<String> {
-    let path = read_text(value, "path")?;
+pub(crate) fn read_path(value: &Value, key: &str) -> Read<String> {
+    let path = read_text(value, key)?;
     is_path(path)
         .then(|| path.to_owned())
         .ok_or(Refusal::Invalid)
@@ -91,7 +91,7 @@ impl Space {
         Ok(Self {
             id: read_id(value, "id")?,
             name: read_name(value)?,
-            path: read_path(value)?,
+            path: read_path(value, "path")?,
             branch,
             missing: read_flag(value, "missing")?.unwrap_or(false),
             archived: read_flag(value, "archived")?.unwrap_or(false),

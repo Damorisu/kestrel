@@ -8,6 +8,14 @@ pub(crate) struct Reached {
     pub(crate) parts: Vec<String>,
 }
 
+pub(crate) fn destination(from: &str, target: &str, wiki: bool) -> Option<String> {
+    if wiki {
+        return Some(decoded(target).unwrap_or_else(|| target.to_owned()));
+    }
+    let path = decoded(divide(target).0)?;
+    Reached::from(from, &path)?.inside()
+}
+
 pub fn local(from: &str, address: &str) -> Option<(String, String)> {
     let (path, place) = divide(address);
     let place = decoded(place.strip_prefix('#').unwrap_or(place))?;

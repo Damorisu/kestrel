@@ -8,11 +8,6 @@ use std::collections::HashSet;
 const DAY: i64 = 86_400;
 const CUT: &str = "\n\n(뒤를 줄임)";
 
-fn within(entry: &Entry, folder: &str) -> bool {
-    let inside = entry.path.strip_prefix(folder);
-    folder.is_empty() || inside.is_some_and(|rest| rest.starts_with('/'))
-}
-
 impl Notes {
     fn recent(&self, wanted: impl Fn(&Entry, i64) -> bool) -> Vec<String> {
         let drafts = templates(self.index.entries()).map(|entry| &entry.path);
@@ -63,7 +58,7 @@ impl Notes {
     pub(crate) fn material(&self, from: &Material) -> Vec<Excerpt> {
         let names = match from {
             Material::Notes(names) => names.clone(),
-            Material::Folder(folder) => self.recent(|entry, _| within(entry, folder)),
+            Material::Folder(folder) => self.recent(|entry, _| super::inside(&entry.path, folder)),
             Material::Days(days) => {
                 let now = DateTime::now_utc().map_or(i64::MAX, |now| now.to_unix().0);
                 let since = now.saturating_sub(DAY * i64::from(*days));

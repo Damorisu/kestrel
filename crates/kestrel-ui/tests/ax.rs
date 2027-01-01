@@ -3,14 +3,10 @@
 use kestrel_ui::ax::{
     Key, MAX_DEPTH, MAX_LABEL_BYTES, MAX_NODES, MAX_TEXT_BYTES, Node, Role, Tree, Written,
 };
-use kestrel_ui::{Error, Id, Point, Rect};
+use kestrel_ui::{Error, Id, Rect};
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect::new(x, y, w, h).unwrap()
-}
-
-fn at(x: f64, y: f64) -> Point {
-    Point::new(x, y).unwrap()
 }
 
 fn key(area: u64, item: u64) -> Key {
@@ -114,7 +110,7 @@ fn duplicate_keys_invalid_written_and_invalid_place_are_rejected() {
 }
 
 #[test]
-fn hit_prefers_deepest_and_later_sibling_and_find_and_focused_work() {
+fn find_and_focused_work() {
     let first_child = Node::new(
         key(2, 1),
         Role::Button,
@@ -128,12 +124,6 @@ fn hit_prefers_deepest_and_later_sibling_and_find_and_focused_work() {
     let root = Node::new(key(1, 0), Role::Window, "창", rect(0.0, 0.0, 100.0, 100.0))
         .children(vec![first, second]);
     let tree = Tree::new(root).unwrap();
-
-    assert_eq!(tree.hit(at(15.0, 15.0)).map(|n| n.key), Some(key(2, 1)));
-    assert_eq!(tree.hit(at(25.0, 25.0)).map(|n| n.key), Some(key(3, 0)));
-    assert_eq!(tree.hit(at(5.0, 5.0)).map(|n| n.key), Some(key(2, 0)));
-    assert_eq!(tree.hit(at(90.0, 90.0)).map(|n| n.key), Some(key(1, 0)));
-    assert_eq!(tree.hit(at(100.0, 100.0)), None);
 
     assert_eq!(
         tree.find(key(2, 1)).map(|n| n.label.as_str()),

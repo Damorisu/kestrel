@@ -1,11 +1,11 @@
 use super::asks::UNSURE;
-use super::places::{FIRST, NEW, Purpose, row};
+use super::places::{NEW, Purpose, row};
 use super::regions::Area;
 use super::{Palette, Shell};
 use crate::note::shorten;
 use kestrel_base::id::Id as Key;
 use kestrel_proto::{Agent, Bond, Call, Manner, Setup, clean_instruction};
-use kestrel_ui::{Edit, EditState, Field, Id, Measure, Result, Role, Row};
+use kestrel_ui::{Edit, EditState, Field, Measure, Result, Role, Row};
 
 const MEMBERS: usize = 2;
 const FEW: &str = "쓸 수 있는 도구가 둘 있어야 위원회에 물을 수 있습니다";
@@ -193,9 +193,4 @@ fn told(agent: &Agent) -> u64 {
     let acts = agent.trail.iter();
     let told = acts.filter(|one| matches!(one.act, kestrel_proto::Act::Told(_)));
     told.count() as u64
-}
-
-pub(super) fn at(setups: Vec<Option<Setup>>, chosen: Id) -> Option<Setup> {
-    let mut setups = setups.into_iter().zip(FIRST..);
-    setups.find(|(_, id)| Id(*id) == chosen)?.0
 }

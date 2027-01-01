@@ -3,7 +3,7 @@ use super::ledger::Docket;
 use super::notes::{Outcome, reason};
 use super::organize::Plan;
 use super::profiles::Draft;
-use super::recipes::{self, Question};
+use super::recipes::Question;
 use super::schedules::Prompt;
 use super::{Palette, Shell, helpers, regions::Area, spaces, terminals};
 use crate::note::{Notes, is_entry, shorten};
@@ -192,9 +192,12 @@ impl Palette {
                 vault.map(|(vault, _)| Place::Journal(vault))
             }
             Purpose::Confirm(call) => (chosen == NEW).then_some(Place::Confirm(call)),
-            Purpose::Consult(of, bond, setups) => {
-                recipes::at(setups, chosen).map(|setup| Place::Consult(of, bond, setup))
-            }
+            Purpose::Consult(of, bond, setups) => setups
+                .into_iter()
+                .zip(FIRST..)
+                .find(|(_, id)| Id(*id) == chosen)?
+                .0
+                .map(|setup| Place::Consult(of, bond, setup)),
             Purpose::Question(question) => Some(Place::Question(question, written)),
             Purpose::Reopen(id) => (chosen == NEW).then_some(Place::Reopen(id)),
             Purpose::Items(all) => {

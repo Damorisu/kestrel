@@ -29,7 +29,7 @@ use crate::turn::Turn;
 use agents::{Agents, Order, masked_ask};
 use excerpt::Words;
 use ghostty::{Job, Spot};
-use git::{Found, Git, Then, Work};
+use git::{Found, Git, Work};
 use kestrel_base::id::Id as Key;
 use kestrel_json::rpc::Id;
 use kestrel_proto::{
@@ -109,13 +109,26 @@ struct Member {
     outbox: SyncSender<Arc<str>>,
 }
 
+enum Then {
+    List,
+    Trust(String),
+    Launch(String, String),
+    Again(Key),
+}
+
+enum Outcome {
+    Git(Result<Found, Refusal>),
+    Sessions(Key, Vec<Session>),
+    Scripts(Key, Result<scripts::Found, Refusal>, Then),
+}
+
 enum Event {
     #[cfg(test)]
     Clock(Option<u64>),
     Joined(u64, Id, Member),
     Called(u64, Id, Result<Call, Refusal>),
     Done(Errand, Result<Option<Spot>, Refusal>),
-    Worked(u64, Id, Result<Found, Refusal>),
+    Worked(u64, Id, Outcome),
     Agent(Key, u64, agent::Told),
     Outside((Key, u64, u64), agent::Told),
     Checked(Checkup),
@@ -458,14 +471,14 @@ impl Daemon {
 
     fn work(&mut self, from: u64, key: &Id, work: Work) -> Result<(), Refusal> {
         let git = self.git.clone();
-        self.aside(from, key, move || git.perform(work))
+        self.aside(from, key, move || Outcome::Git(git.perform(work)))
     }
 
     fn aside(
         &mut self,
         from: u64,
         key: &Id,
-        job: impl FnOnce() -> Result<Found, Refusal> + Send + 'static,
+        job: impl FnOnce() -> Outcome + Send + 'static,
     ) -> Result<(), Refusal> {
         if self.working >= MAX_WORKING {
             return Err(Refusal::Full);
@@ -480,39 +493,38 @@ impl Daemon {
         Ok(())
     }
 
-    fn worked(&mut self, from: u64, key: Id, result: Result<Found, Refusal>) {
+    fn worked(&mut self, from: u64, key: Id, result: Outcome) {
         self.working -= 1;
-        if let Ok(Found::Scripts(space, found, then)) = result {
-            let result = self.scripted((from, &key), space, found, then);
-            self.publish();
-            if let Some(result) = result.transpose() {
-                self.send(from, answer(Some(key), &result).into());
-            }
-            return;
-        }
-        let result = result.and_then(|found| match found {
-            Found::Branches(project, branches) => {
-                let unopened = self.store.unopened(project, branches)?;
-                Ok(Reply::Branches(unopened))
-            }
-            Found::Space {
-                project,
-                name,
-                path,
-            } => self.store.join(project, &name, &path).map(Reply::Added),
-            Found::Project(path) => self.store.add(&path).map(Reply::Added),
-            Found::Scripts(..) => Err(Refusal::Invalid),
-            Found::Sessions(space, found) => {
+        let result = match result {
+            Outcome::Scripts(space, found, then) => found
+                .inspect_err(|why| self.log.note(format_args!("scripts: {why}")))
+                .and_then(|found| self.scripted((from, &key), space, found, then))
+                .transpose(),
+            Outcome::Sessions(space, found) => {
                 let found = self.agents.strangers(found);
                 self.found = Some((space, found.clone()));
-                Ok(Reply::Sessions(found))
+                Some(Ok(Reply::Sessions(found)))
             }
-        });
-        if let Err(refusal) = &result {
-            self.log.note(format_args!("git: {refusal}"));
-        }
+            Outcome::Git(found) => Some(
+                found
+                    .and_then(|found| match found {
+                        Found::Branches(project, branches) => {
+                            self.store.unopened(project, branches).map(Reply::Branches)
+                        }
+                        Found::Space {
+                            project,
+                            name,
+                            path,
+                        } => self.store.join(project, &name, &path).map(Reply::Added),
+                        Found::Project(path) => self.store.add(&path).map(Reply::Added),
+                    })
+                    .inspect_err(|why| self.log.note(format_args!("git: {why}"))),
+            ),
+        };
         self.publish();
-        self.send(from, answer(Some(key), &result).into());
+        if let Some(result) = result {
+            self.send(from, answer(Some(key), &result).into());
+        }
     }
 
     fn script(
@@ -523,10 +535,7 @@ impl Daemon {
         then: Then,
     ) -> Result<Option<Reply>, Refusal> {
         let (home, folder) = (self.agents.home.clone(), self.place(space)?);
-        let read = move || {
-            let found = scripts::read(&home, Path::new(&folder))?;
-            Ok(Found::Scripts(space, found, then))
-        };
+        let read = move || Outcome::Scripts(space, scripts::read(&home, Path::new(&folder)), then);
         self.aside(from, key, read).map(|()| None)
     }
 
@@ -1070,10 +1079,7 @@ impl Daemon {
             Call::Sessions { space } => {
                 let (home, folder) = (self.agents.home.clone(), self.place(space)?);
                 let known = self.agents.sessions();
-                let find = move || {
-                    let found = adopt::find(&home, &folder, &known);
-                    Ok(Found::Sessions(space, found))
-                };
+                let find = move || Outcome::Sessions(space, adopt::find(&home, &folder, &known));
                 return self.aside(from, key, find).map(|()| None);
             }
             Call::Adopt { space, session } => {

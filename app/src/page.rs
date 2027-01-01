@@ -4,7 +4,7 @@ use kestrel_md::{Align, Block, Document, Inline, Kind, Part, Property, Span as M
 use kestrel_md::{Task, parse, plain};
 use kestrel_ui::{
     Builder, Command, Face, Font, Id, Measure, PieceKind, Point, Rect, Result, Rgba, Role, Span,
-    Theme, Widths, WrappedRow, ax, baseline, is_hidden, mark_label, wrap,
+    Theme, Widths, WrappedRow, ax, baseline, mark_label, wrap,
 };
 use kestrel_vault::tags_of;
 use std::{
@@ -1403,15 +1403,11 @@ impl AxWalker<'_> {
             }
             let inlines = value(prop);
             let links = self.inline_links(&inlines, band);
-            let text = clean_page_text(&inline_display_text(&inlines));
+            let text = ax::clean_text(&inline_display_text(&inlines));
             let y = self.y_of(prop.source.start);
             let rect = self.band_rect((y, y + SMALL_LINE));
-            let mut node = ax::Node::new(
-                self.key(),
-                ax::Role::Text,
-                trim_page_label(&prop.name),
-                rect,
-            );
+            let mut node =
+                ax::Node::new(self.key(), ax::Role::Text, ax::trim_label(&prop.name), rect);
             if !text.is_empty() {
                 node = node.value(text);
             }
@@ -1435,7 +1431,7 @@ impl AxWalker<'_> {
                 if !self.take_budget() {
                     return;
                 }
-                let label = trim_page_label(&clean_page_text(&inline_display_text(text)));
+                let label = ax::trim_label(&ax::clean_text(&inline_display_text(text)));
                 let links = self.inline_links(text, band);
                 let role = ax::Role::Heading((*level).clamp(1, 6));
                 let mut node = ax::Node::new(self.key(), role, label, self.band_rect(band));
@@ -1471,7 +1467,7 @@ impl AxWalker<'_> {
                     let mut node = ax::Node::new(
                         self.key(),
                         ax::Role::Text,
-                        trim_page_label(&clean_page_text(&heading)),
+                        ax::trim_label(&ax::clean_text(&heading)),
                         self.band_rect((band.0, (band.0 + BODY_LINE).min(band.1))),
                     );
                     if !links.is_empty() {
@@ -1518,7 +1514,7 @@ impl AxWalker<'_> {
                             if i == 0
                                 && let (Some(prefix), Some(first)) = (&prefix, out.get_mut(before))
                             {
-                                first.label = trim_page_label(&format!("{prefix}{}", first.label));
+                                first.label = ax::trim_label(&format!("{prefix}{}", first.label));
                             }
                         }
                     }
@@ -1558,17 +1554,17 @@ impl AxWalker<'_> {
             out.push(ax::Node::new(
                 self.key(),
                 ax::Role::Image,
-                trim_page_label(&clean_page_text(&name)),
+                ax::trim_label(&ax::clean_text(&name)),
                 rect,
             ));
         }
-        let text = clean_page_text(&inline_display_text_without_embeds(inlines));
+        let text = ax::clean_text(&inline_display_text_without_embeds(inlines));
         let links = self.inline_links(inlines, band);
         if text.is_empty() && links.is_empty() {
             return;
         }
         let rect = self.band_rect(band);
-        let chunks = split_page_text(&text);
+        let chunks = ax::split_label(&text);
         let mut iter = chunks.into_iter().take(8);
         if let Some(first) = iter.next()
             && self.take_budget()
@@ -1641,7 +1637,7 @@ impl AxWalker<'_> {
         let body = text.strip_suffix('\n').unwrap_or(text);
         let lang = info.split_whitespace().next();
         let rect = self.band_rect(band);
-        for (idx, chunk) in split_page_text(&clean_page_text(body))
+        for (idx, chunk) in ax::split_label(&ax::clean_text(body))
             .into_iter()
             .take(8)
             .enumerate()
@@ -1691,7 +1687,7 @@ impl AxWalker<'_> {
                 if !self.take_budget() {
                     break;
                 }
-                let text = trim_page_label(&clean_page_text(&inline_display_text(cell)));
+                let text = ax::trim_label(&ax::clean_text(&inline_display_text(cell)));
                 let links = self.inline_links(cell, row_band);
                 let mut node = ax::Node::new(self.key(), ax::Role::Cell, text, row_rect);
                 if !links.is_empty() {
@@ -1718,17 +1714,17 @@ impl AxWalker<'_> {
         for block in blocks {
             match &block.kind {
                 Kind::Paragraph(inlines) | Kind::Heading { text: inlines, .. } => {
-                    let text = clean_page_text(&inline_display_text(inlines));
+                    let text = ax::clean_text(&inline_display_text(inlines));
                     if !text.is_empty() {
                         texts.push(text);
                     }
                     links.extend(self.inline_links(inlines, band));
                 }
-                Kind::Code { text, .. } => texts.push(clean_page_text(text.trim())),
+                Kind::Code { text, .. } => texts.push(ax::clean_text(text.trim())),
                 _ => {}
             }
         }
-        (trim_page_label(&texts.join(" ")), links)
+        (ax::trim_label(&texts.join(" ")), links)
     }
 
     fn inline_links(&mut self, inlines: &[Inline], band: (f64, f64)) -> Vec<ax::Node> {
@@ -1750,7 +1746,7 @@ impl AxWalker<'_> {
                         out.push(ax::Node::new(
                             key,
                             ax::Role::Link,
-                            trim_page_label(&clean_page_text(&format!("#{name}"))),
+                            ax::trim_label(&ax::clean_text(&format!("#{name}"))),
                             rect,
                         ));
                     }
@@ -1765,7 +1761,7 @@ impl AxWalker<'_> {
                         out.push(ax::Node::new(
                             key,
                             ax::Role::Link,
-                            trim_page_label(&clean_page_text(label)),
+                            ax::trim_label(&ax::clean_text(label)),
                             rect,
                         ));
                     }
@@ -1788,7 +1784,7 @@ impl AxWalker<'_> {
                         out.push(ax::Node::new(
                             key,
                             ax::Role::Link,
-                            trim_page_label(&clean_page_text(&label)),
+                            ax::trim_label(&ax::clean_text(&label)),
                             rect,
                         ));
                     }
@@ -1909,49 +1905,6 @@ fn push_inlines(inlines: &[Inline], keep_embeds: bool, out: &mut String) {
             }
         }
     }
-}
-
-fn clean_page_text(text: &str) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if is_hidden(ch) && !matches!(ch, '\n' | '\t') {
-            let _ = write!(out, "<U+{:04X}>", u32::from(ch));
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-fn trim_page_label(text: &str) -> String {
-    if text.len() <= ax::MAX_LABEL_BYTES {
-        return text.to_owned();
-    }
-    let end = text.floor_char_boundary(ax::MAX_LABEL_BYTES);
-    text.get(..end).unwrap_or_default().to_owned()
-}
-
-fn split_page_text(text: &str) -> Vec<String> {
-    let limit = ax::MAX_LABEL_BYTES;
-    if text.len() <= limit {
-        return vec![text.to_owned()];
-    }
-    let mut out = Vec::new();
-    let mut rest = text;
-    while !rest.is_empty() {
-        let end = rest.floor_char_boundary(limit.min(rest.len()));
-        let end = if end == 0 {
-            rest.chars().next().map_or(0, char::len_utf8)
-        } else {
-            end
-        };
-        if let Some(chunk) = rest.get(..end) {
-            out.push(chunk.to_owned());
-        }
-        rest = rest.get(end..).unwrap_or_default();
-    }
-    out
 }
 
 #[cfg(test)]

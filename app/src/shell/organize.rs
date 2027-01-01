@@ -36,10 +36,6 @@ impl Plan {
     }
 }
 
-pub(super) fn is_chosen(chosen: Id) -> bool {
-    chosen == NEW
-}
-
 impl Shell {
     pub(super) fn can_organize(&self) -> bool {
         self.projects.is_linked() && self.can_open() && self.open_vault_path().is_some()
@@ -137,7 +133,7 @@ impl Shell {
         chosen: Id,
         measure: &dyn Measure,
     ) -> Result<()> {
-        if is_chosen(chosen) {
+        if chosen == NEW {
             self.organize(plan);
             return Ok(());
         }

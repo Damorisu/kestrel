@@ -1,8 +1,11 @@
 use crate::agent::{flag, is_on};
-use crate::material::Organizing;
+use crate::material::{MAX_FOLDER, Organizing};
 use crate::project::{is_plain, read_name};
 use crate::terminal::read_command;
-use crate::{Read, Refusal, number, read_number, read_text, read_word, text, word};
+use crate::{
+    Read, Refusal, is_path, number, object, read_flag, read_number, read_text, read_word, text,
+    word,
+};
 use kestrel_json::{Object, Value};
 use std::collections::HashSet;
 
@@ -43,41 +46,6 @@ pub struct Notes {
     pub vault: String,
     pub folder: String,
     pub adds: bool,
-}
-
-impl Notes {
-    pub(crate) fn put(notes: &Option<Self>, members: &mut Object) {
-        if let Some(n) = notes {
-            members.insert(
-                "notes".into(),
-                crate::object([
-                    ("vault", text(&n.vault)),
-                    ("folder", text(&n.folder)),
-                    ("adds", Value::Bool(n.adds)),
-                ]),
-            );
-        }
-    }
-    pub(crate) fn read(value: &Value) -> Read<Option<Self>> {
-        let Some(n) = value.get("notes") else {
-            return Ok(None);
-        };
-        let vault = read_text(n, "vault")?;
-        let folder = read_text(n, "folder")?;
-        if !crate::is_path(vault)
-            || folder.len() > 1023
-            || folder.starts_with('.')
-            || folder.contains('/')
-            || (!folder.is_empty() && !is_plain(folder))
-        {
-            return Err(Refusal::Invalid);
-        }
-        Ok(Some(Self {
-            vault: vault.into(),
-            folder: folder.into(),
-            adds: crate::read_flag(n, "adds")?.ok_or(Refusal::Invalid)?,
-        }))
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +125,41 @@ pub(crate) fn read_manner(value: &Value) -> Read<Manner> {
 pub(crate) fn put_manner(members: &mut Object, manner: Manner) {
     if manner != Manner::Asks {
         members.insert("manner".into(), text(word(&MANNERS, &manner)));
+    }
+}
+
+impl Notes {
+    pub(crate) fn put(notes: &Option<Self>, members: &mut Object) {
+        if let Some(notes) = notes {
+            members.insert(
+                "notes".into(),
+                object([
+                    ("vault", text(&notes.vault)),
+                    ("folder", text(&notes.folder)),
+                    ("adds", Value::Bool(notes.adds)),
+                ]),
+            );
+        }
+    }
+    pub(crate) fn read(value: &Value) -> Read<Option<Self>> {
+        let Some(notes) = value.get("notes") else {
+            return Ok(None);
+        };
+        let vault = read_text(notes, "vault")?;
+        let folder = read_text(notes, "folder")?;
+        if !is_path(vault)
+            || folder.len() > MAX_FOLDER
+            || folder.starts_with('.')
+            || folder.contains('/')
+            || (!folder.is_empty() && !is_plain(folder))
+        {
+            return Err(Refusal::Invalid);
+        }
+        Ok(Some(Self {
+            vault: vault.into(),
+            folder: folder.into(),
+            adds: read_flag(notes, "adds")?.ok_or(Refusal::Invalid)?,
+        }))
     }
 }
 
