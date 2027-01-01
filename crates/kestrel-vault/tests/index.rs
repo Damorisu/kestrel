@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
-use kestrel_base::rng::Rng;
+use kestrel_base::{rng::Rng, speed::is_within};
 use kestrel_vault::{
     Entry, Index, Kind, MAX_INDEXED_NOTE_BYTES, MAX_LISTED_TAGS, Meta, Vault, Watch, local,
 };
@@ -533,7 +533,11 @@ fn hostile_notes_are_read_in_time() {
         let document = kestrel_md::parse(&text).unwrap();
         let clock = Instant::now();
         let meta = Meta::of("가.md", &text, &document);
-        assert!(clock.elapsed() < Duration::from_secs(1), "{:?}", &text[..8]);
+        assert!(is_within(
+            &text[..8],
+            clock.elapsed(),
+            Duration::from_secs(1)
+        ));
         assert!(meta.links.len() <= 10_000);
     }
 }

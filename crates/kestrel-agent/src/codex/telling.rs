@@ -242,7 +242,12 @@ fn many_entries_keep_order() {
     let files = kestrel_json::parse(files.as_bytes()).unwrap();
     let start = std::time::Instant::now();
     let paths = places(&files).unwrap();
-    assert!(start.elapsed().as_secs() < 1);
+    let limit = std::time::Duration::from_secs(1);
+    assert!(kestrel_base::speed::is_within(
+        "50,000 entries",
+        start.elapsed(),
+        limit
+    ));
     assert_eq!(paths.len(), 50_000);
     assert_eq!(paths[0].1, "/1");
     assert_eq!(paths[1].1, "/0");

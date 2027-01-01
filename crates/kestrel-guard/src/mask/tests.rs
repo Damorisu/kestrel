@@ -1,5 +1,7 @@
 use super::*;
 use kestrel_agent::Screen;
+use kestrel_base::speed::is_within;
+use std::time::Duration;
 
 const BODY: [&str; 2] = [
     "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj7VhT2/pZ+kQx9LrN4sYe8WcU",
@@ -1366,7 +1368,9 @@ fn check_speed(piece: &str, line: &str) {
     for end in ["", "'."] {
         mask_command(&[line, end].concat());
     }
-    assert!(since.elapsed().as_secs() < 3, "{piece}");
+    let limit = Duration::from_secs(3);
+    let name = format!("masking {piece:?}");
+    assert!(is_within(&name, since.elapsed(), limit));
 }
 
 #[test]
