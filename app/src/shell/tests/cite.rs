@@ -92,6 +92,7 @@ fn only_links_to_notes_that_exist_are_attached() {
     folder.write("둘.md", &"가".repeat(20_000));
     folder.write("셋.md", &"가".repeat(20_000));
     folder.write("빈 글.md", "\n");
+    folder.write("값들.md", "# 값?\n\n하나\n\n# 값!\n\n둘\n");
     let many: Vec<String> = (0..17).map(|one| format!("[[n{one}]]")).collect();
     for one in 0..17 {
         folder.write(&format!("n{one}.md"), "글\n");
@@ -103,6 +104,7 @@ fn only_links_to_notes_that_exist_are_attached() {
         ("[[하나]] [[둘]] [[셋]] 읽어 줘", "모두 합해 128 KiB"),
         ("[[자료#없음]] 읽어 줘", "없는 제목이라"),
         ("[[빈 글]] 읽어 줘", "글이 없어"),
+        ("[[값들#값]] 읽어 줘", "비슷한 제목이 여럿이라"),
     ] {
         command(&mut tied.shell, NEW_AGENT);
         send(&mut tied.shell, Event::Edit(Edit::SelectAll));

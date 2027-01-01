@@ -53,6 +53,19 @@ fn nothing_written_is_left_out_without_a_word() {
         shown("graph;A\naccDescr { a; b }\naccDescr: 값 {\nB"),
         "A|B"
     );
+    assert_eq!(shown("graph;accDescr{설명};A;accDescr {둘째};B"), "A|B");
+    for text in [
+        "graph;accDescr{첫줄\n둘째}\nA;B",
+        "graph\nA;accDescr{첫줄; C\n둘째; D};B",
+        "graph\naccDescr{하나; 둘};A;accDescr {셋} ;B",
+        "graph\nA\naccDescr {\n하나;\n}; B",
+        "graph;A;accDescr{\"};B",
+        "graph;A;accDescr{하나;둘};accDescr{[};B",
+    ] {
+        assert_eq!(shown(text), "A|B", "{text}");
+    }
+    rejects("graph;A;accDescr{설명 B", 1);
+    rejects("graph;A;accDescr{설명} B", 1);
     for (text, parts) in [
         ("결제 취소 (승인)", "root|결제 취소 (승인)"),
         ("결제 취소(승인)", "root|결제 취소(승인)"),

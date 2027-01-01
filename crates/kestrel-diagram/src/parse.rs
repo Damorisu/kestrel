@@ -147,6 +147,10 @@ struct Parser<'a> {
     expanded: usize,
     bands: usize,
 }
+fn described(s: &str) -> Option<&str> {
+    let text = s.strip_prefix("accDescr")?;
+    text.trim_start().strip_prefix('{')
+}
 pub fn read(text: &str) -> std::result::Result<Diagram, Trouble> {
     if text.len() > MAX_BYTES {
         return Err(Trouble {
@@ -184,15 +188,18 @@ pub fn read(text: &str) -> std::result::Result<Diagram, Trouble> {
             line: Some(line),
             why,
         };
-        let s = raw.trim();
+        let mut s = raw.trim();
         if let Some((end, _)) = skip {
-            if let Some((_, rest)) = s.split_once(end) {
-                if !rest.trim().is_empty() {
-                    return Err(err(Why::Syntax));
-                }
-                skip = None
-            }
-            continue;
+            let Some((_, rest)) = s.split_once(end) else {
+                continue;
+            };
+            s = rest.trim_start();
+            s = match s.strip_prefix(';') {
+                Some(more) => more.trim_start(),
+                None if s.is_empty() => s,
+                None => return Err(err(Why::Syntax)),
+            };
+            skip = None
         }
         if s.is_empty() {
             continue;
@@ -216,15 +223,6 @@ pub fn read(text: &str) -> std::result::Result<Diagram, Trouble> {
             header = true;
             continue;
         }
-        let described = s.strip_prefix("accDescr").map(str::trim_start);
-        if let Some(text) = described.and_then(|text| text.strip_prefix('{')) {
-            match text.split_once('}') {
-                None => skip = Some(("}", line)),
-                Some((_, rest)) if rest.trim().is_empty() => {}
-                Some(_) => return Err(err(Why::Syntax)),
-            }
-            continue;
-        }
         let indent = raw.chars().take_while(|c| c.is_whitespace()).count();
         let separate = if started {
             matches!(p.diagram.kind, Kind::Flowchart | Kind::Sequence)
@@ -236,50 +234,69 @@ pub fn read(text: &str) -> std::result::Result<Diagram, Trouble> {
         } else {
             !s.starts_with("sequenceDiagram")
         };
-        for part in split(s, separate.then_some(';'), joins) {
-            let s = part.trim();
-            if s.is_empty() {
-                continue;
-            }
-            let (key, arg) = words(s);
-            if !started {
-                started = true;
-                p.diagram.kind = match key {
-                    "flowchart" | "graph" => Kind::Flowchart,
-                    "sequenceDiagram" => Kind::Sequence,
-                    "mindmap" => Kind::Mindmap,
-                    "timeline" => Kind::Timeline,
-                    _ => return Err(err(Why::Unsupported)),
-                };
-                if p.diagram.kind == Kind::Timeline {
-                    p.diagram.dir = Dir::Right
-                }
-                if !arg.is_empty() {
-                    if p.diagram.kind != Kind::Flowchart
-                        && !(p.diagram.kind == Kind::Timeline && matches!(arg, "TD" | "LR"))
-                    {
+        let mut left = Some(s);
+        while let Some(s) = left.take() {
+            let mut next = 0;
+            for part in split(s, separate.then_some(';'), joins) {
+                let from = next;
+                next += part.len() + 1;
+                if let Some(text) = described(part.trim_start()) {
+                    let start = from + part.len() - text.len();
+                    let Some((_, rest)) = tail(s, start).split_once('}') else {
+                        skip = Some(("}", line));
+                        break;
+                    };
+                    let rest = rest.trim_start();
+                    left = rest.strip_prefix(';').filter(|_| separate);
+                    if left.is_none() && !rest.is_empty() {
                         return Err(err(Why::Syntax));
                     }
-                    p.diagram.dir = direction(arg).map_err(err)?
+                    break;
                 }
-                continue;
+                let s = part.trim();
+                if s.is_empty() {
+                    continue;
+                }
+                let (key, arg) = words(s);
+                if !started {
+                    started = true;
+                    p.diagram.kind = match key {
+                        "flowchart" | "graph" => Kind::Flowchart,
+                        "sequenceDiagram" => Kind::Sequence,
+                        "mindmap" => Kind::Mindmap,
+                        "timeline" => Kind::Timeline,
+                        _ => return Err(err(Why::Unsupported)),
+                    };
+                    if p.diagram.kind == Kind::Timeline {
+                        p.diagram.dir = Dir::Right
+                    }
+                    if !arg.is_empty() {
+                        if p.diagram.kind != Kind::Flowchart
+                            && !(p.diagram.kind == Kind::Timeline && matches!(arg, "TD" | "LR"))
+                        {
+                            return Err(err(Why::Syntax));
+                        }
+                        p.diagram.dir = direction(arg).map_err(err)?
+                    }
+                    continue;
+                }
+                if matches!(key, "accTitle" | "accDescr")
+                    || p.diagram.kind == Kind::Flowchart
+                        && matches!(key, "style" | "classDef" | "class" | "linkStyle" | "click")
+                    || ["accTitle:", "accDescr:", ":::", "::icon("]
+                        .iter()
+                        .any(|k| s.starts_with(k))
+                {
+                    continue;
+                }
+                match p.diagram.kind {
+                    Kind::Flowchart => p.flow(s, key, arg),
+                    Kind::Sequence => p.sequence(s, key, arg),
+                    Kind::Mindmap => p.mind(s, indent),
+                    Kind::Timeline => p.time(s, key, arg),
+                }
+                .map_err(err)?;
             }
-            if matches!(key, "accTitle" | "accDescr")
-                || p.diagram.kind == Kind::Flowchart
-                    && matches!(key, "style" | "classDef" | "class" | "linkStyle" | "click")
-                || ["accTitle:", "accDescr:", ":::", "::icon("]
-                    .iter()
-                    .any(|k| s.starts_with(k))
-            {
-                continue;
-            }
-            match p.diagram.kind {
-                Kind::Flowchart => p.flow(s, key, arg),
-                Kind::Sequence => p.sequence(s, key, arg),
-                Kind::Mindmap => p.mind(s, indent),
-                Kind::Timeline => p.time(s, key, arg),
-            }
-            .map_err(err)?;
         }
     }
     let open = !p.frames.is_empty() || p.diagram.kind == Kind::Flowchart && !p.stack.is_empty();

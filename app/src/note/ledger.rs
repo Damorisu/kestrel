@@ -16,6 +16,7 @@ pub(crate) struct Item {
     pub(crate) verdict: Verdict,
     pub(crate) evidence: String,
     pub(crate) line: Range<usize>,
+    written: String,
 }
 
 fn escaped(text: &str) -> String {
@@ -50,6 +51,7 @@ fn item(source: &str, line: Range<usize>) -> Option<Item> {
         standard: next(),
         verdict: Verdict::named(&next()).unwrap_or(Verdict::Unverified),
         evidence: next(),
+        written: source.get(line.clone())?.to_owned(),
         line,
     })
 }

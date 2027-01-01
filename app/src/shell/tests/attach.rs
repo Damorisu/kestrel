@@ -232,6 +232,28 @@ fn writing_goes_on_while_files_are_copied() {
 }
 
 #[test]
+fn what_is_selected_when_the_copy_ends_stays() {
+    let folder = Folder::with_notes();
+    let mut shell = writing(&folder);
+    rewrite(&mut shell, "하나 둘", &Fixed);
+    let (tell, told) = std::sync::mpsc::channel();
+    let note = shell.note().unwrap().id;
+    shell.copying = Some(Copying {
+        note,
+        files: vec![PathBuf::from("a.pdf")],
+        done: 0,
+        links: Vec::new(),
+        failed: None,
+        told,
+    });
+    send(&mut shell, Event::Edit(Edit::SelectAll));
+    tell.send(Ok("첨부/a.pdf".to_owned())).unwrap();
+    drop(tell);
+    copied(&mut shell);
+    assert_eq!(text(&shell), "하나 둘[[첨부/a.pdf]]");
+}
+
+#[test]
 fn files_for_a_closed_note_or_another_vault_are_linked_nowhere() {
     let folder = Folder::with_notes();
     let mut shell = meeting(&folder);
@@ -255,11 +277,18 @@ fn files_for_a_closed_note_or_another_vault_are_linked_nowhere() {
     press_text(&mut shell, Area::Tree, "첫 모임");
     let before = text(&shell).to_owned();
     start(&mut shell);
+    command(&mut shell, CLOSE_TAB);
+    press_text(&mut shell, Area::Tree, "첫 모임");
+    copied(&mut shell);
+    assert_eq!(text(&shell), format!("{before}\n[[첨부/a.pdf]]\n"));
+    assert!(shell.save_now().is_ok());
+    let before = text(&shell).to_owned();
+    start(&mut shell);
     let other = Folder::with_notes();
     shell.open_vault(&other.0).unwrap();
     assert!(shell.copying.is_none());
     assert_eq!(folder.read(NOTE), before);
-    assert_eq!(other.read(NOTE), before);
+    assert!(!other.read(NOTE).contains("첨부"));
 }
 
 #[test]

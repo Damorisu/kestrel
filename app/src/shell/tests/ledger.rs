@@ -5,7 +5,7 @@ use super::projects::{Tied, project};
 use super::*;
 use crate::link::Happening;
 use crate::note::ledger::read;
-use crate::shell::commands::{JUDGE, READ_OR_EDIT};
+use crate::shell::commands::{CLOSE_TAB, JUDGE, READ_OR_EDIT};
 use kestrel_base::id::Id as Key;
 use kestrel_proto::{Call, Judged, Ledger, Overview, Project, Proposal, Refusal, Reply, Verdict};
 use kestrel_ui::Motion;
@@ -154,6 +154,18 @@ fn a_table_that_changed_outside_is_not_settled() {
     assert!(told(&tied).1.contains("표가 바뀌어"), "{:?}", told(&tied));
     assert_eq!(folder.read("원장.md"), other);
     assert_eq!(asked(&tied), []);
+    folder.write("원장.md", &other.replace("| FAIL |", "| TODO |"));
+    command(&mut tied.shell, CLOSE_TAB);
+    press_text(&mut tied.shell, Area::Tree, "원장");
+    judge(&mut tied);
+    let waits = other.replace("| FAIL |", "| WAIT |");
+    folder.write("원장.md", &waits);
+    enter(&mut tied, true);
+    assert!(told(&tied).1.contains("표가 바뀌어"), "{:?}", told(&tied));
+    assert_eq!(folder.read("원장.md"), waits);
+    folder.write("원장.md", &other);
+    command(&mut tied.shell, CLOSE_TAB);
+    press_text(&mut tied.shell, Area::Tree, "원장");
     command(&mut tied.shell, READ_OR_EDIT);
     let to = Motion::TextEnd;
     send(

@@ -182,11 +182,10 @@ impl Shell {
         let note = note.ok_or(Error::Missing)?;
         let links = links.join("\n");
         if !note.reading {
-            let chosen = note.editor.selection();
-            let end = chosen.start + links.len();
-            note.show(chosen.end)?;
-            note.rewrite(chosen, &links)?;
-            return Ok(note.show(end)?);
+            let at = note.editor.selection().end;
+            note.show(at)?;
+            note.rewrite(at..at, &links)?;
+            return Ok(note.show(at + links.len())?);
         }
         let old = note.editor.text();
         let gap = match old {

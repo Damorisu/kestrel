@@ -6,7 +6,7 @@ use kestrel_base::cron::Cron;
 use kestrel_guard::mask_text;
 use kestrel_json::rpc;
 use kestrel_proto::{
-    Cadence, Call, MAX_LIFETIME, MAX_SCHEDULES, Refusal, Reply, Schedule,
+    Cadence, Call, MAX_LIFETIME, MAX_SCHEDULES, Material, Refusal, Reply, Schedule,
     ScheduleState::{Active, Ended, Paused},
     Target, clean_name, decode_schedules, encode_schedules,
 };
@@ -183,12 +183,16 @@ fn blocked(
     agents: &Agents,
 ) -> Result<Option<&'static str>, Refusal> {
     match target {
-        Target::Space { space, .. } => Ok(store
-            .space(*space)
-            .ok_or(Refusal::Missing)?
-            .0
-            .archived
-            .then_some("보관한 작업 공간입니다")),
+        Target::Space { space, setup } => {
+            let (space, _) = store.space(*space).ok_or(Refusal::Missing)?;
+            let from = setup.organizing.as_ref().map(|one| &one.from);
+            let gone = matches!(from, Some(Material::Agent(id)) if agents.agent(*id).is_err());
+            Ok(if space.archived {
+                Some("보관한 작업 공간입니다")
+            } else {
+                gone.then_some("정리할 대화를 지웠습니다")
+            })
+        }
         Target::Agent { agent } => {
             let a = agents.agent(*agent)?;
             Ok(if a.archived {
@@ -377,11 +381,11 @@ impl Daemon {
                     };
                     if setup.organizing.is_some() {
                         let asker = (TIMER, rpc::Id::Str(s.id.to_string()));
-                        let begun = self.agents.gather(asker, order, folder, at)?;
-                        return Ok(match begun {
-                            Some(Reply::Added(id)) => Fired::Agent(id),
-                            _ => Fired::Later,
-                        });
+                        return match self.agents.gather(asker, order, folder, at) {
+                            Ok(Some(Reply::Added(id))) => Ok(Fired::Agent(id)),
+                            Ok(_) | Err(Refusal::Missing) => Ok(Fired::Later),
+                            Err(error) => Err(error),
+                        };
                     }
                     let id = self.agents.run(order, folder, at)?;
                     ready = true;

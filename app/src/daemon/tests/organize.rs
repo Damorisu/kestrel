@@ -159,3 +159,52 @@ fn an_organizer_sits_in_an_empty_folder_and_saves_only_the_forms_asked_for() {
     drop(wire);
     daemon.stop();
 }
+
+#[test]
+fn a_turn_too_long_to_hand_over_loses_only_its_beginning() {
+    let desk = Desk::new();
+    let vault = desk.place.folder("볼트");
+    let daemon = desk.place.start();
+    let mut wire = desk.place.join(Mode::Window);
+    let talked = desk.run(&mut wire, "버텨");
+    rests(&mut wire, talked, Condition::Working);
+    for part in 0..3 {
+        let text = format!("처음{part} {} 마지막{part}", "가".repeat(9_000));
+        let line = format!(
+            r#"{{"type":"assistant","message":{{"id":"m-{part}","content":[{{"type":"text","text":"{text}"}}]}}}}"#
+        );
+        daemon.message(talked, &line);
+    }
+    wire.ask(Call::Halt { id: talked }).unwrap();
+    rests(&mut wire, talked, Condition::Stopped);
+    let setup = Setup {
+        notes: Some(Notes {
+            vault,
+            folder: String::new(),
+            adds: false,
+        }),
+        manner: Manner::Reads,
+        organizing: Some(Organizing {
+            from: Material::Agent(talked),
+            forms: Vec::new(),
+        }),
+        ..Setup::usual(Provider::Claude)
+    };
+    let space = desk.space(&mut wire);
+    let call = Call::Run {
+        space,
+        setup,
+        text: "정리해 말해".into(),
+        attached: Vec::new(),
+    };
+    let Ok(Reply::Added(id)) = wire.ask(call) else {
+        panic!()
+    };
+    rests(&mut wire, id, Condition::Resting);
+    let heard = desk.read("heard");
+    let heard = heard.split("정리해 말해").nth(1).unwrap();
+    assert!(heard.contains("(앞을 줄임)") && heard.contains("마지막2"));
+    assert!(!heard.contains("처음0"));
+    drop(wire);
+    daemon.stop();
+}

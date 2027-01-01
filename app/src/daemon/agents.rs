@@ -56,6 +56,7 @@ const MAX_OUTSIDE: usize = 8;
 const MAX_TAIL: u64 = 2 << 20;
 const MAX_NEWS: usize = 1 << 20;
 const MAX_TITLE: usize = 60;
+const CUT: &str = "(앞을 줄임)\n\n";
 const GREETING: u64 = if cfg!(test) { 1_500 } else { 30_000 };
 const LINGER: u64 = if cfg!(test) { 1_000 } else { 60_000 };
 const LEAVING: u64 = if cfg!(test) { 500 } else { 5_000 };
@@ -1122,6 +1123,10 @@ impl Agents {
             .rev()
         {
             let section = section.trim_start();
+            if text.is_empty() && section.len() > MAX_EXCERPT {
+                let start = section.ceil_char_boundary(section.len() - MAX_EXCERPT / 2);
+                text = format!("{CUT}{}", section.get(start..).unwrap_or_default());
+            }
             if text.len() + section.len() > MAX_EXCERPT {
                 break;
             }

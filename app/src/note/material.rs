@@ -37,7 +37,7 @@ impl Notes {
         let whole = mask_text(&self.store.read(&path).ok()?);
         let part = match place {
             "" => 0..whole.len(),
-            place => Study::of(&path, &whole).ok()?.part(place)?,
+            place => Study::of(&path, &whole).ok()?.sure_part(place).ok()?,
         };
         let part = whole.get(part.start..part.end.min(whole.len()))?;
         let title = match place {
