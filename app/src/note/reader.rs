@@ -1,8 +1,8 @@
-use crate::page::{Hit, Item, Page, draw};
+use crate::page::{Hit, Item, Page, PageView, access_page, draw};
 use kestrel_md::Document;
 use kestrel_ui::{
-    Builder, Command, Event, Face, Font, Measure, Metrics, Point, PointerButton, PointerKind, Rect,
-    Result, Scroll, Size, Theme,
+    Builder, Command, Event, Face, Font, Id, Measure, Metrics, Point, PointerButton, PointerKind,
+    Rect, Result, Scroll, Size, Theme, ax,
 };
 
 const SIDE: f64 = 32.0;
@@ -198,6 +198,46 @@ impl Reader {
         draw(&self.items, origin, view, theme, measure, out)?;
         self.scroll.paint(area, theme, out)?;
         out.push(Command::PopClip)
+    }
+
+    pub(super) fn access(
+        &self,
+        document: &Document,
+        source: &str,
+        area: Rect,
+        area_id: Id,
+    ) -> Result<Vec<ax::Node>> {
+        let origin = self.origin(area)?;
+        let view = PageView {
+            document,
+            source,
+            area,
+            area_id,
+            origin,
+            items: &self.items,
+            hits: &self.hits,
+            picks: &self.picks,
+            tops: &self.tops,
+            figures: &self.figures,
+            raw: &self.raw,
+            height: self.height,
+            width: self.width,
+        };
+        access_page(&view)
+    }
+
+    pub(super) fn pick_at(&self, index: usize) -> Option<Pick> {
+        self.picks.get(index).cloned()
+    }
+
+    pub(super) fn reveal_pick(&mut self, index: usize, area: Rect) -> Result<bool> {
+        self.fit(area)?;
+        let Some(hit) = self.hits.iter().find(|hit| hit.pick == index) else {
+            return Ok(false);
+        };
+        self.scroll
+            .reveal(Rect::new(0.0, TOP + hit.area.y(), 0.0, hit.area.h())?)?;
+        Ok(true)
     }
 }
 

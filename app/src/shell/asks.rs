@@ -30,14 +30,14 @@ struct Sheet {
 }
 
 pub(super) struct Card {
-    agent: Key,
-    ask: Ask,
+    pub(super) agent: Key,
+    pub(super) ask: Ask,
     sheet: RefCell<Sheet>,
-    allow: Button,
-    refuse: Button,
+    pub(super) allow: Button,
+    pub(super) refuse: Button,
 }
 
-const fn doing(deed: Deed) -> &'static str {
+pub(super) const fn doing(deed: Deed) -> &'static str {
     match deed {
         Deed::Run => "명령 실행",
         Deed::Write => "파일 변경",
@@ -49,7 +49,7 @@ const fn doing(deed: Deed) -> &'static str {
 }
 
 impl Card {
-    fn is_append(&self) -> bool {
+    pub(super) fn is_append(&self) -> bool {
         self.ask.deed == Deed::Write && self.ask.what == "노트에 덧붙이기"
     }
 
@@ -100,7 +100,7 @@ impl Card {
         Ok(())
     }
 
-    fn fit(&self, area: Rect) -> Result<()> {
+    pub(super) fn fit(&self, area: Rect) -> Result<()> {
         let mut sheet = self.sheet.borrow_mut();
         let content = Size::new(0.0, sheet.height)?;
         sheet.scroll.resize(content, area.size())?;
@@ -110,6 +110,15 @@ impl Card {
             sheet.seen |= below >= sheet.height - 1.0;
         }
         Ok(())
+    }
+
+    pub(super) fn warning(&self) -> Option<&'static str> {
+        let sheet = self.sheet.borrow();
+        match () {
+            () if self.ask.cut => Some("모두 보여 줄 수 없어 허용할 수 없습니다"),
+            () if !sheet.seen => Some("끝까지 내려 읽어야 허용됩니다"),
+            () => None,
+        }
     }
 
     pub(super) fn event(&mut self, event: &Event) -> Result<()> {
@@ -226,11 +235,7 @@ impl Shell {
         sheet.scroll.paint(place, &p.theme, &mut p.out)?;
         p.out.push(Command::PopClip)?;
         p.widget(&card.refuse, regions.get(Area::Refuse))?;
-        let told = match () {
-            () if card.ask.cut => Some("모두 보여 줄 수 없어 허용할 수 없습니다"),
-            () if !sheet.seen => Some("끝까지 내려 읽어야 허용됩니다"),
-            () => None,
-        };
+        let told = card.warning();
         let (allow, dim) = (regions.get(Area::Allow), told.is_some());
         card.allow
             .draw(allow, dim, &p.theme, p.measure, &mut p.out)?;

@@ -157,6 +157,14 @@ impl Button {
         self.label = label;
     }
 
+    pub fn label(&self) -> &str {
+        self.label.text()
+    }
+
+    pub const fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub fn draw(
         &self,
         area: Rect,

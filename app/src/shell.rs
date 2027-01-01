@@ -1,3 +1,4 @@
+mod access;
 mod agents;
 mod asks;
 mod choice;
@@ -572,7 +573,7 @@ impl Shell {
         Ok(())
     }
 
-    fn act(
+    fn apply(
         &mut self,
         area: Area,
         action: Action,
@@ -795,7 +796,7 @@ impl Client for Shell {
                 Action::Activate(id) if area == Area::Tree && !once => Some(id),
                 _ => None,
             };
-            self.act(area, action, &regions, measure)?;
+            self.apply(area, action, &regions, measure)?;
             if let Some(id) = opened {
                 self.show_terminal(id);
             }

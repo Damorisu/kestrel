@@ -91,6 +91,60 @@ impl Area {
     pub(super) const fn id(self) -> Id {
         Id(self as u64)
     }
+
+    pub(super) const fn from_id(id: Id) -> Option<Self> {
+        Some(match id.0 {
+            1001 => Self::Window,
+            1002 => Self::Toolbar,
+            1003 => Self::ToolbarRow,
+            1004 => Self::ToolbarLeft,
+            1005 => Self::ToolbarRight,
+            1006 => Self::ToolbarSpace,
+            1007 => Self::SidebarButton,
+            1008 => Self::Title,
+            1009 => Self::PaletteButton,
+            1010 => Self::ContextButton,
+            1011 => Self::Middle,
+            1012 => Self::Sidebar,
+            1013 => Self::SidebarRows,
+            1014 => Self::Tree,
+            1015 => Self::AgentButton,
+            1016 => Self::TerminalButton,
+            1017 => Self::SidebarBar,
+            1018 => Self::Body,
+            1019 => Self::Tabs,
+            1020 => Self::Page,
+            1021 => Self::OpenButton,
+            1022 => Self::SearchField,
+            1023 => Self::Found,
+            1024 => Self::Feed,
+            1025 => Self::Cited,
+            1026 => Self::Composer,
+            1027 => Self::Choice,
+            1028 => Self::Manner,
+            1029 => Self::Scope,
+            1030 => Self::Cap,
+            1031 => Self::Foot,
+            1032 => Self::Halt,
+            1033 => Self::Send,
+            1034 => Self::ContextBar,
+            1035 => Self::Context,
+            1036 => Self::Ask,
+            1037 => Self::AskText,
+            1038 => Self::Allow,
+            1039 => Self::Refuse,
+            1040 => Self::Rest,
+            1041 => Self::Summary,
+            1042 => Self::RecordsPane,
+            1043 => Self::Records,
+            1044 => Self::Status,
+            1045 => Self::Scrim,
+            1046 => Self::Palette,
+            1047 => Self::Field,
+            1048 => Self::Results,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

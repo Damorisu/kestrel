@@ -3,8 +3,8 @@ use kestrel_diagram::{Kind as DiagramKind, Picture, Trouble};
 use kestrel_md::{Align, Block, Document, Inline, Kind, Part, Property, Span as Mark};
 use kestrel_md::{Task, parse, plain};
 use kestrel_ui::{
-    Builder, Command, Face, Font, Measure, PieceKind, Point, Rect, Result, Rgba, Role, Span, Theme,
-    Widths, WrappedRow, baseline, mark_label, wrap,
+    Builder, Command, Face, Font, Id, Measure, PieceKind, Point, Rect, Result, Rgba, Role, Span,
+    Theme, Widths, WrappedRow, ax, baseline, is_hidden, mark_label, wrap,
 };
 use kestrel_vault::tags_of;
 use std::{
@@ -1218,6 +1218,740 @@ fn share(sizes: &mut [f64], room: f64) {
             *size = fair;
         }
     }
+}
+
+pub(crate) const PAGE_PICK_TAG: u64 = 1 << 60;
+
+pub(crate) struct PageView<'a> {
+    pub(crate) document: &'a Document,
+    pub(crate) source: &'a str,
+    pub(crate) area: Rect,
+    pub(crate) area_id: Id,
+    pub(crate) origin: Point,
+    pub(crate) items: &'a [Item],
+    pub(crate) hits: &'a [Hit],
+    pub(crate) picks: &'a [Pick],
+    pub(crate) tops: &'a [(usize, f64)],
+    pub(crate) figures: &'a HashMap<usize, Figure>,
+    pub(crate) raw: &'a HashSet<usize>,
+    pub(crate) height: f64,
+    pub(crate) width: f64,
+}
+
+pub(crate) fn access_page(view: &PageView<'_>) -> Result<Vec<ax::Node>> {
+    const BUFFER: usize = 32;
+    const MAX_PAGE_NODES: usize = 512;
+    let mut walker = AxWalker {
+        view,
+        used_picks: HashSet::new(),
+        next_item: 1,
+        budget: MAX_PAGE_NODES,
+        mermaid_count: 0,
+    };
+    let blocks = &view.document.blocks;
+    let total = blocks.len();
+    let view_top = view.area.y() - view.origin.y();
+    let view_bottom = view_top + view.area.h();
+    let mut bands = Vec::with_capacity(total);
+    for (idx, block) in blocks.iter().enumerate() {
+        let top = walker.y_of(block.source.start);
+        let bottom = blocks
+            .get(idx + 1)
+            .map_or(view.height, |next| walker.y_of(next.source.start));
+        bands.push((top, bottom.max(top + BODY_LINE)));
+    }
+    let mut vis_start = None;
+    let mut vis_end = 0usize;
+    for (idx, &(top, bottom)) in bands.iter().enumerate() {
+        if bottom >= view_top && top <= view_bottom {
+            vis_start.get_or_insert(idx);
+            vis_end = idx + 1;
+        }
+    }
+    let (vis_start, vis_end) = match vis_start {
+        Some(start) => (start, vis_end),
+        None => (0, total.min(1)),
+    };
+    let start = vis_start.saturating_sub(BUFFER);
+    let end = (vis_end + BUFFER).min(total);
+    for block in blocks.iter().take(start) {
+        walker.mermaid_count += count_mermaids(block);
+    }
+    let mut out = Vec::new();
+    let properties = view.document.properties(view.source);
+    if start == 0 && !properties.is_empty() {
+        let front_end = bands.first().map_or(view.height, |&(top, _)| top);
+        if let Some(node) = walker.front_group(&properties, (0.0, front_end)) {
+            out.push(node);
+        }
+    }
+    for idx in start..end {
+        if walker.budget == 0 {
+            break;
+        }
+        let Some((block, &band)) = blocks.get(idx).zip(bands.get(idx)) else {
+            continue;
+        };
+        let before = out.len();
+        walker.emit_block(block, band, &mut out);
+        if let Some(first) = out.get_mut(before) {
+            first.state.place = Some((idx + 1, total));
+        }
+    }
+    Ok(out)
+}
+
+struct AxWalker<'a> {
+    view: &'a PageView<'a>,
+    used_picks: HashSet<usize>,
+    next_item: u64,
+    budget: usize,
+    mermaid_count: usize,
+}
+
+impl AxWalker<'_> {
+    fn key(&mut self) -> ax::Key {
+        let item = self.next_item;
+        self.next_item += 1;
+        ax::Key::new(self.view.area_id, item)
+    }
+
+    fn take_budget(&mut self) -> bool {
+        if self.budget == 0 {
+            return false;
+        }
+        self.budget -= 1;
+        true
+    }
+
+    fn y_of(&self, source_start: usize) -> f64 {
+        if let Some(&(_, y)) = self.view.tops.iter().find(|&&(s, _)| s == source_start) {
+            return y;
+        }
+        self.view
+            .tops
+            .iter()
+            .rev()
+            .find(|&&(s, _)| s <= source_start)
+            .map_or(0.0, |&(_, y)| y)
+    }
+
+    fn to_window(&self, content: Rect) -> Rect {
+        Rect::new(
+            content.x() + self.view.origin.x(),
+            content.y() + self.view.origin.y(),
+            content.w(),
+            content.h(),
+        )
+        .ok()
+        .and_then(|rect| rect.intersect(self.view.area))
+        .unwrap_or(Rect::ZERO)
+    }
+
+    fn band_rect(&self, (top, bottom): (f64, f64)) -> Rect {
+        let h = (bottom - top).max(1.0);
+        Rect::new(0.0, top, self.view.width.max(1.0), h)
+            .ok()
+            .map_or(Rect::ZERO, |rect| self.to_window(rect))
+    }
+
+    fn pick_content_rect(&self, pick_idx: usize) -> Option<Rect> {
+        let mut combined: Option<Rect> = None;
+        for hit in self.view.hits.iter().filter(|hit| hit.pick == pick_idx) {
+            combined = Some(match combined {
+                Some(rect) => rect.union(hit.area),
+                None => hit.area,
+            });
+        }
+        combined
+    }
+
+    fn take_pick(&mut self, want: &Pick, band: (f64, f64)) -> Option<(ax::Key, Rect)> {
+        let in_band = self.view.picks.iter().enumerate().find(|(idx, pick)| {
+            *pick == want
+                && !self.used_picks.contains(idx)
+                && self
+                    .pick_content_rect(*idx)
+                    .is_some_and(|r| r.bottom() >= band.0 - 4.0 && r.y() <= band.1 + 4.0)
+        });
+        let found = in_band.or_else(|| {
+            self.view
+                .picks
+                .iter()
+                .enumerate()
+                .find(|(idx, pick)| *pick == want && !self.used_picks.contains(idx))
+        });
+        let (idx, _) = found?;
+        self.used_picks.insert(idx);
+        let rect = self
+            .pick_content_rect(idx)
+            .map_or(Rect::ZERO, |r| self.to_window(r));
+        Some((
+            ax::Key::new(self.view.area_id, PAGE_PICK_TAG | idx as u64),
+            rect,
+        ))
+    }
+
+    fn front_group(&mut self, properties: &[Property], band: (f64, f64)) -> Option<ax::Node> {
+        if !self.take_budget() {
+            return None;
+        }
+        let mut children = Vec::new();
+        for prop in properties {
+            if !self.take_budget() {
+                break;
+            }
+            let inlines = value(prop);
+            let links = self.inline_links(&inlines, band);
+            let text = clean_page_text(&inline_display_text(&inlines));
+            let y = self.y_of(prop.source.start);
+            let rect = self.band_rect((y, y + SMALL_LINE));
+            let mut node = ax::Node::new(
+                self.key(),
+                ax::Role::Text,
+                trim_page_label(&prop.name),
+                rect,
+            );
+            if !text.is_empty() {
+                node = node.value(text);
+            }
+            if !links.is_empty() {
+                node = node.children(links);
+            }
+            children.push(node);
+        }
+        Some(
+            ax::Node::new(self.key(), ax::Role::Group, "속성", self.band_rect(band))
+                .children(children),
+        )
+    }
+
+    fn emit_block(&mut self, block: &Block, band: (f64, f64), out: &mut Vec<ax::Node>) {
+        if self.budget == 0 {
+            return;
+        }
+        match &block.kind {
+            Kind::Heading { level, text } => {
+                if !self.take_budget() {
+                    return;
+                }
+                let label = trim_page_label(&clean_page_text(&inline_display_text(text)));
+                let links = self.inline_links(text, band);
+                let role = ax::Role::Heading((*level).clamp(1, 6));
+                let mut node = ax::Node::new(self.key(), role, label, self.band_rect(band));
+                if !links.is_empty() {
+                    node = node.children(links);
+                }
+                out.push(node);
+            }
+            Kind::Paragraph(inlines) => {
+                self.emit_paragraph(inlines, band, out);
+            }
+            Kind::Code { info, text } => {
+                self.emit_code(info, text, band, out);
+            }
+            Kind::Quote(blocks) => {
+                for inner in blocks {
+                    let y = self.y_of(inner.source.start);
+                    self.emit_block(inner, (y, band.1), out);
+                }
+            }
+            Kind::Callout {
+                name, title, body, ..
+            } => {
+                if self.take_budget() {
+                    let heading = if title.is_empty() {
+                        let mut letters = name.chars();
+                        let first = letters.next().map(|c| c.to_uppercase().to_string());
+                        first.unwrap_or_default() + letters.as_str()
+                    } else {
+                        inline_display_text(title)
+                    };
+                    let links = self.inline_links(title, band);
+                    let mut node = ax::Node::new(
+                        self.key(),
+                        ax::Role::Text,
+                        trim_page_label(&clean_page_text(&heading)),
+                        self.band_rect((band.0, (band.0 + BODY_LINE).min(band.1))),
+                    );
+                    if !links.is_empty() {
+                        node = node.children(links);
+                    }
+                    out.push(node);
+                }
+                for inner in body {
+                    let y = self.y_of(inner.source.start);
+                    self.emit_block(inner, (y, band.1), out);
+                }
+            }
+            Kind::List { start, items, .. } => {
+                let mut number = *start;
+                for item in items {
+                    if self.budget == 0 {
+                        break;
+                    }
+                    let y = item
+                        .blocks
+                        .first()
+                        .map_or(band.0, |b| self.y_of(b.source.start));
+                    let item_band = (y, band.1);
+                    if let Some(task) = item.task {
+                        if !self.take_budget() {
+                            break;
+                        }
+                        let (key, rect) = self
+                            .take_pick(&Pick::Task(task.at), item_band)
+                            .unwrap_or_else(|| (self.key(), self.band_rect(item_band)));
+                        let (text, links) = self.task_text_and_links(&item.blocks, item_band);
+                        let mut node = ax::Node::new(key, ax::Role::Check, text, rect)
+                            .checked(Some(task.done));
+                        if !links.is_empty() {
+                            node = node.children(links);
+                        }
+                        out.push(node);
+                    } else {
+                        let prefix = number.map(|n| format!("{n}. "));
+                        for (i, inner) in item.blocks.iter().enumerate() {
+                            let before = out.len();
+                            let iy = self.y_of(inner.source.start);
+                            self.emit_block(inner, (iy, band.1), out);
+                            if i == 0
+                                && let (Some(prefix), Some(first)) = (&prefix, out.get_mut(before))
+                            {
+                                first.label = trim_page_label(&format!("{prefix}{}", first.label));
+                            }
+                        }
+                    }
+                    number = number.map(|n| n.saturating_add(1));
+                }
+            }
+            Kind::Table { head, rows, .. } => {
+                self.emit_table(head, rows, band, out);
+            }
+            Kind::Rule => {}
+        }
+    }
+
+    fn emit_paragraph(&mut self, inlines: &[Inline], band: (f64, f64), out: &mut Vec<ax::Node>) {
+        let mut images = Vec::new();
+        collect_embeds(inlines, &mut images);
+        for name in images {
+            if !self.take_budget() {
+                return;
+            }
+            let rect = self
+                .view
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Image {
+                        area, name: shown, ..
+                    } if shown == &name
+                        && area.bottom() >= band.0 - 4.0
+                        && area.y() <= band.1 + 4.0 =>
+                    {
+                        Some(self.to_window(*area))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| self.band_rect(band));
+            out.push(ax::Node::new(
+                self.key(),
+                ax::Role::Image,
+                trim_page_label(&clean_page_text(&name)),
+                rect,
+            ));
+        }
+        let text = clean_page_text(&inline_display_text_without_embeds(inlines));
+        let links = self.inline_links(inlines, band);
+        if text.is_empty() && links.is_empty() {
+            return;
+        }
+        let rect = self.band_rect(band);
+        let chunks = split_page_text(&text);
+        let mut iter = chunks.into_iter().take(8);
+        if let Some(first) = iter.next()
+            && self.take_budget()
+        {
+            let mut node = ax::Node::new(self.key(), ax::Role::Text, first, rect);
+            if !links.is_empty() {
+                node = node.children(links);
+            }
+            out.push(node);
+        }
+        for chunk in iter {
+            if !self.take_budget() {
+                break;
+            }
+            out.push(ax::Node::new(self.key(), ax::Role::Text, chunk, rect));
+        }
+    }
+
+    fn emit_code(&mut self, info: &str, text: &str, band: (f64, f64), out: &mut Vec<ax::Node>) {
+        let is_mermaid = info
+            .split_whitespace()
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("mermaid"));
+        if is_mermaid {
+            self.mermaid_count += 1;
+            let n = self.mermaid_count;
+            if let Some(figure) = self.view.figures.get(&n) {
+                let raw = self.view.raw.contains(&n);
+                let toggle_label = if raw { "그림" } else { "원문" };
+                if self.take_budget()
+                    && let Some((key, rect)) = self.take_pick(&Pick::Toggle(n), band)
+                {
+                    out.push(ax::Node::new(key, ax::Role::Button, toggle_label, rect));
+                }
+                if !raw {
+                    for (label, format) in [("PNG", Format::Png), ("SVG", Format::Svg)] {
+                        if self.take_budget()
+                            && let Some((key, rect)) =
+                                self.take_pick(&Pick::Export(n, format), band)
+                        {
+                            out.push(ax::Node::new(key, ax::Role::Button, label, rect));
+                        }
+                    }
+                    if self.take_budget() {
+                        let rect = self
+                            .view
+                            .items
+                            .iter()
+                            .find_map(|item| match item {
+                                Item::Figure { area, .. }
+                                    if area.bottom() >= band.0 - 4.0
+                                        && area.y() <= band.1 + 4.0 =>
+                                {
+                                    Some(self.to_window(*area))
+                                }
+                                _ => None,
+                            })
+                            .unwrap_or_else(|| self.band_rect(band));
+                        out.push(ax::Node::new(
+                            self.key(),
+                            ax::Role::Image,
+                            format!("{} 그림", figure.kind),
+                            rect,
+                        ));
+                    }
+                    return;
+                }
+            }
+        }
+        let body = text.strip_suffix('\n').unwrap_or(text);
+        let lang = info.split_whitespace().next();
+        let rect = self.band_rect(band);
+        for (idx, chunk) in split_page_text(&clean_page_text(body))
+            .into_iter()
+            .take(8)
+            .enumerate()
+        {
+            if !self.take_budget() {
+                break;
+            }
+            let mut node = ax::Node::new(self.key(), ax::Role::Text, chunk, rect);
+            if idx == 0
+                && let Some(lang) = lang
+            {
+                node = node.value(lang);
+            }
+            out.push(node);
+        }
+    }
+
+    fn emit_table(
+        &mut self,
+        head: &[Vec<Inline>],
+        rows: &[Vec<Vec<Inline>>],
+        band: (f64, f64),
+        out: &mut Vec<ax::Node>,
+    ) {
+        if !self.take_budget() {
+            return;
+        }
+        let total = rows.len() + 1;
+        let table_rect = self.band_rect(band);
+        let mut table_rows = Vec::new();
+        for (row_idx, row) in std::iter::once(head)
+            .chain(rows.iter().map(Vec::as_slice))
+            .enumerate()
+        {
+            if !self.take_budget() {
+                break;
+            }
+            let row_y = row
+                .iter()
+                .flatten()
+                .next()
+                .map_or(band.0, |inl| self.y_of(inl.source.start));
+            let row_band = (row_y, (row_y + SMALL_LINE + CELL_Y * 2.0).min(band.1));
+            let row_rect = self.band_rect(row_band);
+            let mut cells = Vec::new();
+            for cell in row {
+                if !self.take_budget() {
+                    break;
+                }
+                let text = trim_page_label(&clean_page_text(&inline_display_text(cell)));
+                let links = self.inline_links(cell, row_band);
+                let mut node = ax::Node::new(self.key(), ax::Role::Cell, text, row_rect);
+                if !links.is_empty() {
+                    node = node.children(links);
+                }
+                cells.push(node);
+            }
+            table_rows.push(
+                ax::Node::new(self.key(), ax::Role::Row, "", row_rect)
+                    .place(Some((row_idx + 1, total)))
+                    .children(cells),
+            );
+        }
+        out.push(ax::Node::new(self.key(), ax::Role::Table, "표", table_rect).children(table_rows));
+    }
+
+    fn task_text_and_links(
+        &mut self,
+        blocks: &[Block],
+        band: (f64, f64),
+    ) -> (String, Vec<ax::Node>) {
+        let mut texts = Vec::new();
+        let mut links = Vec::new();
+        for block in blocks {
+            match &block.kind {
+                Kind::Paragraph(inlines) | Kind::Heading { text: inlines, .. } => {
+                    let text = clean_page_text(&inline_display_text(inlines));
+                    if !text.is_empty() {
+                        texts.push(text);
+                    }
+                    links.extend(self.inline_links(inlines, band));
+                }
+                Kind::Code { text, .. } => texts.push(clean_page_text(text.trim())),
+                _ => {}
+            }
+        }
+        (trim_page_label(&texts.join(" ")), links)
+    }
+
+    fn inline_links(&mut self, inlines: &[Inline], band: (f64, f64)) -> Vec<ax::Node> {
+        let mut out = Vec::new();
+        self.collect_links(inlines, band, &mut out);
+        out
+    }
+
+    fn collect_links(&mut self, inlines: &[Inline], band: (f64, f64), out: &mut Vec<ax::Node>) {
+        for inline in inlines {
+            if self.budget == 0 {
+                return;
+            }
+            match &inline.span {
+                Mark::Tag(name) => {
+                    if self.take_budget()
+                        && let Some((key, rect)) = self.take_pick(&Pick::Tag(name.clone()), band)
+                    {
+                        out.push(ax::Node::new(
+                            key,
+                            ax::Role::Link,
+                            trim_page_label(&clean_page_text(&format!("#{name}"))),
+                            rect,
+                        ));
+                    }
+                }
+                Mark::Link { target, text, .. } => {
+                    if self.take_budget()
+                        && let Some((key, rect)) =
+                            self.take_pick(&Pick::Address(target.clone()), band)
+                    {
+                        let label = inline_display_text(text);
+                        let label = if label.is_empty() { target } else { &label };
+                        out.push(ax::Node::new(
+                            key,
+                            ax::Role::Link,
+                            trim_page_label(&clean_page_text(label)),
+                            rect,
+                        ));
+                    }
+                }
+                Mark::Wiki {
+                    note,
+                    place,
+                    alias,
+                    embed,
+                } if !(*embed && is_picture(note)) => {
+                    let place_str = place.as_deref().unwrap_or_default();
+                    let pick = Pick::Note {
+                        note: note.clone(),
+                        place: place_str.to_owned(),
+                    };
+                    if self.take_budget()
+                        && let Some((key, rect)) = self.take_pick(&pick, band)
+                    {
+                        let label = wiki_label(note, place_str, alias.as_deref(), *embed);
+                        out.push(ax::Node::new(
+                            key,
+                            ax::Role::Link,
+                            trim_page_label(&clean_page_text(&label)),
+                            rect,
+                        ));
+                    }
+                }
+                Mark::Emphasis(inner)
+                | Mark::Strong(inner)
+                | Mark::Strike(inner)
+                | Mark::Highlight(inner) => self.collect_links(inner, band, out),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn count_mermaids(block: &Block) -> usize {
+    match &block.kind {
+        Kind::Code { info, .. }
+            if info
+                .split_whitespace()
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case("mermaid")) =>
+        {
+            1
+        }
+        Kind::Quote(inner) | Kind::Callout { body: inner, .. } => {
+            inner.iter().map(count_mermaids).sum()
+        }
+        Kind::List { items, .. } => items
+            .iter()
+            .flat_map(|item| &item.blocks)
+            .map(count_mermaids)
+            .sum(),
+        _ => 0,
+    }
+}
+
+fn wiki_label(note: &str, place: &str, alias: Option<&str>, embed: bool) -> String {
+    let label = match (alias, note.is_empty(), place.is_empty()) {
+        (Some(alias), _, _) => alias.to_owned(),
+        (None, false, true) => note.to_owned(),
+        (None, true, _) => place.to_owned(),
+        (None, false, false) => format!("{note} > {place}"),
+    };
+    if embed {
+        format!("[끼움: {label}]")
+    } else {
+        label
+    }
+}
+
+fn collect_embeds(inlines: &[Inline], out: &mut Vec<String>) {
+    for inline in inlines {
+        match &inline.span {
+            Mark::Image { target, .. } if !target.contains(':') => {
+                out.push(crate::note::shorten(target));
+            }
+            Mark::Wiki {
+                note, embed: true, ..
+            } if is_picture(note) => {
+                out.push(crate::note::shorten(note));
+            }
+            Mark::Emphasis(v)
+            | Mark::Strong(v)
+            | Mark::Strike(v)
+            | Mark::Highlight(v)
+            | Mark::Link { text: v, .. } => collect_embeds(v, out),
+            _ => {}
+        }
+    }
+}
+
+fn inline_display_text(inlines: &[Inline]) -> String {
+    let mut out = String::new();
+    push_inlines(inlines, true, &mut out);
+    out
+}
+
+fn inline_display_text_without_embeds(inlines: &[Inline]) -> String {
+    let mut out = String::new();
+    push_inlines(inlines, false, &mut out);
+    out
+}
+
+fn push_inlines(inlines: &[Inline], keep_embeds: bool, out: &mut String) {
+    for inline in inlines {
+        match &inline.span {
+            Mark::Text(s) | Mark::Code(s) => out.push_str(s),
+            Mark::Soft => out.push(' '),
+            Mark::Break => out.push('\n'),
+            Mark::Tag(name) => {
+                out.push('#');
+                out.push_str(name);
+            }
+            Mark::Emphasis(v)
+            | Mark::Strong(v)
+            | Mark::Strike(v)
+            | Mark::Highlight(v)
+            | Mark::Link { text: v, .. } => push_inlines(v, keep_embeds, out),
+            Mark::Image { target, alt, .. } => {
+                if !keep_embeds && !target.contains(':') {
+                    continue;
+                }
+                let name = plain(alt);
+                let name = if name.is_empty() { target } else { &name };
+                out.push_str(&format!("[그림: {name}]"));
+            }
+            Mark::Wiki {
+                note,
+                place,
+                alias,
+                embed,
+            } => {
+                if !keep_embeds && *embed && is_picture(note) {
+                    continue;
+                }
+                let place = place.as_deref().unwrap_or_default();
+                out.push_str(&wiki_label(note, place, alias.as_deref(), *embed));
+            }
+        }
+    }
+}
+
+fn clean_page_text(text: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if is_hidden(ch) && !matches!(ch, '\n' | '\t') {
+            let _ = write!(out, "<U+{:04X}>", u32::from(ch));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn trim_page_label(text: &str) -> String {
+    if text.len() <= ax::MAX_LABEL_BYTES {
+        return text.to_owned();
+    }
+    let end = text.floor_char_boundary(ax::MAX_LABEL_BYTES);
+    text.get(..end).unwrap_or_default().to_owned()
+}
+
+fn split_page_text(text: &str) -> Vec<String> {
+    let limit = ax::MAX_LABEL_BYTES;
+    if text.len() <= limit {
+        return vec![text.to_owned()];
+    }
+    let mut out = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let end = rest.floor_char_boundary(limit.min(rest.len()));
+        let end = if end == 0 {
+            rest.chars().next().map_or(0, char::len_utf8)
+        } else {
+            end
+        };
+        if let Some(chunk) = rest.get(..end) {
+            out.push(chunk.to_owned());
+        }
+        rest = rest.get(end..).unwrap_or_default();
+    }
+    out
 }
 
 #[cfg(test)]

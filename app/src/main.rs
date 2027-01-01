@@ -13,7 +13,7 @@ mod talk;
 mod terminal;
 mod turn;
 
-use args::{Options, RenderSpec, Theme, View, WindowSpec};
+use args::{AccessSpec, Options, RenderSpec, Theme, View, WindowSpec};
 use kestrel_macos::{Client, CoreMeasure, Renderer, WindowOptions};
 use kestrel_proto::Refusal;
 use kestrel_ui::Size;
@@ -128,6 +128,20 @@ fn render_to_file(spec: RenderSpec) -> Result<(), Error> {
     output::write_file(&spec.path, || render_png(&client, size, dark, spec.scale))
 }
 
+fn dump_access(spec: AccessSpec) -> Result<(), Error> {
+    let measure = CoreMeasure::new().map_err(map_macos_error)?;
+    let mut shell = Shell::new(true).map_err(Error::Ui)?;
+    shell.present(spec.view, &measure).map_err(Error::Ui)?;
+    let size = Size::new(f64::from(spec.width), f64::from(spec.height)).map_err(Error::Ui)?;
+    let tree = shell.access(size, &measure).map_err(Error::Ui)?;
+    if let Some(focused) = tree.focused() {
+        let _ = shell
+            .act(focused.key, kestrel_ui::ax::Action::Show, &measure)
+            .map_err(Error::Ui)?;
+    }
+    write!(std::io::stdout(), "{}", tree.snapshot()).map_err(|_| Error::Output("stdout"))
+}
+
 fn execute(options: Options) -> Result<ExitCode, Error> {
     match options {
         Options::Help => {
@@ -141,6 +155,7 @@ fn execute(options: Options) -> Result<ExitCode, Error> {
         }
         Options::Window(spec) => run_window(spec)?,
         Options::Render(spec) => render_to_file(spec)?,
+        Options::Access(spec) => dump_access(spec)?,
     }
     Ok(ExitCode::SUCCESS)
 }

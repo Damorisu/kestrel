@@ -58,12 +58,20 @@ pub(crate) struct RenderSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AccessSpec {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) view: View,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Options {
     Help,
     Version,
     Command(Command),
     Window(WindowSpec),
     Render(RenderSpec),
+    Access(AccessSpec),
 }
 
 pub(crate) fn parse(args: &[OsString]) -> Result<Options, Error> {
@@ -83,6 +91,7 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options, Error> {
     let mut size: Option<(u32, u32)> = None;
     let mut scale: Option<u8> = None;
     let mut demo = false;
+    let mut access = false;
     let mut view: Option<View> = None;
     let mut theme: Option<Theme> = None;
 
@@ -105,6 +114,12 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options, Error> {
                 }
                 demo = true;
             }
+            "--access" => {
+                if access {
+                    return Err(Error::Usage("duplicate option"));
+                }
+                access = true;
+            }
             "--view" => {
                 set_once(&mut view, parse_view(next_value(&mut iter)?)?)?;
             }
@@ -116,6 +131,17 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options, Error> {
     }
 
     let view = view.unwrap_or(View::Shell);
+    if access {
+        if !demo || render.is_some() || scale.is_some() || theme.is_some() {
+            return Err(Error::Usage("access requires demo"));
+        }
+        let (width, height) = size.unwrap_or((DEFAULT_RENDER_WIDTH, DEFAULT_RENDER_HEIGHT));
+        return Ok(Options::Access(AccessSpec {
+            width,
+            height,
+            view,
+        }));
+    }
     match render {
         Some(path) => {
             let (width, height) = size.unwrap_or((DEFAULT_RENDER_WIDTH, DEFAULT_RENDER_HEIGHT));
@@ -900,6 +926,35 @@ mod tests {
             ],
         ] {
             assert!(matches!(parse(&list), Err(Error::Usage(_))), "{list:?}");
+        }
+    }
+
+    #[test]
+    fn access_flag_requires_demo_and_rejects_render_options() {
+        assert_eq!(
+            parse(&args(&["--demo", "--view", "note", "--access"])),
+            Ok(Options::Access(AccessSpec {
+                width: 1440,
+                height: 900,
+                view: View::Note,
+            }))
+        );
+        assert_eq!(
+            parse(&args(&["--demo", "--access", "--size", "960x600"])),
+            Ok(Options::Access(AccessSpec {
+                width: 960,
+                height: 600,
+                view: View::Shell,
+            }))
+        );
+        for bad in [
+            &["--access"][..],
+            &["--demo", "--access", "--access"][..],
+            &["--demo", "--access", "--render", "a.png"][..],
+            &["--demo", "--access", "--scale", "2"][..],
+            &["--demo", "--access", "--theme", "dark"][..],
+        ] {
+            assert!(matches!(parse(&args(bad)), Err(Error::Usage(_))), "{bad:?}");
         }
     }
 }

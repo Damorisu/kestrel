@@ -93,6 +93,14 @@ impl Layout {
         self.tops.last().copied().unwrap_or(0)
     }
 
+    pub fn line_of_row(&self, row: usize) -> usize {
+        let last = self.lines.len().saturating_sub(1);
+        self.tops
+            .partition_point(|&top| top <= row)
+            .saturating_sub(1)
+            .min(last)
+    }
+
     pub fn row<'a>(&'a self, buffer: &'a Buffer, index: usize) -> Option<RowView<'a>> {
         let at = self
             .tops
