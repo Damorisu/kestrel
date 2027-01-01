@@ -6,7 +6,7 @@ use crate::terminal::work;
 use kestrel_proto::{Part, Scripts, Service, Source, Stage, Terminal};
 use std::sync::mpsc::Receiver;
 
-const SERVER: &str = "#!/bin/sh\necho \"$PORT\" >> starts\n[ -f well ] || exit 7\nexec /usr/bin/nc -l 127.0.0.1 \"$PORT\" < answer\n";
+const SERVER: &str = "#!/bin/sh\necho \"$PORT\" >> starts\n[ -f well ] || exit 7\nwhile [ ! -f enough ]; do /usr/bin/nc -l 127.0.0.1 \"$PORT\" < answer; done\n";
 
 struct Yard {
     place: Place,
@@ -194,7 +194,7 @@ fn a_dead_server_comes_back_as_its_rule_says() {
     let Service { port, .. } = yard.until(id, well).service.unwrap();
     assert!(port.is_some_and(|port| port >= 1_024));
     assert_eq!(refused(yard.launch("웹", &digest)), Refusal::Taken(id));
-    fs::write(Path::new(&yard.folder).join("serve.sh"), "#!/bin/sh\n").unwrap();
+    fs::write(Path::new(&yard.folder).join("enough"), "").unwrap();
     helper.join().unwrap().unwrap();
     let ended = yard.until(id, |one| one.stage() == Stage::Open);
     assert!(ended.ended.is_some());

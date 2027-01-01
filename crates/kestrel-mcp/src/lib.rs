@@ -3,7 +3,9 @@ use kestrel_json::{
     rpc::{self, Id, Message, Mode, RpcError},
     to_string,
 };
-use kestrel_proto::{Access, Grant, MAX_EVIDENCE, MAX_INSTRUCTION, Verdict, clean_evidence};
+use kestrel_proto::{
+    Access, Grant, MAX_EVIDENCE, MAX_INSTRUCTION, Provider, Verdict, clean_evidence,
+};
 use std::collections::HashMap;
 
 pub const MAX_LINE: usize = 1 << 20;
@@ -29,7 +31,6 @@ const STOP: &str = "stop_agent";
 const AGENTS: &str = "list_agents";
 const PROPOSE: &str = "propose_verdict";
 const CREW: [&str; 4] = [START, WAIT, TELL, STOP];
-const PROVIDERS: [&str; 3] = ["claude", "agy", "codex"];
 const OPTIONAL: [&str; 5] = ["folder", "tool", "model", "read_only", "name"];
 
 fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
@@ -181,7 +182,10 @@ impl Tool {
                     ]),
                     "tool" => obj([
                         ("type", text("string")),
-                        ("enum", Value::Array(PROVIDERS.map(text).into())),
+                        (
+                            "enum",
+                            Value::Array(Provider::ALL.map(|one| text(one.name())).into()),
+                        ),
                     ]),
                     "verdict" => obj([
                         ("type", text("string")),
@@ -305,7 +309,8 @@ pub fn check<'a>(
     Ok(match name {
         START => {
             let tool = given("tool")?;
-            if tool.is_some_and(|tool| !PROVIDERS.contains(&tool)) {
+            let known = |tool| Provider::ALL.iter().any(|one| one.name() == tool);
+            if !tool.is_none_or(known) {
                 return Err("tool을 스키마의 이름 가운데 하나로 주세요");
             }
             let reads = args.get("read_only").map(Value::as_bool);
@@ -330,7 +335,7 @@ pub fn check<'a>(
             }
             Action::Search(q, count("limit")?)
         }
-        "list_notes" => Action::List(args.get("folder").map(|_| string("folder")).transpose()?),
+        "list_notes" => Action::List(given("folder")?),
         "read_note" => Action::Read(string("path")?, count("from_line")?, count("lines")?),
         APPEND => {
             let t = string("text")?;
@@ -340,13 +345,12 @@ pub fn check<'a>(
             Action::Append(string("path")?, t)
         }
         PROPOSE => {
-            let verdict = Verdict::ALL.into_iter();
             let wanted = string("verdict")?;
             let evidence = clean_evidence(string("evidence")?);
             Action::Propose {
                 path: string("path")?,
                 item: string("item")?.trim(),
-                verdict: verdict
+                verdict: Verdict::ALL
                     .into_iter()
                     .find(|one| one.name() == wanted)
                     .ok_or("verdict를 스키마의 이름 가운데 하나로 주세요")?,
@@ -428,16 +432,16 @@ impl Server {
         }
     }
 
-    pub fn take(&mut self, bytes: &[u8]) -> Vec<Step> {
+    pub fn take(&mut self, bytes: &[u8]) -> Option<Step> {
         if bytes.len() > MAX_LINE {
-            return vec![error(None, -32600, "line too long")];
+            return Some(error(None, rpc::INVALID_REQUEST, "line too long"));
         }
         let Ok(value) = parse(bytes) else {
-            return vec![error(None, -32700, "parse error")];
+            return Some(error(None, rpc::PARSE_ERROR, "parse error"));
         };
         match rpc::decode(value, Mode::Strict) {
             Ok(Message::Request { id, method, params }) => {
-                vec![self.request(id, &method, params.unwrap_or(Value::Null))]
+                Some(self.request(id, &method, params.unwrap_or(Value::Null)))
             }
             Ok(Message::Notification { method, params }) => {
                 if method == "notifications/cancelled" {
@@ -449,19 +453,19 @@ impl Server {
                     if let Some(id) = id
                         && self.pending.remove(&id).is_some()
                     {
-                        return vec![Step::Cancel { id }];
+                        return Some(Step::Cancel { id });
                     }
                 }
-                vec![]
+                None
             }
-            Ok(_) => vec![],
-            Err(_) => vec![error(None, -32600, "invalid request")],
+            Ok(_) => None,
+            Err(_) => Some(error(None, rpc::INVALID_REQUEST, "invalid request")),
         }
     }
 
     fn request(&mut self, id: Id, method: &str, p: Value) -> Step {
         if self.pending.contains_key(&id) {
-            return error(Some(id), -32600, "duplicate id");
+            return error(Some(id), rpc::INVALID_REQUEST, "duplicate id");
         }
         let response = match method {
             "initialize" => {
@@ -523,7 +527,7 @@ impl Server {
                     arguments,
                 };
             }
-            _ => return error(Some(id), -32601, "method not found"),
+            _ => return error(Some(id), rpc::METHOD_NOT_FOUND, "method not found"),
         };
         Step::Send(line(Message::Response {
             id,
@@ -559,11 +563,11 @@ mod tests {
     const CANCEL: &str =
         r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}"#;
     fn sent(s: &mut Server, bytes: &[u8]) -> String {
-        let [Step::Send(line)] = &s.take(bytes)[..] else {
+        let Some(Step::Send(line)) = s.take(bytes) else {
             panic!()
         };
         parse(line.as_bytes()).unwrap();
-        line.clone()
+        line
     }
 
     #[test]
@@ -592,7 +596,7 @@ mod tests {
         for method in ["notifications/initialized", "unknown"] {
             assert!(
                 s.take(format!(r#"{{"jsonrpc":"2.0","method":"{method}"}}"#).as_bytes())
-                    .is_empty()
+                    .is_none()
             )
         }
     }
@@ -655,8 +659,8 @@ mod tests {
         s.take(INIT);
         for i in 0..16 {
             assert!(matches!(
-                &s.take(CALL.replace(":7,", &format!(":{i},")).as_bytes())[..],
-                [Step::Call { .. }]
+                s.take(CALL.replace(":7,", &format!(":{i},")).as_bytes()),
+                Some(Step::Call { .. })
             ))
         }
         assert!(sent(&mut s, CALL.as_bytes()).contains("-32600"));
@@ -664,8 +668,8 @@ mod tests {
         assert_eq!(s.waiting().len(), 16);
         assert!(sent(&mut s, br#"{"jsonrpc":"2.0","id":23,"method":"ping"}"#).contains("result"));
         assert!(matches!(
-            &s.take(CANCEL.as_bytes())[..],
-            [Step::Cancel { .. }]
+            s.take(CANCEL.as_bytes()),
+            Some(Step::Cancel { .. })
         ));
         assert!(s.answer(Id::Int(7), "late", false).is_none());
         assert_eq!(s.waiting().len(), 15);
@@ -726,7 +730,7 @@ mod tests {
                 .contains("isError\":true")
         );
         for (name, args) in [
-            ("list_agents", obj([("agent", num(1))])),
+            (AGENTS, obj([("agent", num(1))])),
             ("list_notes", obj([("folder", num(0))])),
             ("search_notes", obj([("query", text(&"한".repeat(201)))])),
             (
@@ -745,17 +749,13 @@ mod tests {
                 APPEND,
                 obj([("path", text("a")), ("text", text(&"한".repeat(5462)))]),
             ),
+            (
+                APPEND,
+                obj([("path", text("a")), ("text", text(&"x".repeat(16385)))]),
+            ),
         ] {
             assert!(check(name, &args, Access::Adds).is_err())
         }
-        assert!(
-            check(
-                "append_to_note",
-                &obj([("path", text("a")), ("text", text(&"x".repeat(16385)))]),
-                Access::Adds
-            )
-            .is_err()
-        );
         let crew = Grant {
             notes: None,
             helpers: true,
@@ -820,18 +820,15 @@ mod tests {
                 let mut s = Server::new("test", Ok(Access::Adds.into()));
                 s.take(INIT);
                 let mut pending = std::collections::HashSet::new();
-                let mut take = |line: &[u8]| {
-                    for step in s.take(line) {
-                        match step {
-                            Step::Send(line) => {
-                                parse(line.as_bytes()).unwrap();
-                            }
-                            Step::Call { id, .. } => assert!(pending.insert(id)),
-                            Step::Cancel { id } => {
-                                assert!(pending.remove(&id));
-                                assert!(s.answer(id, "", true).is_none())
-                            }
-                        }
+                let mut take = |line: &[u8]| match s.take(line) {
+                    None => {}
+                    Some(Step::Send(line)) => {
+                        parse(line.as_bytes()).unwrap();
+                    }
+                    Some(Step::Call { id, .. }) => assert!(pending.insert(id)),
+                    Some(Step::Cancel { id }) => {
+                        assert!(pending.remove(&id));
+                        assert!(s.answer(id, "", true).is_none())
                     }
                 };
                 take(bytes);

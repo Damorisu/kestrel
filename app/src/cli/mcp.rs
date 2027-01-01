@@ -79,37 +79,34 @@ pub(super) fn run(home: &Path) -> Result<(), Error> {
         match events.recv_timeout(next.saturating_duration_since(Instant::now())) {
             Err(RecvTimeoutError::Timeout) => continue,
             Err(_) | Ok(Event::End) => return Ok(()),
-            Ok(Event::Input(bytes)) => {
-                for step in server.take(&bytes) {
-                    match step {
-                        Step::Send(line) => print(&line)?,
-                        Step::Cancel { id } => pending.retain(|_, p| p.id != id),
-                        Step::Call {
-                            id,
-                            name,
-                            arguments,
-                        } => {
-                            serial += 1;
-                            pending.insert(serial, Pending { id, stream: None });
-                            let home = home.to_owned();
-                            let send = send.clone();
-                            thread::Builder::new()
-                                .spawn(move || {
-                                    let event = match Wire::connect(&home, Mode::Tools) {
-                                        Ok(wire) => Event::Connected(
-                                            serial,
-                                            Box::new(wire),
-                                            Call::Tool { name, arguments },
-                                        ),
-                                        Err(_) => Event::Done(serial, None),
-                                    };
-                                    let _ = send.send(event);
-                                })
-                                .map_err(|_| Error::Daemon("cannot connect"))?;
-                        }
-                    }
+            Ok(Event::Input(bytes)) => match server.take(&bytes) {
+                None => {}
+                Some(Step::Send(line)) => print(&line)?,
+                Some(Step::Cancel { id }) => pending.retain(|_, p| p.id != id),
+                Some(Step::Call {
+                    id,
+                    name,
+                    arguments,
+                }) => {
+                    serial += 1;
+                    pending.insert(serial, Pending { id, stream: None });
+                    let home = home.to_owned();
+                    let send = send.clone();
+                    thread::Builder::new()
+                        .spawn(move || {
+                            let event = match Wire::connect(&home, Mode::Tools) {
+                                Ok(wire) => Event::Connected(
+                                    serial,
+                                    Box::new(wire),
+                                    Call::Tool { name, arguments },
+                                ),
+                                Err(_) => Event::Done(serial, None),
+                            };
+                            let _ = send.send(event);
+                        })
+                        .map_err(|_| Error::Daemon("cannot connect"))?;
                 }
-            }
+            },
             Ok(Event::Connected(n, mut wire, call)) => {
                 let Some(p) = pending.get_mut(&n) else {
                     continue;

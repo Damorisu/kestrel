@@ -11,6 +11,20 @@ fn rejects(s: &str, line: usize) {
     assert!(matches!(e.why, Why::Syntax | Why::Unsupported))
 }
 #[test]
+fn a_name_for_a_link_needs_the_link() {
+    for (text, line) in [
+        ("graph\nA e1@", 2),
+        ("graph\nA --> B\nA e1@ ", 3),
+        ("graph\ne1@", 2),
+    ] {
+        rejects(text, line);
+    }
+    for text in ["graph\nA e1@--> B", "graph\nA-->B\ne1@{ animate: true }"] {
+        assert!(read(text).is_ok(), "{text}");
+    }
+}
+
+#[test]
 fn header_comments_entities_and_inert_decorations() {
     let s = "\u{feff}\n%% skip\n---\ntitle: \"제목\"\n  title: secret\n---\n%%{init:\nsecret}%%\nflowchart; A[\"a;b\"] ::: auto; B[#35;#x1F600;#quot;#amp;#lt;#gt;#semi;#colon;#num;#lpar;#rpar;&amp;&what;];A e1@-->B\ne1@{ color: secret }\naccDescr {\nsecret\n}\naccTitle: secret\nstyle A secret\nclassDef secret\nclass A secret\nlinkStyle 1 secret\nclick A \"https://secret\"\nC[\"`**a** *b* __c__ _d_`\"]\nD[a<BR>b<br/>c<br />d\\ne\u{202e}\u{1}]";
     let d = read(s).unwrap();
