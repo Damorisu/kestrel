@@ -88,6 +88,10 @@ fn blocks<'a>(document: &'a Document, see: &mut dyn FnMut(&'a Block)) {
 }
 
 impl Form {
+    pub(crate) fn all() -> impl Iterator<Item = Self> {
+        FORMS.iter().map(|(form, ..)| *form)
+    }
+
     pub(crate) fn named(name: &str) -> Option<Self> {
         let found = FORMS.iter().find(|(_, known, _)| *known == name);
         found.map(|(form, ..)| *form)

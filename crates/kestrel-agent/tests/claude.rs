@@ -254,6 +254,12 @@ fn the_arguments_never_let_it_run_unasked() {
         "a-1",
     ];
     assert_eq!(whole[plain.len()..], more);
+    let saving = Claude::arguments(Some(&Opening {
+        access: Access::Saves,
+        ..opening
+    }));
+    let at = saving.iter().position(|word| word == "--tools").unwrap();
+    assert_eq!(saving[at + 1], "");
     let has = |pair: [&str; 2]| plain.windows(2).any(|two| two == pair);
     assert!(has(["--permission-mode", "manual"]));
     assert!(has(["--permission-prompt-tool", "stdio"]));
@@ -1337,6 +1343,12 @@ fn claude_note_server_contract() {
         let input = r#"{"path":"a.md"}"#;
         if ok {
             assert!(hear(&mut c, &used("a", &tool, input)).is_empty());
+            let hook = value(&before("a", &tool, input));
+            let ours = |look: &Look| match look.own {
+                true => Verdict::Pass,
+                false => Verdict::Ask(String::new()),
+            };
+            assert_eq!(c.hear(&hook, 1, &ours).unwrap().len(), 1);
         }
         let ask = permission("a", &tool, input).replace(
             "\"input\":",

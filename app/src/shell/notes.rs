@@ -136,6 +136,7 @@ impl Shell {
             noted: self.session_note().is_some(),
             near: self.has_near(),
             confirm: self.confirming().is_some(),
+            organize: self.can_organize(),
         }
     }
 

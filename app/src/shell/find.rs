@@ -30,6 +30,7 @@ pub(super) struct Finder {
     pub(super) tree: Tree,
     folds: Vec<Fold>,
     spots: HashMap<Id, (Id, Option<usize>)>,
+    listed: Vec<Id>,
     texts: u64,
     asked: Instant,
     fresh: bool,
@@ -68,6 +69,15 @@ fn help() -> Vec<Row> {
 }
 
 impl Finder {
+    pub(super) fn is(&self, tab: Id) -> bool {
+        self.tab == tab
+    }
+
+    pub(super) fn notes(&self, notes: &Notes) -> Vec<String> {
+        let rows = self.listed.iter().filter_map(|id| notes.entry(*id));
+        rows.map(|entry| entry.path.clone()).collect()
+    }
+
     fn new(tab: Id, hint: &str) -> Result<Self> {
         let field = Field::new(Area::SearchField.id(), EditState::default());
         Ok(Self {
@@ -79,6 +89,7 @@ impl Finder {
                 _ => GROUPS.iter().map(|(id, ..)| (*id, false)).collect(),
             },
             spots: HashMap::new(),
+            listed: Vec::new(),
             texts: 0,
             asked: Instant::now(),
             fresh: true,
@@ -99,12 +110,14 @@ impl Finder {
         };
         let mut rows = vec![told(0, &title, detail)];
         self.spots.clear();
+        self.listed.clear();
         for place in &answer.places {
             let Some(row) = notes.place_row(&place.path) else {
                 continue;
             };
             let note = row.id;
             self.spots.insert(note, (note, None));
+            self.listed.push(note);
             rows.push(row);
             for (at, text) in &place.lines {
                 let id = line(note, *at);
@@ -299,6 +312,7 @@ impl Shell {
         if state.text().trim().is_empty() {
             finder.tree = Tree::new(&help())?;
             finder.spots.clear();
+            finder.listed.clear();
         }
         self.list_found().map(drop)
     }

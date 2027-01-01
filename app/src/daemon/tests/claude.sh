@@ -1,4 +1,9 @@
 #!/bin/sh
+case "$PWD" in
+  */.kestrel/desk)
+    printf '%s' "$PWD" > "$HOME/work/일감/where"
+    cd "$HOME/work/일감" || exit 1 ;;
+esac
 printf '%s\n' "$@" >> args
 printf -- '--\n' >> args
 env > env
@@ -7,6 +12,7 @@ echo $$ > pid
 say() { printf '%s\n' "$1"; }
 tools=Bash
 case " $* " in
+  *' --tools  '*) tools=mcp__kestrel__save_organized_note ;;
   *' --tools Read,Grep,Glob,WebFetch,WebSearch '*) [ -f greedy ] || tools=Read ;;
 esac
 init() {

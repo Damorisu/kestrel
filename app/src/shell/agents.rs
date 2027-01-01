@@ -648,7 +648,10 @@ impl Shell {
                 _ => {}
             }
         }
-        relations.extend(setup.notes.as_ref().map(super::choice::scope_name));
+        match &setup.organizing {
+            Some(_) => relations.push("정리 에이전트: 초안을 저장하는 것만 합니다".to_owned()),
+            None => relations.extend(setup.notes.as_ref().map(super::choice::scope_name)),
+        }
         let note = agent.note.as_ref().map(|note| shorten(&note.path));
         relations.extend(note.map(|note| format!("세션 노트 {note}")));
         if !agent.labels.is_empty() {

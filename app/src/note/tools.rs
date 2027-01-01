@@ -17,6 +17,7 @@ pub(crate) enum Outcome {
     Text(String),
     Refused(String),
     Saved(Box<kestrel_proto::Organized>),
+    Gathered(Vec<kestrel_proto::Excerpt>),
     Ask(Vault, String, String),
 }
 type Answer = Result<Outcome, &'static str>;

@@ -311,6 +311,7 @@ fn order(seen: &Overview, order: Order, space: Id) -> Result<Call, Error> {
         manner: order.manner.unwrap_or(base.manner),
         cap: order.cap.unwrap_or(base.cap),
         command: base.command.filter(|_| same),
+        organizing: None,
     };
     let text = order.text;
     let setup = asks(setup)?;

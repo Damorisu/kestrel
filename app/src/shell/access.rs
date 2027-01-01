@@ -110,7 +110,7 @@ impl Shell {
             | Purpose::Journal(_)
             | Purpose::Schedule(_)
             | Purpose::Doomed => true,
-            Purpose::Confirm(_) => id == places::NEW,
+            Purpose::Confirm(_) | Purpose::Forms(_) => id == places::NEW,
             Purpose::Erase(_) => id == places::NEW,
             Purpose::Choice(choices) => {
                 let at =

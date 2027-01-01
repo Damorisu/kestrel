@@ -63,6 +63,13 @@ const READABLE: [&str; 12] = [
     "/usr",
 ];
 const USED_BY_CODEX: [&str; 2] = ["sessionFlags", "packagedDefaults"];
+const GIVEN: [&str; 5] = [
+    "command",
+    "args",
+    "default_tools_approval_mode",
+    "startup_timeout_sec",
+    "tool_timeout_sec",
+];
 const ABOUT_TOOL: &str = "Runs one command in the user's own shell, outside the sandbox, after the user has read and allowed it. Returns the exit code and the output, and ends whatever the command leaves running.";
 const RULES: &str = "Rules of this app:
 
@@ -177,6 +184,25 @@ pub(super) fn thread(opening: &Opening, fence: &Fence) -> Value {
     Value::Object(params)
 }
 
+fn is_our_server(server: &Value, command: Option<&str>) -> bool {
+    let is = |key: &str, wanted: &str| server.get(key).and_then(Value::as_str) == Some(wanted);
+    let takes = |key: &str, seconds: f64| match server.get(key) {
+        Some(Value::Number(number)) => number.as_f64() == Some(seconds),
+        _ => false,
+    };
+    let given = command.is_some_and(|command| is("command", command))
+        && items(server, "args") == [text("mcp")]
+        && is("default_tools_approval_mode", "approve")
+        && takes("startup_timeout_sec", 20.0)
+        && takes("tool_timeout_sec", 2_400.0);
+    let plain = |(key, value): (&str, &Value)| match key {
+        "enabled" => *value == Value::Bool(true),
+        "environment_id" => value.as_str() == Some("local"),
+        key => GIVEN.contains(&key),
+    };
+    given && server.as_object().is_some_and(|all| all.iter().all(plain))
+}
+
 pub(super) fn is_ours(configuration: &Value, command: Option<&str>) -> bool {
     let valid = |layer: &Value| {
         let Some(servers) = within(layer, &["config", "mcp_servers"]) else {
@@ -191,13 +217,7 @@ pub(super) fn is_ours(configuration: &Value, command: Option<&str>) -> bool {
         let Some(server) = servers.get("kestrel") else {
             return false;
         };
-        map.len() == 1
-            && command == Some(member(server, "command"))
-            && items(server, "args") == [text("mcp")]
-            && member(server, "default_tools_approval_mode") == "approve"
-            && crate::value::count(server, "startup_timeout_sec") == 20
-            && crate::value::count(server, "tool_timeout_sec") == 2400
-            && server.as_object().is_some_and(|m| m.len() == 5)
+        map.len() == 1 && is_our_server(server, command)
     };
     if !valid(configuration) {
         return false;

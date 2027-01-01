@@ -14,6 +14,7 @@ mod gather;
 mod journal;
 mod near;
 mod notes;
+mod organize;
 mod places;
 mod profiles;
 mod projects;
@@ -310,8 +311,8 @@ fn shortcuts_are_unique_and_unfinished_commands_stay_off() {
     };
     let nothing_open = [
         "o", "o", "", "", "s", "", "", "", "", "w", "z", "z", "a", "c", "x", "v", "", "e", "", "n",
-        "", "", "t", "", "", "", "l", "\r", ".", "4", "", "", "", "", "", "", "", "", "", "", "",
-        "t", "r", "",
+        "", "", "t", "", "", "", "l", "l", "\r", ".", "4", "", "", "", "", "", "", "", "", "", "",
+        "", "t", "r", "",
     ];
     assert_eq!(off(&shell), nothing_open);
     let mut shell = shell;
@@ -319,8 +320,8 @@ fn shortcuts_are_unique_and_unfinished_commands_stay_off() {
     assert_eq!(
         off(&shell),
         [
-            "o", "o", "", "", "", "z", "z", "", "n", "", "", "t", "", "", "", "l", "\r", ".", "4",
-            "", "", "", "", "", "", "", "", "", "", "", "t", "r", ""
+            "o", "o", "", "", "", "z", "z", "", "n", "", "", "t", "", "", "", "l", "l", "\r", ".",
+            "4", "", "", "", "", "", "", "", "", "", "", "", "t", "r", ""
         ]
     );
     let empty = Shell::new(false).unwrap();
