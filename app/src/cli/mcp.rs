@@ -54,7 +54,7 @@ impl Drop for Pending {
 
 pub(super) fn run(home: &Path) -> Result<(), Error> {
     let tools = Wire::connect(home, Mode::Tools)
-        .map(|wire| wire.access)
+        .map(|wire| wire.grant)
         .map_err(|why| {
             let why = format!("노트 도구에 연결하지 못했습니다 ({why:?})");
             eprintln!("{why}");

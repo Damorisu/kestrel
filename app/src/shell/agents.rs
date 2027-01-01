@@ -3,6 +3,7 @@ use super::choice::{manner_name, rules};
 use super::commands::{SHOW_ASK, hint};
 use super::crew::named;
 use super::flow::{Kind, Part, Record, Summary};
+use super::helpers::bond_name;
 use super::paint::{Painter, line};
 use super::places::Purpose;
 use super::profiles::UNASKED;
@@ -44,7 +45,10 @@ pub(super) fn row(agent: &Agent, id: Id, depth: usize) -> Row {
         id,
         depth,
         title: named(agent),
-        detail: told(agent).0.to_owned(),
+        detail: match agent.kin {
+            Some(kin) => format!("{} · {}", bond_name(kin.bond), told(agent).0),
+            None => told(agent).0.to_owned(),
+        },
         enabled: true,
     }
 }
@@ -58,13 +62,16 @@ fn kind(agent: &Agent) -> String {
     }
 }
 
-pub(super) fn part(agent: &Agent, id: Id) -> Part {
+pub(super) fn part(agent: &Agent, id: Id, under: bool) -> Part {
     let (state, tone) = told(agent);
     Part {
         id: id.0,
-        column: 1,
+        column: if under { 2 } else { 1 },
         title: shorten(&agent.title),
-        kind: kind(agent),
+        kind: match agent.kin {
+            Some(kin) => format!("{} · {}", bond_name(kin.bond), kind(agent)),
+            None => kind(agent),
+        },
         state: state.to_owned(),
         tone,
     }
@@ -96,7 +103,7 @@ fn running(agent: &Agent, at: usize) -> Option<(&'static str, Role)> {
     })
 }
 
-pub(super) fn shell(agent: &Agent, id: Id) -> Option<Part> {
+pub(super) fn shell(agent: &Agent, id: Id, column: usize) -> Option<Part> {
     let commands = agent.trail.iter().map(|moment| &moment.act);
     let last = commands.rev().find(|act| act.is_command());
     if last.is_none() && agent.past.called.max(agent.past.returned) == 0 {
@@ -111,7 +118,7 @@ pub(super) fn shell(agent: &Agent, id: Id) -> Option<Part> {
     });
     Some(Part {
         id: id.0 | SHELL,
-        column: 2,
+        column,
         title: String::new(),
         kind: shorten(&agent.title),
         state: state.to_owned(),
@@ -128,9 +135,20 @@ fn asked(before: &[Moment], ask: u64) -> &str {
     what.unwrap_or_default()
 }
 
-pub(super) fn records(agent: &Agent, (space, id): (Id, Id)) -> Vec<(u64, Record)> {
+pub(super) fn records(
+    agent: &Agent,
+    (space, id): (Id, Id),
+    parent: Option<Id>,
+) -> Vec<(u64, Record)> {
     let shell = Id(id.0 | SHELL);
     let (down, up) = ((space, id), (id, space));
+    let giver = parent.unwrap_or(space);
+    let (ordered, answered) = ((giver, id), (id, giver));
+    let done = if parent.is_some() {
+        Kind::Reply
+    } else {
+        Kind::Outcome
+    };
     let record = |(from, to): (Id, Id), kind, text: &str, tone| Record {
         at: String::new(),
         from: from.0,
@@ -142,8 +160,8 @@ pub(super) fn records(agent: &Agent, (space, id): (Id, Id)) -> Vec<(u64, Record)
     };
     let past = agent.past;
     let past = [
-        (past.told, down, Kind::Order),
-        (past.turned, up, Kind::Outcome),
+        (past.told, ordered, Kind::Order),
+        (past.turned, answered, done),
         (past.asked, up, Kind::Permission),
         (past.settled, down, Kind::Reply),
         (past.called, (id, shell), Kind::Run),
@@ -162,7 +180,7 @@ pub(super) fn records(agent: &Agent, (space, id): (Id, Id)) -> Vec<(u64, Record)
     let trail = agent.trail.iter().enumerate();
     let trail = trail.filter_map(|(at, moment)| {
         let made = match &moment.act {
-            Act::Told(text) => record(down, Kind::Order, text, Role::Muted),
+            Act::Told(text) => record(ordered, Kind::Order, text, Role::Muted),
             Act::Turned { end, took, .. } => {
                 let took = (*took >= 1_000).then(|| format!(" · {}", length(*took)));
                 let text = format!("{}{}", ended(*end), took.unwrap_or_default());
@@ -170,7 +188,7 @@ pub(super) fn records(agent: &Agent, (space, id): (Id, Id)) -> Vec<(u64, Record)
                     End::Failed => Role::Danger,
                     End::Done | End::Stopped => Role::Muted,
                 };
-                record(up, Kind::Outcome, &text, tone)
+                record(answered, done, &text, tone)
             }
             Act::Asked(ask) => {
                 let tone = if waits(agent, ask.id) {
@@ -375,7 +393,7 @@ impl Shell {
     pub(super) fn send(&mut self) -> Result<()> {
         let agent = self.talking_to().map(|agent| agent.setup.clone());
         let setup = agent.unwrap_or_else(|| self.projects.choice());
-        let sure = !setup.is_plain() && setup.notes.is_none() || self.is_pressed();
+        let sure = !setup.is_plain() && setup.grant().is_empty() || self.is_pressed();
         let signed_out = self.projects.is_signed_out(setup.provider);
         let Some(talk) = self.talk_mut().filter(|talk| talk.sending.is_none()) else {
             return Ok(());
@@ -535,6 +553,14 @@ impl Shell {
                 self.notice = Some((Role::Focus, told));
                 return Ok(());
             }
+            (Call::Helpers { allowed, .. }, Ok(_)) => {
+                let told = match allowed {
+                    true => "다음 지시부터 하위 에이전트를 만들 수 있습니다",
+                    false => "이제 하위 에이전트를 만들 수 없습니다. 이미 만든 것은 그대로입니다",
+                };
+                self.notice = Some((Role::Focus, told.to_owned()));
+                return Ok(());
+            }
             (_, Ok(_)) => return Ok(()),
             (_, Err(refusal)) => refusal,
         };
@@ -654,6 +680,7 @@ impl Shell {
         }
         let note = agent.note.as_ref().map(|note| shorten(&note.path));
         relations.extend(note.map(|note| format!("세션 노트 {note}")));
+        relations.extend(self.projects.kinship(agent));
         if !agent.labels.is_empty() {
             relations.insert(0, format!("라벨 {}", agent.labels.join(" · ")));
         }

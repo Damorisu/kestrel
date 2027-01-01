@@ -234,7 +234,7 @@ fn the_arguments_never_let_it_run_unasked() {
     let opening = Opening {
         home: "/홈",
         tools: None,
-        access: Access::Reads,
+        grant: Access::Reads.into(),
         folder: "/일감",
         session: Some("a-1"),
         model: Some("opus"),
@@ -255,7 +255,7 @@ fn the_arguments_never_let_it_run_unasked() {
     ];
     assert_eq!(whole[plain.len()..], more);
     let saving = Claude::arguments(Some(&Opening {
-        access: Access::Saves,
+        grant: Access::Saves.into(),
         ..opening
     }));
     let at = saving.iter().position(|word| word == "--tools").unwrap();
@@ -288,7 +288,7 @@ fn one_that_only_reads_has_no_other_tool() {
     let opening = Opening {
         home: "/홈",
         tools: None,
-        access: Access::Reads,
+        grant: Access::Reads.into(),
         folder: "/일감",
         session: None,
         model: None,
@@ -889,7 +889,7 @@ fn a_talk_that_is_not_the_one_asked_for_never_goes_on() {
     let opening = Opening {
         home: "/홈",
         tools: None,
-        access: Access::Reads,
+        grant: Access::Reads.into(),
         folder: "/일감",
         session: Some("a-1"),
         model: None,
@@ -1315,7 +1315,7 @@ fn claude_note_server_contract() {
         home: "/홈",
         folder: "/일감",
         tools: None,
-        access: Access::Reads,
+        grant: Access::Reads.into(),
         session: None,
         model: None,
         manner: Manner::Asks,
@@ -1334,7 +1334,7 @@ fn claude_note_server_contract() {
     );
     let init = r#"{"type":"system","subtype":"init","permissionMode":"default","session_id":"a-1","tools":["Read","mcp__kestrel__read_note"],"mcp_servers":[{"name":"kestrel","status":"connected"}]}"#;
     for (server, tool, adds, manner, ok) in NOTE_CASES {
-        opening.access = if adds { Access::Adds } else { Access::Reads };
+        opening.grant = granted(adds, manner);
         opening.manner = manner;
         let mut c = Claude::new(1, Some(&opening));
         hear(&mut c, READY);

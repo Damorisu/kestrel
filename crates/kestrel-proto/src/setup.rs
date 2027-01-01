@@ -1,3 +1,4 @@
+use crate::agent::{flag, is_on};
 use crate::material::Organizing;
 use crate::project::{is_plain, read_name};
 use crate::terminal::read_command;
@@ -29,6 +30,12 @@ pub enum Access {
     Reads,
     Adds,
     Saves,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Grant {
+    pub notes: Option<Access>,
+    pub helpers: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +89,7 @@ pub struct Setup {
     pub cap: Option<u64>,
     pub command: Option<String>,
     pub organizing: Option<Organizing>,
+    pub helpers: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,9 +160,36 @@ pub(crate) fn put_manner(members: &mut Object, manner: Manner) {
     }
 }
 
-impl Access {
-    pub fn name(&self) -> &'static str {
-        word(&ACCESSES, self)
+impl From<Access> for Grant {
+    fn from(access: Access) -> Self {
+        Self {
+            notes: Some(access),
+            helpers: false,
+        }
+    }
+}
+
+impl Grant {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub(crate) fn encode(&self) -> Value {
+        let mut members = Object::new();
+        if let Some(access) = &self.notes {
+            members.insert("access".into(), text(word(&ACCESSES, access)));
+        }
+        flag(&mut members, "helpers", self.helpers);
+        Value::Object(members)
+    }
+
+    pub(crate) fn decode(value: &Value) -> Read<Self> {
+        let notes = value.get("access");
+        let notes = notes.map(|_| read_word(value, "access", &ACCESSES));
+        Ok(Self {
+            notes: notes.transpose()?,
+            helpers: is_on(value, "helpers")?,
+        })
     }
 }
 
@@ -186,6 +221,7 @@ impl Setup {
             cap: None,
             command: None,
             organizing: None,
+            helpers: false,
         }
     }
 
@@ -193,12 +229,16 @@ impl Setup {
         self.provider == Provider::Plain
     }
 
-    pub fn access(&self) -> Option<Access> {
-        if self.organizing.is_some() {
-            return Some(Access::Saves);
+    pub fn grant(&self) -> Grant {
+        let adds = |notes: &Notes| match notes.adds && self.manner != Manner::Reads {
+            _ if self.organizing.is_some() => Access::Saves,
+            true => Access::Adds,
+            false => Access::Reads,
+        };
+        Grant {
+            notes: self.notes.as_ref().map(adds),
+            helpers: self.helpers,
         }
-        let adds = self.notes.as_ref()?.adds && self.manner != Manner::Reads;
-        Some(if adds { Access::Adds } else { Access::Reads })
     }
 
     pub(crate) fn put(&self, members: &mut Object, model: &str) {
@@ -212,12 +252,14 @@ impl Setup {
         put_manner(members, self.manner);
         put_cap(members, self.cap);
         Organizing::put(&self.organizing, members);
+        flag(members, "helpers", self.helpers);
     }
 
     fn is_closed(&self) -> bool {
         let whole = |notes: &Notes| notes.folder.is_empty() && !notes.adds;
         let vault = self.notes.as_ref().is_some_and(whole);
-        vault && self.manner == Manner::Reads && self.provider.organizes()
+        let alone = !self.helpers && self.provider.organizes();
+        vault && alone && self.manner == Manner::Reads
     }
 
     pub(crate) fn read(value: &Value, model: &str) -> Read<Self> {
@@ -229,6 +271,7 @@ impl Setup {
             cap: read_cap(value)?,
             command: read_command(value)?,
             organizing: Organizing::read(value)?,
+            helpers: is_on(value, "helpers")?,
         };
         let bare = Self {
             command: setup.command.clone(),

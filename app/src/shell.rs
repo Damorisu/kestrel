@@ -10,6 +10,7 @@ mod daily;
 mod find;
 mod flow;
 mod gather;
+mod helpers;
 mod journal;
 mod near;
 mod notes;
@@ -30,7 +31,7 @@ use crate::note::Notes;
 use crate::talk::Talk;
 use commands::{
     ADD_PLAIN, ARCHIVE_SPACE, CAP, CHOOSE, CITE, CONFIRM, DROP_PROJECT, ERASE, FIND_TAG,
-    FORGET_PROFILE, GO_BODY, GO_TOOLBAR, HALT, JOURNAL, KEEP_PROFILE, MAKE_SPACE, MANNER,
+    FORGET_PROFILE, GO_BODY, GO_TOOLBAR, HALT, HELPERS, JOURNAL, KEEP_PROFILE, MAKE_SPACE, MANNER,
     NEAR_NOTES, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL, ORGANIZE, RESTORE_SPACE, RUN_COMMAND,
     SEARCH_NOTES, SEND, SESSION_NOTE, SHELVE, SHOW_ASK, SHOW_FLOW, SHOW_ORGANIZED, SHOW_TASKS,
     SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
@@ -525,6 +526,7 @@ impl Shell {
             NEW_AGENT => self.new_agent(measure)?,
             CHOOSE => self.ask_choice(measure)?,
             MANNER => self.ask_manner(measure)?,
+            HELPERS => self.ask_helpers(measure)?,
             CAP => self.ask_cap(measure)?,
             commands::SCHEDULE => self.start_schedule(false, measure)?,
             commands::HEARTBEAT => self.start_schedule(true, measure)?,

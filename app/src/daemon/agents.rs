@@ -1,3 +1,4 @@
+mod helpers;
 pub(super) mod tools;
 use super::Event;
 use super::agent::{Runner, Task, Told, check, forget, instruct, locate, sign_in, stand_by};
@@ -22,7 +23,7 @@ use kestrel_base::id::Id;
 use kestrel_guard::{mask_command, mask_next, mask_text};
 use kestrel_json::{Limits, Number, Value, parse_with, to_string};
 use kestrel_proto::{
-    Access, Act, Agent, Ask, Checkup, Condition, Deed, End, Excerpt, Judge, MAX_AGENTS, MAX_ASKED,
+    Act, Agent, Ask, Checkup, Condition, Deed, End, Excerpt, Judge, Kin, MAX_AGENTS, MAX_ASKED,
     MAX_ASKS, MAX_EXCERPT, MAX_MOMENTS, Moment, Noted, Past, Provider, Refusal, Setup, Timeline,
     join_title,
 };
@@ -93,6 +94,7 @@ pub(super) struct Order {
     pub(super) setup: Setup,
     pub(super) text: String,
     pub(super) attached: Vec<Excerpt>,
+    pub(super) kin: Option<Kin>,
 }
 
 struct Queued {
@@ -815,6 +817,7 @@ impl Agents {
         if let Some(organizing) = &order.setup.organizing {
             words.sent = format!("{}\n{}", brief_of(&organizing.forms), words.sent);
         }
+        helpers::first_words(order.kin, &mut words);
         let full = self.kept.len() >= MAX_AGENTS;
         let old = full.then(|| {
             let old = self.kept.iter().filter(|kept| kept.shown.archived);
@@ -842,6 +845,7 @@ impl Agents {
             past: Past::default(),
             archived: false,
             note: None,
+            kin: order.kin,
         };
         self.kept.push(Kept::new(shown));
         let entered = self.enter(id, folder, vec![words.sent], now);
@@ -1004,12 +1008,12 @@ impl Agents {
             fence.ok_or(Refusal::Unsaved)
         });
         let fence = fence.transpose()?;
-        let program_path = setup
-            .notes
-            .as_ref()
-            .and_then(|_| std::env::current_exe().ok())
+        let granted = !setup.grant().is_empty();
+        let program_path = granted
+            .then(|| std::env::current_exe().ok())
+            .flatten()
             .filter(|p| p.to_str().is_some());
-        if setup.notes.is_some() && program_path.is_none() {
+        if granted && program_path.is_none() {
             self.note(
                 id,
                 Act::Trouble("노트 도구를 붙이지 못했습니다. 실행 파일을 찾지 못했습니다".into()),
@@ -1018,7 +1022,7 @@ impl Agents {
         }
         let opening = Opening {
             tools: program_path.as_deref(),
-            access: setup.access().unwrap_or(Access::Reads),
+            grant: setup.grant(),
             home: self.home.to_str().ok_or(Refusal::Unusable)?,
             folder,
             session: session.as_deref(),
@@ -1095,6 +1099,7 @@ impl Agents {
         match &change {
             Decision::Adapted(manner) => setup.manner = *manner,
             Decision::Notes(notes) => setup.notes.clone_from(notes),
+            Decision::Helpers(allowed) if kept.shown.takes_helpers() => setup.helpers = *allowed,
             _ => return Err(Refusal::Invalid),
         }
         if kept.shown.setup == setup {
@@ -1367,6 +1372,9 @@ impl Agents {
 
     pub(super) fn halt(&mut self, id: Id, now: u64) -> Result<(), Refusal> {
         let busy = self.kept(id)?.is_busy();
+        for young in self.helpers(id).map(|one| one.id).collect::<Vec<_>>() {
+            self.halt(young, now)?;
+        }
         self.unqueue(id, now);
         if !busy || !self.live.contains_key(&id) {
             return Ok(());
@@ -1397,8 +1405,14 @@ impl Agents {
             kept.shown.fold();
             kept.changed = true;
         }
+        let parent = kept.shown.kin.map(|kin| kin.of);
         if archived {
             self.dismiss(id, now);
+            for young in self.family(id) {
+                self.shelve(young, true, now)?;
+            }
+        } else if let Some(parent) = parent.filter(|of| self.agent(*of).is_ok_and(|a| a.archived)) {
+            self.shelve(parent, false, now)?;
         }
         Ok(())
     }
@@ -1767,6 +1781,7 @@ impl Agents {
 
     pub(super) fn look(&mut self, now: u64) {
         self.refuse_late(now);
+        self.settle_waits(now);
         let since = |then: u64| now.saturating_sub(then);
         let (mut gone, mut unready, mut lost) = (Vec::new(), Vec::new(), Vec::new());
         let (wanted, mut over) = (!self.queue.is_empty(), Vec::new());
@@ -1943,6 +1958,7 @@ mod tests {
                 past: Past::default(),
                 archived: false,
                 note: None,
+                kin: None,
             };
             agents.kept.push(Kept::new(shown));
             let task = Task {
@@ -2035,7 +2051,13 @@ mod tests {
             let arguments = kestrel_json::parse(b"{}").unwrap();
             let reply = desk
                 .agents
-                .tool(client, &store, name.into(), arguments, Access::Reads)
+                .tool(
+                    client,
+                    &store,
+                    name.into(),
+                    arguments,
+                    kestrel_proto::Access::Reads.into(),
+                )
                 .unwrap()
                 .unwrap_or_else(|| {
                     let Event::Note(ticket, result) =
@@ -2089,7 +2111,13 @@ mod tests {
                 };
                 let args = kestrel_json::parse(br#"{"path":"a.md","text":"after"}"#).unwrap();
                 agents
-                    .tool(client, &store, "append_to_note".into(), args, Access::Adds)
+                    .tool(
+                        client,
+                        &store,
+                        "append_to_note".into(),
+                        args,
+                        kestrel_proto::Access::Adds.into(),
+                    )
                     .unwrap()
             };
             if case == "budget" {

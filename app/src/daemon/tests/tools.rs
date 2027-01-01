@@ -41,7 +41,7 @@ fn mcp_child() {
         command.ask(append.clone()),
         Err(Trouble::Refused(Refusal::Denied))
     );
-    if tools.access == kestrel_proto::Access::Reads {
+    if tools.grant == kestrel_proto::Access::Reads.into() {
         assert!(matches!(
             tools.ask(append),
             Ok(Reply::Tool { failed: true, .. })

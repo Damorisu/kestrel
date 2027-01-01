@@ -3,7 +3,7 @@ use super::notes::{Outcome, reason};
 use super::organize::Plan;
 use super::profiles::Draft;
 use super::schedules::Prompt;
-use super::{Palette, Shell, regions::Area, spaces, terminals};
+use super::{Palette, Shell, helpers, regions::Area, spaces, terminals};
 use crate::note::{Notes, is_entry, shorten};
 use kestrel_base::id::Id as Key;
 use kestrel_proto::{Call, Manner, Setup, Source, clean_name, clean_repository};
@@ -34,6 +34,7 @@ pub(super) enum Purpose {
     Erase(Key),
     Choice(Vec<Choice>),
     Manner(Option<Key>),
+    Helpers(Option<Key>),
     Scope(Option<Key>, Vec<Option<kestrel_proto::Notes>>),
     Cap(Option<Key>),
     Schedule(Prompt),
@@ -62,6 +63,7 @@ pub(super) enum Place {
     Erased(Key),
     Chosen(Setup, bool),
     Adapted(Option<Key>, Manner),
+    Helpers(Option<Key>, bool),
     Scoped(Option<Key>, Option<kestrel_proto::Notes>),
     Capped(Option<Key>, Option<u64>),
     Scheduled(Prompt, Id, String),
@@ -158,6 +160,10 @@ impl Palette {
                 vault.map(|(vault, _)| Place::Journal(vault))
             }
             Purpose::Confirm(call) => (chosen == NEW).then_some(Place::Confirm(call)),
+            Purpose::Helpers(agent) => {
+                let allowed = helpers::is_allowing(chosen);
+                allowed.map(|allowed| Place::Helpers(agent, allowed))
+            }
             Purpose::Source(plans) => {
                 let mut plans = plans.into_iter().zip(FIRST..);
                 let plan = plans.find(|(_, id)| Id(*id) == chosen);
@@ -245,6 +251,7 @@ impl Shell {
             | Purpose::Journal(_)
             | Purpose::Confirm(_)
             | Purpose::Source(_)
+            | Purpose::Helpers(_)
             | Purpose::Forms(_)
             | Purpose::Forget(_) => {}
             Purpose::Choice(_) => {
@@ -408,6 +415,10 @@ impl Shell {
             }
             Place::Confirm(call) => {
                 self.confirm(call);
+                return Ok(());
+            }
+            Place::Helpers(agent, allowed) => {
+                self.allow_helpers(agent, allowed);
                 return Ok(());
             }
             Place::Source(plan) => return self.ask_forms(plan, measure),

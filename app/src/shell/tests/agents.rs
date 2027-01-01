@@ -35,6 +35,7 @@ pub(super) fn agent(project: &Project, title: &str) -> Agent {
         past: Past::default(),
         archived: false,
         note: None,
+        kin: None,
     }
 }
 

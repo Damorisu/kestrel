@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 const ID: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Y";
 const OTHER: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Z";
-const CALLS: [&str; 48] = [
+const CALLS: [&str; 49] = [
     r#""hello","params":{"mode":"window"}"#,
     r#""status""#,
     r#""stop""#,
@@ -56,6 +56,7 @@ const CALLS: [&str; 48] = [
     r#""schedule.add","params":{"target":{"agent":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"},"cadence":{"every":60000},"text":"계속"}"#,
     r#""schedule.set","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","active":true}"#,
     r#""schedule.delete","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""agent.helpers","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","allowed":true}"#,
 ];
 const DIGEST: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -176,6 +177,7 @@ fn agents() -> Vec<Agent> {
             model: asks.first().map(|_| "opus".into()),
             manner: asks.first().map_or(Manner::Asks, |_| Manner::Reads),
             cap: asks.first().map(|ask| ask.id),
+            helpers: !asks.is_empty(),
             ..Setup::usual(Provider::Claude)
         },
         title: "첫 지시".into(),
@@ -196,6 +198,10 @@ fn agents() -> Vec<Agent> {
         note: asks.first().map(|_| Noted {
             vault: "/노트".into(),
             path: "에이전트/첫 지시.md".into(),
+        }),
+        kin: asks.first().map(|_| Kin {
+            of: id(ID),
+            bond: Bond::Advisor,
         }),
         asks,
     };
@@ -695,6 +701,7 @@ fn only_the_window_settles_and_a_tool_only_looks() {
                 | "profile.forget"
                 | "journal.set"
                 | "organized.list"
+                | "agent.helpers"
                 | "organized.keep"
                 | "schedule.add"
                 | "schedule.set"
@@ -1150,7 +1157,7 @@ fn an_organizer_only_reads_a_whole_vault_and_names_its_sources_and_forms() {
         let Call::Run { setup, .. } = &call else {
             panic!("{call:?}")
         };
-        assert_eq!(setup.access(), Some(Access::Saves));
+        assert_eq!(setup.grant(), Access::Saves.into());
         assert_eq!(setup.organizing.as_ref().unwrap().from, wanted);
         assert!(call.allows(Role::App) && !call.allows(Role::Client));
         let line = request(key(3), &call);
@@ -1624,7 +1631,7 @@ fn notes_are_optional_and_tools_have_no_agent_argument() {
         (change, Reply::Done),
         (
             Call::Hello { mode: Mode::Tools },
-            Reply::Tools(Access::Adds),
+            Reply::Tools(Access::Adds.into()),
         ),
         (
             Call::Tool {

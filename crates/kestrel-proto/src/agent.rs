@@ -99,6 +99,21 @@ pub struct Agent {
     pub past: Past,
     pub archived: bool,
     pub note: Option<Noted>,
+    pub kin: Option<Kin>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bond {
+    Helper,
+    Advisor,
+    Member,
+    Heir,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Kin {
+    pub of: Id,
+    pub bond: Bond,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +189,12 @@ const CONDITIONS: [(Condition, &str); 6] = [
     (Condition::Stopped, "stopped"),
     (Condition::Failed, "failed"),
 ];
+const BONDS: [(Bond, &str); 4] = [
+    (Bond::Helper, "helper"),
+    (Bond::Advisor, "advisor"),
+    (Bond::Member, "member"),
+    (Bond::Heir, "heir"),
+];
 const DEEDS: [(Deed, &str); 6] = [
     (Deed::Run, "run"),
     (Deed::Read, "read"),
@@ -227,13 +248,13 @@ fn read_call(value: &Value) -> Read<String> {
     call.map(str::to_owned).ok_or(Refusal::Invalid)
 }
 
-fn flag(members: &mut Object, key: &str, on: bool) {
+pub(crate) fn flag(members: &mut Object, key: &str, on: bool) {
     if on {
         members.insert(key.into(), Value::Bool(true));
     }
 }
 
-fn is_on(value: &Value, key: &str) -> Read<bool> {
+pub(crate) fn is_on(value: &Value, key: &str) -> Read<bool> {
     Ok(read_flag(value, key)?.unwrap_or(false))
 }
 
@@ -425,10 +446,29 @@ impl Act {
     }
 }
 
+impl Bond {
+    pub fn name(&self) -> &'static str {
+        word(&BONDS, self)
+    }
+}
+
+impl Kin {
+    fn decode(value: &Value) -> Read<Self> {
+        Ok(Self {
+            of: read_id(value, "of")?,
+            bond: read_word(value, "bond", &BONDS)?,
+        })
+    }
+}
+
 impl Agent {
     pub fn takes_notes(&self) -> bool {
-        let open = !self.setup.is_plain() && self.setup.organizing.is_none();
-        open && !self.condition.is_busy()
+        self.takes_helpers() && !self.condition.is_busy()
+    }
+
+    pub fn takes_helpers(&self) -> bool {
+        let helper = self.kin.is_some_and(|kin| kin.bond == Bond::Helper);
+        !self.setup.is_plain() && self.setup.organizing.is_none() && !helper
     }
 
     pub fn is_spent(&self) -> bool {
@@ -489,6 +529,10 @@ impl Agent {
             let note = object([("vault", text(&note.vault)), ("path", text(&note.path))]);
             members.insert("note".into(), note);
         }
+        if let Some(Kin { of, bond }) = &self.kin {
+            let kin = [("of", text(of.to_string())), ("bond", text(bond.name()))];
+            members.insert("kin".into(), object(kin));
+        }
         Value::Object(members)
     }
 
@@ -542,6 +586,7 @@ impl Agent {
             past: Past::read(value.get("past"))?,
             archived: is_on(value, "archived")?,
             note: value.get("note").map(Noted::read).transpose()?,
+            kin: value.get("kin").map(Kin::decode).transpose()?,
         })
     }
 }

@@ -349,7 +349,7 @@ impl Daemon {
             }
             Event::Joined(id, key, mut member) => {
                 if member.mode == Mode::Tools {
-                    let Some((_, access)) = self.agents.owner(member.pid) else {
+                    let Some((_, grant)) = self.agents.owner(member.pid) else {
                         self.agents.refused(member.pid);
                         let _ = member
                             .outbox
@@ -358,7 +358,7 @@ impl Daemon {
                     };
                     member.role = Role::Tool;
                     self.members.insert(id, member);
-                    self.send(id, answer(Some(key), &Ok(Reply::Tools(access))).into());
+                    self.send(id, answer(Some(key), &Ok(Reply::Tools(grant))).into());
                     return false;
                 }
                 let (mode, role) = (member.mode, member.role);
@@ -759,6 +759,7 @@ impl Daemon {
                     setup,
                     text,
                     attached,
+                    kin: None,
                 };
                 if order.setup.organizing.is_some() {
                     let asker = (from, key.clone());
@@ -778,7 +779,7 @@ impl Daemon {
                 Reply::Done
             }
             Call::Tool { name, arguments } => {
-                let Some((owner, access)) = self.agents.owner(pid) else {
+                let Some((owner, grant)) = self.agents.owner(pid) else {
                     self.agents.refused(pid);
                     return Err(Refusal::Denied);
                 };
@@ -790,7 +791,7 @@ impl Daemon {
                 };
                 return self
                     .agents
-                    .tool(client, &self.store, name, arguments, access);
+                    .tool(client, &self.store, name, arguments, grant);
             }
             Call::Manner { id, manner } => {
                 self.agents
@@ -853,6 +854,11 @@ impl Daemon {
             }
             Call::Journal { vault } => {
                 self.agents.keep_journal(vault)?;
+                Reply::Done
+            }
+            Call::Helpers { id, allowed } => {
+                let change = audit::Decision::Helpers(allowed);
+                self.agents.adapt(id, change, now())?;
                 Reply::Done
             }
             Call::Organized { vault } => Reply::Organized(self.agents.organized().of(&vault)),

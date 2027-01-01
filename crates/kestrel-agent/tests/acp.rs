@@ -47,7 +47,7 @@ fn opening<'a>(session: Option<&'a str>, model: Option<&'a str>) -> Opening<'a> 
     Opening {
         home: "/홈",
         tools: None,
-        access: Access::Reads,
+        grant: Access::Reads.into(),
         folder: "/일감",
         session,
         model,
@@ -1293,7 +1293,7 @@ fn agy_note_server_contract() {
     assert!(matches!(retry.first(), Some(Heard::Act(Act::Trouble(_)))));
     assert!(sent(&retry)[0].contains(r#""mcpServers":[]"#));
     for (server, name, adds, manner, ok) in NOTE_CASES {
-        o.access = if adds { Access::Adds } else { Access::Reads };
+        o.grant = granted(adds, manner);
         o.manner = manner;
         let mut acp = Acp::new(7, Some(&o));
         assert!(sent(&hear(&mut acp, GREETED)).join("").contains(

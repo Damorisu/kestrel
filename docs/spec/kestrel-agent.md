@@ -41,7 +41,7 @@
 
 - claude 2.1.358로 2026-12-24와 25일에 잰 구조를 따른다. 줄 단위 JSON이고 `type`으로 나뉜다. 모르는 `type`·`subtype`과 모르는 멤버는 무시한다. 다만 허용을 묻는 요청의 입력은 모르는 멤버도 모두 보인다.
 - `Claude::arguments(opening)`이 인자를 만든다. `-p`, 양쪽 `stream-json`, `--verbose`, `--permission-prompt-tool stdio`, `--permission-mode manual`, `--setting-sources` 빈 값, `--strict-mcp-config`, `--no-chrome`, `--disable-slash-commands`, `--tools`는 늘 있다. 있으면 `--append-system-prompt-file <파일>`, `--model <번호>`, `--resume <번호>`를 더한다.
-- `--tools`에는 `Bash`·`Read`·`Edit`·`Write`·`NotebookEdit`·`Grep`·`Glob`·`WebFetch`·`WebSearch`·`Task`·`TaskStop`만 적는다. 적지 않으면 예약 실행, 원격 실행, 다른 세션에 말 걸기처럼 창에서 다룰 수 없는 도구까지 켜진다. 읽기만이면 `Read`·`Grep`·`Glob`·`WebFetch`·`WebSearch`만 적고, `Opening.access`가 `Saves`면 빈 값을 주어 내장 도구를 모두 끈다. 다른 도구가 켜졌다고 알려 오면 `Unfit`이다.
+- `--tools`에는 `Bash`·`Read`·`Edit`·`Write`·`NotebookEdit`·`Grep`·`Glob`·`WebFetch`·`WebSearch`·`Task`·`TaskStop`만 적는다. 적지 않으면 예약 실행, 원격 실행, 다른 세션에 말 걸기처럼 창에서 다룰 수 없는 도구까지 켜진다. 읽기만이면 `Read`·`Grep`·`Glob`·`WebFetch`·`WebSearch`만 적고, `Opening.grant`의 노트가 `Saves`면 빈 값을 주어 내장 도구를 모두 끈다. 다른 도구가 켜졌다고 알려 오면 `Unfit`이다.
 - `Claude::ENVIRONMENT`는 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 하나다. 없으면 claude가 허용을 묻지 않고 사용자의 claude 폴더에 기억 파일을 쓴다.
 - 설정을 읽지 않게 하는 까닭: 저장소에 적힌 claude 설정은 묻지 않고 훅을 실행하고 명령을 미리 허용할 수 있다. 지침 글은 데몬이 파일로 모아 넘긴다.
 - `initialize`에 `PreToolUse` 훅을 등록한다. claude는 도구마다 실행하기 전에 `hook_callback`을 보내고 답이 올 때까지 기다린다. 답은 `Pass`면 빈 객체, `Ask`면 `permissionDecision: ask`, `Except`면 `Grep`의 `glob` 맨 뒤에 제외할 이름을 더한 입력이다. claude는 오류로 답하면 묻지 않고 실행하고, 답 없이 연결이 끊기면 실행하지 않는다. 그래서 판단하지 못한 것도 오류가 아니라 `ask`로 답하고, 답을 쓰지 못하면 에이전트를 끝낸다. 훅을 거치지 않은 요청은 `Guard`가 보지 못한 것이라 묻지 않고 거부한다. 훅을 거치지 않은 도구가 성공하면 `Unfit`이다. 한 호출을 서로 다른 도구로 알려 와도, 닫힌 뒤라도 `Unfit`이다. `Glob`은 이름만 보이고 글을 읽지 않으므로 비밀 파일의 이름이 나와도 묻지 않는다.
@@ -191,7 +191,7 @@
 ## 노트 도구
 
 - 셋 모두 `Setup.notes`가 있을 때만 붙인다. 서버 이름은 `kestrel`, 명령은 데몬 자신의 실행 파일의 절대 경로, 인자는 `mcp` 하나, 환경은 더하지 않는다. `Opening`에 `tools: Option<&Path>`(실행 파일)와 `adds: bool`을 더한다.
-- 어댑터는 스스로 허용하지 않는다. 우리 서버의 정해진 도구 이름일 때만 데몬의 판단에 자기 것(`Look.own`)이라고 알리고, 데몬은 에이전트가 일하는 중일 때만 사람에게 묻지 않고 지나가게 한다. 범위를 지키고 덧붙이기를 묻는 것도 데몬이다. 서버 이름이 다르거나 도구 이름이 다르면 지금처럼 거부하거나 `Unfit`이다. 무엇이 정해진 이름인지는 `kestrel_mcp::offers`와 `Opening.access`가 정한다. 방식이 `Reads`면 `Adds`도 `Reads`로 본다.
+- 어댑터는 스스로 허용하지 않는다. 우리 서버의 정해진 도구 이름일 때만 데몬의 판단에 자기 것(`Look.own`)이라고 알리고, 데몬은 에이전트가 일하는 중일 때만 사람에게 묻지 않고 지나가게 한다. 범위를 지키고 덧붙이기를 묻는 것도 데몬이다. 서버 이름이 다르거나 도구 이름이 다르면 지금처럼 거부하거나 `Unfit`이다. 무엇이 정해진 이름인지는 `kestrel_mcp::offers`와 `Opening.grant`가 정한다.
 - 부름과 결과는 데몬만 기록한다. `search_notes`는 찾기(찾을 말), `list_notes`는 찾기(폴더), `read_note`는 읽기(경로), `append_to_note`는 쓰기(경로), `save_organized_note`는 쓰기(제목), `list_agents`는 그 밖.
 - 붙지 못하면 기록에 ‘노트 도구를 붙이지 못했습니다’와 까닭을 한 줄 남기고 일은 이어 간다.
 - 실측(2026-12-27, 가짜 서버):

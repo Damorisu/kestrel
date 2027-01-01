@@ -3,7 +3,7 @@ use kestrel_json::{
     rpc::{self, Id, Message, Mode, RpcError},
     to_string,
 };
-use kestrel_proto::Access;
+use kestrel_proto::{Access, Grant, MAX_INSTRUCTION};
 use std::collections::HashMap;
 
 pub const MAX_LINE: usize = 1 << 20;
@@ -22,6 +22,14 @@ pub const FORMS: [&str; 8] = [
 const CURRENT: &str = "2025-11-25";
 const APPEND: &str = "append_to_note";
 const SAVE: &str = "save_organized_note";
+const START: &str = "start_agent";
+const WAIT: &str = "wait_agent";
+const TELL: &str = "tell_agent";
+const STOP: &str = "stop_agent";
+const AGENTS: &str = "list_agents";
+const CREW: [&str; 4] = [START, WAIT, TELL, STOP];
+const PROVIDERS: [&str; 3] = ["claude", "agy", "codex"];
+const OPTIONAL: [&str; 5] = ["folder", "tool", "model", "read_only", "name"];
 
 fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
     let mut o = Object::new();
@@ -66,9 +74,33 @@ const TOOLS: &[Tool] = &[
         fields: &["path", "text"],
     },
     Tool {
-        name: "list_agents",
-        description: "같은 프로젝트의 에이전트 이름과 도구, 상태를 나열한다.",
+        name: AGENTS,
+        description: "같은 프로젝트의 에이전트 이름과 도구, 상태를 나열한다. \
+            네가 만든 하위 에이전트에는 맨 앞에 번호가 있다.",
         fields: &[],
+    },
+    Tool {
+        name: START,
+        description: "하위 에이전트를 만들어 일을 맡긴다. 같은 작업 폴더에서 너보다 넓지 않은 권한으로 \
+            바로 일을 시작하고, 번호를 돌려준다. 너와 나눈 대화는 보지 못하므로 task에 필요한 것을 모두 적는다. \
+            한 번에 4개, 모두 12개까지다.",
+        fields: &["task", "name", "tool", "model", "read_only"],
+    },
+    Tool {
+        name: WAIT,
+        description: "네가 만든 하위 에이전트가 일을 마칠 때까지 기다려 답과 바꾼 파일을 받는다. \
+            seconds 안에 끝나지 않으면 지금 상태를 돌려준다.",
+        fields: &["agent", "seconds"],
+    },
+    Tool {
+        name: TELL,
+        description: "네가 만든 하위 에이전트에게 이어서 지시한다.",
+        fields: &["agent", "task"],
+    },
+    Tool {
+        name: STOP,
+        description: "네가 만든 하위 에이전트를 멈춘다.",
+        fields: &["agent"],
     },
     Tool {
         name: SAVE,
@@ -84,14 +116,18 @@ const TOOLS: &[Tool] = &[
     },
 ];
 
-pub fn offers(access: Access, name: &str) -> bool {
+pub fn offers(grant: impl Into<Grant>, name: &str) -> bool {
+    let Grant { notes, helpers } = grant.into();
     let known = TOOLS.iter().any(|tool| tool.name == name);
-    known
-        && match access {
-            Access::Reads => !matches!(name, APPEND | SAVE),
-            Access::Adds => true,
-            Access::Saves => name == SAVE,
-        }
+    let listed = helpers && name == AGENTS;
+    let notes = match notes {
+        _ if CREW.contains(&name) => helpers,
+        None => listed,
+        Some(Access::Reads) => !matches!(name, APPEND | SAVE),
+        Some(Access::Adds) => true,
+        Some(Access::Saves) => name == SAVE,
+    };
+    known && notes
 }
 
 fn range(key: &str) -> Option<(u64, u64)> {
@@ -99,6 +135,7 @@ fn range(key: &str) -> Option<(u64, u64)> {
         "limit" => Some((20, 50)),
         "from_line" => Some((1, u64::MAX)),
         "lines" => Some((1000, 1000)),
+        "seconds" => Some((300, 600)),
         _ => None,
     }
 }
@@ -116,7 +153,7 @@ impl Tool {
                     ("default", num(default)),
                 ])
             } else {
-                if k != "folder" {
+                if !OPTIONAL.contains(&k) {
                     required.push(text(k));
                 }
                 match k {
@@ -134,7 +171,12 @@ impl Tool {
                         ("type", text("string")),
                         ("enum", Value::Array(FORMS.map(text).into())),
                     ]),
-                    "title" => obj([
+                    "tool" => obj([
+                        ("type", text("string")),
+                        ("enum", Value::Array(PROVIDERS.map(text).into())),
+                    ]),
+                    "read_only" => obj([("type", text("boolean"))]),
+                    "title" | "name" => obj([
                         ("type", text("string")),
                         ("minLength", num(1)),
                         ("maxLength", num(MAX_TITLE as u64)),
@@ -153,7 +195,7 @@ impl Tool {
         let hints = obj([
             (
                 "readOnlyHint",
-                Value::Bool(offers(Access::Reads, self.name)),
+                Value::Bool(offers(Access::Reads, self.name) || self.name == WAIT),
             ),
             ("destructiveHint", Value::Bool(false)),
             ("openWorldHint", Value::Bool(false)),
@@ -183,12 +225,30 @@ pub enum Action<'a> {
         body: &'a str,
     },
     Agents,
+    Start(Errand<'a>),
+    Wait(&'a str, u64),
+    Tell(&'a str, &'a str),
+    Stop(&'a str),
 }
 
-pub fn check<'a>(name: &str, args: &'a Value, access: Access) -> Result<Action<'a>, &'static str> {
+#[derive(Debug, Clone, Copy)]
+pub struct Errand<'a> {
+    pub task: &'a str,
+    pub name: Option<&'a str>,
+    pub tool: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub reads: bool,
+}
+
+pub fn check<'a>(
+    name: &str,
+    args: &'a Value,
+    grant: impl Into<Grant>,
+) -> Result<Action<'a>, &'static str> {
+    let grant = grant.into();
     let tool = TOOLS
         .iter()
-        .find(|tool| tool.name == name && offers(access, name))
+        .find(|tool| tool.name == name && offers(grant, name))
         .ok_or("tools/list에 있는 도구를 고르세요")?;
     let o = args.as_object().ok_or("arguments에 객체를 주세요")?;
     if o.iter().any(|(k, _)| !tool.fields.contains(&k)) {
@@ -208,9 +268,35 @@ pub fn check<'a>(name: &str, args: &'a Value, access: Access) -> Result<Action<'
         };
         n.filter(|n| (1..=max).contains(n))
             .map(|v| v as usize)
-            .ok_or("양의 정수를 주세요. limit은 50, lines는 1000까지입니다")
+            .ok_or("양의 정수를 주세요. limit은 50, lines는 1000, seconds는 600까지입니다")
+    };
+    let given = |k| args.get(k).map(|_| string(k)).transpose();
+    let task = || {
+        let task = string("task")?;
+        let fits = !task.trim().is_empty() && task.len() <= MAX_INSTRUCTION;
+        fits.then_some(task).ok_or("task를 24 KiB까지 적으세요")
     };
     Ok(match name {
+        START => {
+            let tool = given("tool")?;
+            if tool.is_some_and(|tool| !PROVIDERS.contains(&tool)) {
+                return Err("tool을 스키마의 이름 가운데 하나로 주세요");
+            }
+            let reads = args.get("read_only").map(Value::as_bool);
+            Action::Start(Errand {
+                task: task()?,
+                name: given("name")?,
+                tool,
+                model: given("model")?,
+                reads: match reads {
+                    None => false,
+                    Some(reads) => reads.ok_or("read_only를 참이나 거짓으로 주세요")?,
+                },
+            })
+        }
+        WAIT => Action::Wait(string("agent")?, count("seconds")? as u64),
+        TELL => Action::Tell(string("agent")?, task()?),
+        STOP => Action::Stop(string("agent")?),
         "search_notes" => {
             let q = string("query")?;
             if q.trim().is_empty() || q.chars().count() > 200 {
@@ -259,7 +345,7 @@ pub enum Step {
 
 pub struct Server {
     version: String,
-    tools: Result<Access, String>,
+    tools: Result<Grant, String>,
     ready: bool,
     pending: HashMap<Id, (Option<Value>, u64)>,
 }
@@ -291,7 +377,7 @@ fn result(id: Id, s: &str, failed: bool) -> String {
 }
 
 impl Server {
-    pub fn new(version: &str, tools: Result<Access, String>) -> Self {
+    pub fn new(version: &str, tools: Result<Grant, String>) -> Self {
         Self {
             version: version.into(),
             tools,
@@ -440,7 +526,7 @@ mod tests {
 
     #[test]
     fn negotiation_and_discovery() {
-        let mut s = Server::new("test", Ok(Access::Adds));
+        let mut s = Server::new("test", Ok(Access::Adds.into()));
         assert!(sent(&mut s, b"[]").contains("-32600"));
         assert!(sent(&mut s, b"{").contains("-32700"));
         assert!(sent(&mut s, CALL.as_bytes()).contains("-32002"));
@@ -471,10 +557,20 @@ mod tests {
 
     #[test]
     fn advertised_access_and_schemas() {
+        let helpers = Grant {
+            notes: None,
+            helpers: true,
+        };
+        let all = Grant {
+            notes: Some(Access::Adds),
+            helpers: true,
+        };
         for (access, n) in [
-            (Ok(Access::Adds), 6),
-            (Ok(Access::Reads), 4),
-            (Ok(Access::Saves), 1),
+            (Ok(all), 10),
+            (Ok(helpers), 5),
+            (Ok(Access::Adds.into()), 6),
+            (Ok(Access::Reads.into()), 4),
+            (Ok(Access::Saves.into()), 1),
             (Err("denied".into()), 0),
         ] {
             let mut s = Server::new("test", access);
@@ -492,8 +588,10 @@ mod tests {
             for tool in tools {
                 assert!(to_string(tool).unwrap().len() < 5000);
                 let name = tool.get("name").and_then(Value::as_str).unwrap();
-                let write = matches!(name, APPEND | SAVE);
-                assert!(!write || n == 6 || name == SAVE && n == 1);
+                let write = matches!(name, APPEND | SAVE | START | TELL | STOP);
+                let note = matches!(name, APPEND | SAVE);
+                assert!(!note || matches!(n, 6 | 10) || name == SAVE && n == 1);
+                assert!(!CREW.contains(&name) || matches!(n, 5 | 10));
                 assert_eq!(
                     tool.get("annotations").unwrap().get("readOnlyHint"),
                     Some(&Value::Bool(!write))
@@ -511,7 +609,7 @@ mod tests {
 
     #[test]
     fn limits_cancel_and_reuse() {
-        let mut s = Server::new("test", Ok(Access::Adds));
+        let mut s = Server::new("test", Ok(Access::Adds.into()));
         s.take(INIT);
         for i in 0..16 {
             assert!(matches!(
@@ -542,7 +640,7 @@ mod tests {
 
     #[test]
     fn wrong_arguments_are_results() {
-        let mut s = Server::new("test", Ok(Access::Adds));
+        let mut s = Server::new("test", Ok(Access::Adds.into()));
         s.take(INIT);
         assert!(
             sent(&mut s, CALL.replace("list_agents", "read_note").as_bytes())
@@ -579,6 +677,43 @@ mod tests {
             )
             .is_err()
         );
+        let crew = Grant {
+            notes: None,
+            helpers: true,
+        };
+        let task = ("task", text("해"));
+        for (name, args, fine) in [
+            (START, obj([task.clone()]), true),
+            (
+                START,
+                obj([
+                    task.clone(),
+                    ("tool", text("agy")),
+                    ("read_only", Value::Bool(true)),
+                ]),
+                true,
+            ),
+            (START, obj([task.clone(), ("tool", text("command"))]), false),
+            (START, obj([task.clone(), ("read_only", num(1))]), false),
+            (START, obj([("task", text(" "))]), false),
+            (
+                START,
+                obj([("task", text(&"x".repeat(MAX_INSTRUCTION + 1)))]),
+                false,
+            ),
+            (WAIT, obj([("agent", text("A1"))]), true),
+            (
+                WAIT,
+                obj([("agent", text("A1")), ("seconds", num(601))]),
+                false,
+            ),
+            (TELL, obj([("agent", text("A1"))]), false),
+            (TELL, obj([("agent", text("A1")), task]), true),
+            (STOP, obj([]), false),
+        ] {
+            assert_eq!(check(name, &args, crew).is_ok(), fine, "{name} {args:?}");
+            assert!(check(name, &args, Access::Adds).is_err());
+        }
         let a = obj([("path", text("a")), ("text", text(&"x".repeat(16384)))]);
         assert!(check(APPEND, &a, Access::Adds).is_ok());
         assert!(check(APPEND, &a, Access::Reads).is_err());
@@ -603,7 +738,7 @@ mod tests {
             "mcp",
             &[INIT, CALL.as_bytes(), CANCEL.as_bytes()],
             |bytes| {
-                let mut s = Server::new("test", Ok(Access::Adds));
+                let mut s = Server::new("test", Ok(Access::Adds.into()));
                 s.take(INIT);
                 let mut pending = std::collections::HashSet::new();
                 let mut take = |line: &[u8]| {

@@ -137,6 +137,7 @@ impl Shell {
             near: self.has_near(),
             confirm: self.confirming().is_some(),
             organize: self.can_organize(),
+            helpers: self.can_allow_helpers(),
         }
     }
 

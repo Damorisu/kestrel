@@ -81,6 +81,7 @@ pub(crate) fn demo() -> Result<(Overview, Timeline)> {
         past: Past::default(),
         archived: false,
         note: None,
+        kin: None,
     };
     let project = Project {
         id: project,

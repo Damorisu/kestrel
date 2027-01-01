@@ -210,8 +210,9 @@ impl Shell {
         p.text(line(inner, y, LINE)?, &heading, strong, Role::Text, false)?;
         y += LINE;
         let agent = self.projects.agent_by(card.agent);
-        let who = agent.map_or("", |agent| agent.title.as_str());
-        p.text(line(inner, y, LINE)?, who, plain, Role::Muted, false)?;
+        let who = agent.map(|agent| self.projects.known_as(agent));
+        let who = who.unwrap_or_default();
+        p.text(line(inner, y, LINE)?, &who, plain, Role::Muted, false)?;
         y += LINE;
         let place = agent.map(|agent| self.projects.place(agent.space));
         let title = if card.is_append() {

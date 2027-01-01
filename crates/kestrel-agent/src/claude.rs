@@ -273,7 +273,7 @@ fn patch(result: &Value) -> (u64, u64, String) {
 
 fn tools(opening: Option<&Opening>) -> &'static [&'static str] {
     match opening {
-        Some(opening) if opening.access == Access::Saves => &[],
+        Some(opening) if opening.grant.notes == Some(Access::Saves) => &[],
         Some(opening) if opening.manner == Manner::Reads => &READING,
         _ => &TOOLS,
     }

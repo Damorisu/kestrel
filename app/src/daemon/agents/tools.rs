@@ -1,3 +1,4 @@
+use super::helpers::short;
 use super::{Act, Agents, Ask, Deed, Event, Id, Judge, Order, Value, mask_text};
 use crate::{
     daemon::{
@@ -13,7 +14,7 @@ use crate::{
 };
 use kestrel_json::rpc;
 use kestrel_mcp::{Action, check};
-use kestrel_proto::{Access, Material, Refusal, Reply};
+use kestrel_proto::{Access, Grant, Material, Refusal, Reply};
 use kestrel_vault::Vault;
 use std::{
     collections::BTreeMap,
@@ -61,6 +62,7 @@ pub(in crate::daemon) struct Tools {
     workers: BTreeMap<String, Worker>,
     pending: BTreeMap<u64, (Client, Option<Instant>)>,
     gathering: BTreeMap<u64, (Asker, Order)>,
+    pub(super) waits: BTreeMap<u64, (Id, u64)>,
     pub(super) approvals: BTreeMap<u64, (Vault, String, String)>,
     pub(in crate::daemon) finished: Vec<(u64, rpc::Id, Result<Reply, Refusal>)>,
 }
@@ -124,6 +126,14 @@ fn reply(result: Result<String, &str>) -> Reply {
 }
 
 impl Tools {
+    pub(super) fn hold(&mut self, ticket: u64, client: Client) {
+        self.pending.insert(ticket, (client, None));
+    }
+
+    pub(super) fn is_held(&self, ticket: u64) -> bool {
+        self.pending.contains_key(&ticket)
+    }
+
     fn ticket(&mut self) -> u64 {
         self.serial += 1;
         u64::MAX - self.serial
@@ -198,7 +208,7 @@ impl Agents {
         self.organize(order, all, sources, at).map(Reply::Added)
     }
 
-    pub(in crate::daemon) fn owner(&self, pid: i32) -> Option<((Id, u64), Access)> {
+    pub(in crate::daemon) fn owner(&self, pid: i32) -> Option<((Id, u64), Grant)> {
         let running = self
             .live
             .iter()
@@ -209,7 +219,8 @@ impl Agents {
         if live.stopping.is_some() || live.runner.is_closed() || !agent.condition.is_busy() {
             return None;
         }
-        Some((owner, agent.setup.access()?))
+        let grant = agent.setup.grant();
+        (!grant.is_empty()).then_some((owner, grant))
     }
 
     pub(in crate::daemon) fn refused(&mut self, pid: i32) {
@@ -225,7 +236,7 @@ impl Agents {
         store: &Store,
         name: String,
         args: Value,
-        access: Access,
+        grant: Grant,
     ) -> Result<Option<Reply>, Refusal> {
         let failed = |why| Ok(Some(reply(Err(why))));
         let id = client.owner.0;
@@ -239,7 +250,7 @@ impl Agents {
         if let Err(why) = crate::note::tools::admit(&mut live.calls, waiting) {
             return failed(why);
         }
-        let action = match check(&name, &args, access) {
+        let action = match check(&name, &args, grant) {
             Ok(action) => action,
             Err(why) => {
                 let _ = self
@@ -250,13 +261,15 @@ impl Agents {
             }
         };
         let ticket = self.tools.ticket();
+        if let Action::Start(_) | Action::Wait(..) | Action::Tell(..) | Action::Stop(_) = action {
+            return self.command_helper(client, store, &action, ticket);
+        }
         let agent = self.agent(id)?;
-        let scope = agent.setup.notes.clone().ok_or(Refusal::Denied)?;
         let mut origin = None;
         let (deed, what) = match action {
             Action::Read(path, ..) => (Deed::Read, path),
             Action::Append(path, _) => (Deed::Write, path),
-            Action::List(folder) => (Deed::Search, folder.unwrap_or(&scope.folder)),
+            Action::List(folder) => (Deed::Search, folder.unwrap_or_default()),
             Action::Search(query, _) => (Deed::Search, query),
             Action::Save { form, title, .. } => {
                 if !self.organized.is_open() {
@@ -264,6 +277,9 @@ impl Agents {
                 }
                 origin = Some(self.origin(agent, store, form)?);
                 (Deed::Write, title)
+            }
+            Action::Start(_) | Action::Wait(..) | Action::Tell(..) | Action::Stop(_) => {
+                return Err(Refusal::Denied);
             }
             Action::Agents => {
                 let (_, spaces) = store.space(agent.space).ok_or(Refusal::Missing)?;
@@ -278,12 +294,14 @@ impl Agents {
                     } else {
                         format!("에이전트 {}", i + 1)
                     };
-                    format!(
-                        "{}\t{}\t{}",
-                        name,
-                        a.setup.provider.name(),
-                        a.condition.name()
-                    )
+                    let own = a.kin.is_some_and(|kin| kin.of == id);
+                    let number = if own {
+                        format!("{}\t", short(a.id))
+                    } else {
+                        String::new()
+                    };
+                    let (tool, state) = (a.setup.provider.name(), a.condition.name());
+                    format!("{number}{name}\t{tool}\t{state}")
                 });
                 let result = rows.collect::<Vec<_>>().join("\n");
                 let call = format!("note-{ticket}");
@@ -308,7 +326,11 @@ impl Agents {
                 return Ok(Some(reply(Ok(result))));
             }
         };
-        let what = what.to_owned();
+        let scope = self.agent(id)?.setup.notes.clone().ok_or(Refusal::Denied)?;
+        let what = match &action {
+            Action::List(None) => scope.folder.clone(),
+            _ => what.to_owned(),
+        };
         let work = Work::Tool {
             origin,
             folder: scope.folder,
@@ -404,7 +426,7 @@ impl Agents {
         self.finish_tool(ticket, result);
     }
 
-    fn finish_tool(&mut self, ticket: u64, result: Result<String, &str>) {
+    pub(super) fn finish_tool(&mut self, ticket: u64, result: Result<String, &str>) {
         if let Some((client, _)) = self.tools.pending.remove(&ticket) {
             let failed = result.is_err();
             self.note(
@@ -454,7 +476,7 @@ impl Agents {
             .map(|(&ticket, (client, deadline))| (ticket, client.owner.0, deadline.is_some()))
             .collect::<Vec<_>>();
         for (ticket, id, reading) in tickets {
-            if reading {
+            if reading || self.tools.waits.remove(&ticket).is_some() {
                 self.finish_tool(ticket, Err(why));
             } else if self.tools.approvals.contains_key(&ticket) {
                 let _ = self.settle(id, ticket, false, Judge::End, "", at);
