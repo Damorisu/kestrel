@@ -1264,7 +1264,12 @@ fn many_extra_keys() {
     let mut agent = busy();
     let start = std::time::Instant::now();
     let heard = hear(&mut agent, &request);
-    assert!(start.elapsed().as_secs() < 1);
+    let limit = std::time::Duration::from_secs(1);
+    assert!(kestrel_base::speed::is_within(
+        "100,000 keys",
+        start.elapsed(),
+        limit
+    ));
     assert!(matches!(heard.last(),Some(Heard::Ask(a)) if a.cut && a.detail.contains("k0")));
 }
 

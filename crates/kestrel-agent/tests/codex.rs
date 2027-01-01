@@ -4,9 +4,10 @@ mod common;
 
 use common::*;
 use kestrel_agent::*;
+use kestrel_base::speed::is_within;
 use kestrel_json::{Value, parse, to_string};
 use kestrel_proto::{Act, Deed, End, MAX_ASKED, Manner, Model, Provider};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const TURN: &str = include_str!("../../../tests/data/agents/codex-turn.jsonl");
 const GREETED: &str = r#"{"id":1,"result":{"userAgent":"kestrel/0.177.4 (Mac OS 27.2.1; arm64) unknown (kestrel; 1)"}}"#;
@@ -1808,7 +1809,8 @@ fn asking_again_about_a_large_change_stays_cheap() {
         for id in 4..2_000 {
             hear(&mut codex, &asks_files(id, "f-1", ""));
         }
-        assert!(start.elapsed().as_secs() < 2);
+        let limit = Duration::from_secs(2);
+        assert!(is_within("2,000 requests", start.elapsed(), limit));
     }
 }
 
@@ -1822,7 +1824,8 @@ fn a_long_number_is_refused_with_many_changes_too() {
         assert!(busy().hear(&fine, 5, &guard).is_ok());
         let start = Instant::now();
         assert!(busy().hear(&long, 5, &guard).is_err());
-        assert!(start.elapsed().as_secs() < 1);
+        let limit = Duration::from_secs(1);
+        assert!(is_within("a long number", start.elapsed(), limit));
     }
 }
 

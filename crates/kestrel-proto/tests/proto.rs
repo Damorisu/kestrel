@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-use kestrel_base::id::Id;
+use kestrel_base::{id::Id, speed::is_within};
 use kestrel_json::{Value, parse, rpc, to_string};
 use kestrel_proto::*;
 use std::time::{Duration, Instant};
@@ -1347,7 +1347,8 @@ fn a_title_and_its_labels_are_written_on_one_line() {
     let many: String = (0..200_000).map(|n| format!(" #{n}")).collect();
     let start = Instant::now();
     assert_eq!(split_title(&format!("표{many}")), None);
-    assert!(start.elapsed() < Duration::from_secs(1));
+    let limit = Duration::from_secs(1);
+    assert!(is_within("200,000 labels", start.elapsed(), limit));
 }
 
 #[test]

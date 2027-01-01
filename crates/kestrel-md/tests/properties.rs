@@ -1,6 +1,7 @@
 #![allow(clippy::panic, clippy::unwrap_used)]
 
 use kestrel_base::rng::Rng;
+use kestrel_base::speed::is_within;
 use kestrel_md::{Part, Property, Span, Value, parse};
 use std::time::{Duration, Instant};
 
@@ -191,7 +192,8 @@ fn any_front_matter_is_read_quickly_and_in_order() {
             let document = parse(&source).unwrap();
             let clock = Instant::now();
             let _ = document.properties(&source);
-            assert!(clock.elapsed() < Duration::from_secs(1), "{part:?}");
+            let limit = Duration::from_secs(1);
+            assert!(is_within(part, clock.elapsed(), limit));
         }
     }
 }
