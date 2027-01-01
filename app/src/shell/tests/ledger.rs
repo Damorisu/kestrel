@@ -8,6 +8,7 @@ use crate::note::ledger::read;
 use crate::shell::commands::{JUDGE, READ_OR_EDIT};
 use kestrel_base::id::Id as Key;
 use kestrel_proto::{Call, Judged, Ledger, Overview, Project, Proposal, Refusal, Reply, Verdict};
+use kestrel_ui::Motion;
 
 const TEXT: &str = "---\ntype: ledger\n---\n\n| 번호 | 원문 | 판정 기준 | 상태 | 증거 |\n|---|---|---|---|---|\n| K1 | 표를 그려 | 보인다 | PASS | 사진 |\n| K2 | 저장해 | 남는다 | FAIL | |\n| K3 | 지워 | 없다 | | |\n";
 
@@ -93,9 +94,10 @@ fn what_a_person_did_not_settle_stays_open() {
         "{records}"
     );
     press_text(&mut tied.shell, Area::Records, "K2 저장해");
+    let rows = tied.sees(Area::Results);
     assert!(
-        tied.sees(Area::Results)
-            .contains("저장 시험 — 검토|제안대로 PASS")
+        rows.contains("지금 FAIL|저장해|판정 기준|남는다|저장 시험 — 검토|제안대로 PASS"),
+        "{rows}"
     );
     enter(&mut tied, false);
     assert_eq!(asked(&tied), []);
@@ -151,12 +153,23 @@ fn a_table_that_changed_outside_is_not_settled() {
     enter(&mut tied, true);
     assert!(told(&tied).1.contains("표가 바뀌어"), "{:?}", told(&tied));
     assert_eq!(folder.read("원장.md"), other);
+    assert_eq!(asked(&tied), []);
     command(&mut tied.shell, READ_OR_EDIT);
-    typed(&mut tied.shell, "쓰던 글");
+    let to = Motion::TextEnd;
+    send(
+        &mut tied.shell,
+        Event::Edit(Edit::Move { to, shift: false }),
+    );
+    typed(&mut tied.shell, "\n쓰던 글\n");
     judge(&mut tied);
     let third = other.replace("지워", "두어");
     folder.write("원장.md", &third);
     enter(&mut tied, true);
+    assert!(
+        folder
+            .read("원장 (충돌).md")
+            .contains("| K2 | 저장하지 마 | 남는다 | PASS | 봄 |")
+    );
     assert_eq!(asked(&tied), []);
     assert_eq!(folder.read("원장.md"), third);
 }

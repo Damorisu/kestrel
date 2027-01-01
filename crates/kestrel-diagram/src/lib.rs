@@ -30,25 +30,23 @@ pub enum Why {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Trouble {
-    pub line: usize,
+    pub line: Option<usize>,
     pub why: Why,
 }
 impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}번째 줄: {}",
-            self.line,
-            match self.why {
-                Why::Unsupported => "지원하지 않는 문장입니다",
-                Why::Syntax => "문장의 형식이 잘못되었습니다",
-                Why::Empty => "그림이 비었습니다",
-                Why::TooLong => "글이 너무 깁니다",
-                Why::TooMany => "항목이 너무 많습니다",
-                Why::TooDeep => "너무 깊게 겹쳤습니다",
-                Why::Tangled => "그림이 너무 복잡합니다",
-            }
-        )
+        if let Some(line) = self.line {
+            write!(f, "{line}번째 줄: ")?;
+        }
+        f.write_str(match self.why {
+            Why::Unsupported => "지원하지 않는 문장입니다",
+            Why::Syntax => "문장의 형식이 잘못되었습니다",
+            Why::Empty => "그림이 비었습니다",
+            Why::TooLong => "글이 너무 깁니다",
+            Why::TooMany => "항목이 너무 많습니다",
+            Why::TooDeep => "너무 깊게 겹쳤습니다",
+            Why::Tangled => "그림이 너무 복잡합니다",
+        })
     }
 }
 impl std::error::Error for Trouble {}
@@ -140,14 +138,15 @@ impl Diagram {
         self.title.as_deref()
     }
     pub fn count(&self) -> usize {
-        self.nodes.len() + self.edges.len()
+        let nodes = self.nodes.iter().filter(|node| node.shape != Shape::Band);
+        nodes.count() + self.edges.len()
     }
     pub fn lay_out(
         &self,
         width: f64,
         measure: &dyn Measure,
     ) -> std::result::Result<Picture, Trouble> {
-        layout::picture(self, width, measure).map_err(|why| Trouble { line: 1, why })
+        layout::picture(self, width, measure).map_err(|why| Trouble { line: None, why })
     }
 }
 trait Access<T> {

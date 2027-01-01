@@ -202,7 +202,7 @@ fn an_agent_is_given_work_in_a_tab_of_its_own() {
     assert_eq!(tied.sees(Area::Foot), "일하는 중");
     let about = tied.sees(Area::Summary);
     assert!(
-        about.contains("claude · claude-sonnet-5|방식 묻고 하기|상태 일하는 중|토큰 12,345"),
+        about.contains("claude · claude-sonnet-5|방식: 묻고 하기|상태: 일하는 중|토큰: 12,345"),
         "{about}"
     );
     typed(&mut tied.shell, "커밋은 하지 마");
@@ -750,7 +750,10 @@ fn an_agent_at_its_cap_goes_on_once_a_person_raises_it() {
     tied.happen([overview(&hawk, from_ref(&worker))]);
     let id = tied.shell.projects.id(worker.id).unwrap();
     assert!(tied.shell.open_agent(id, &Fixed).unwrap());
-    assert!(tied.sees(Area::Summary).contains("토큰 12,345 / 1,000,000"));
+    assert!(
+        tied.sees(Area::Summary)
+            .contains("토큰: 12,345 / 1,000,000")
+    );
     assert_eq!(tied.sees(Area::Cap), "");
     worker.tokens = 1_000_001;
     worker.condition = Condition::Stopped;

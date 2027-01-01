@@ -145,7 +145,7 @@ pub(super) const DEMO_NOTE: &str = "입력 사건 순서";
 const AGENT: &str = "에이전트";
 const HELPER: &str = "하위 에이전트";
 pub(super) const TERMINAL: &str = "Ghostty · 백그라운드";
-const HINT: &str = "노드나 칸을 고르면 관계를 보인다";
+const HINT: &str = "노드나 칸을 고르면 관계를 보입니다";
 const EMPTY: &str = "⇧⌘T 터미널 열기 · ⌘R 명령 실행";
 
 pub(super) fn demo() -> Log {

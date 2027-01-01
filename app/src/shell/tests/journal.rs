@@ -55,7 +55,7 @@ fn session_notes_are_turned_on_by_hand_and_opened_from_their_agent() {
     let other = Some("/다른".to_owned());
     seen(&mut tied, noted("/다른", "회의/세션.md"), other);
     press_text(&mut tied.shell, Area::Tree, "표 고치기");
-    assert!(tied.sees(Area::Summary).contains("세션 노트 회의/세션.md"));
+    assert!(tied.sees(Area::Summary).contains("세션 노트: 회의/세션.md"));
     assert!(!tied.can(SESSION_NOTE));
     command(&mut tied.shell, JOURNAL);
     let rows = tied.sees(Area::Results);

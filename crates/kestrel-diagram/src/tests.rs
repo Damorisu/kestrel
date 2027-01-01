@@ -7,7 +7,7 @@ fn picture(s: &str) -> Picture {
 }
 fn rejects(s: &str, line: usize) {
     let e = read(s).unwrap_err();
-    assert_eq!(e.line, line, "{s}");
+    assert_eq!(e.line, Some(line), "{s}");
     assert!(matches!(e.why, Why::Syntax | Why::Unsupported))
 }
 #[test]
@@ -22,6 +22,81 @@ fn a_name_for_a_link_needs_the_link() {
     for text in ["graph\nA e1@--> B", "graph\nA-->B\ne1@{ animate: true }"] {
         assert!(read(text).is_ok(), "{text}");
     }
+}
+
+#[test]
+fn nothing_written_is_left_out_without_a_word() {
+    for (text, line) in [
+        ("graph\nA -- 거절 -->|승인| B", 2),
+        ("graph\nA-->B\ne1@{ animate: true } C", 3),
+        ("graph\nA e1@--> B\ne1@{ animate: true } --> C", 3),
+        ("graph\nA\naccDescr {\nB-->C", 3),
+        ("graph\nA\naccDescr {\n설명 } B-->C", 4),
+        ("graph\nA\naccDescr { 설명 } B-->C", 3),
+        ("graph\nA\n%%{init: {\nB-->C", 3),
+        ("sequenceDiagram\nparticipant A as Alice @{broken", 2),
+        ("sequenceDiagram\nparticipant A @{broken", 2),
+        ("sequenceDiagram\nNote left of A,A: 확인", 2),
+        ("sequenceDiagram\nNote right of A,B: 확인", 2),
+    ] {
+        rejects(text, line);
+    }
+    let shown = |text: &str| {
+        let scene = picture(text).scene;
+        let lines = scene.cards.into_iter().flat_map(|card| card.lines);
+        let lines: Vec<_> = lines.map(|line| line.0).collect();
+        lines.join("|")
+    };
+    let node = shown("graph;Z;e1@{shape: rect, label: \"결제\"} --> B");
+    assert_eq!(node, "Z|결제|B");
+    assert_eq!(
+        shown("graph;A\naccDescr { a; b }\naccDescr: 값 {\nB"),
+        "A|B"
+    );
+    for (text, parts) in [
+        ("결제 취소 (승인)", "root|결제 취소 (승인)"),
+        ("결제 취소(승인)", "root|결제 취소(승인)"),
+        ("취소(승인)", "root|승인"),
+        ("a b)구름(", "root|a b)구름("),
+    ] {
+        assert_eq!(shown(&format!("mindmap\n root\n  {text}")), parts);
+    }
+    for (text, label) in [
+        ("graph;subgraph G;A;end;A-->|거절|G", "거절"),
+        ("graph;subgraph G;A;end;G-->|거절|A", "거절"),
+        (
+            "graph LR;subgraph G;subgraph H;A;end;end;A-->|거절|G",
+            "거절",
+        ),
+        ("graph;subgraph G;A-->|안|G;end;A-->|밖|B", "안|밖"),
+    ] {
+        let all = shown(text);
+        for label in label.split('|') {
+            assert_eq!(
+                all.split('|').filter(|one| *one == label).count(),
+                1,
+                "{all}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_period_band_is_not_counted_and_a_tangle_has_no_line() {
+    let count = |text: &str| read(text).unwrap().count();
+    assert_eq!(count("timeline\nsection S\n2026 : 행사"), 2);
+    assert_eq!(count("timeline\n2026 : 행사"), 2);
+    assert_eq!(count("graph;subgraph G;A-->B;end"), 4);
+    let mut text = String::from("graph\n");
+    for step in 0..400 {
+        let _ = writeln!(text, "n{step}-->n{}", step + 1);
+    }
+    for step in 0..500 {
+        let _ = writeln!(text, "n{}-->n{}", step % 9, 400 - step % 11);
+    }
+    let trouble = read(&text).unwrap().lay_out(780., &Fixed).unwrap_err();
+    assert_eq!((trouble.line, trouble.why), (None, Why::Tangled));
+    assert_eq!(trouble.to_string(), "그림이 너무 복잡합니다");
 }
 
 #[test]

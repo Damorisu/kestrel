@@ -141,6 +141,9 @@ impl Picture {
         &self,
         mut emit: impl FnMut(Mark) -> ControlFlow<Result<()>>,
     ) -> ControlFlow<Result<()>> {
+        let frames = self.scene.cards.iter().rev();
+        let frames = frames.filter(|card| matches!(card.shape, Shape::Group | Shape::Band));
+        let frames: Vec<_> = frames.collect();
         for layer in 0..2 {
             if layer == 1 {
                 for (path, stroke) in &self.scene.paths {
@@ -183,9 +186,8 @@ impl Picture {
                     rect(0., Role::Panel)?
                 } else if card.shape == Shape::Plain {
                     if card.mask && !card.lines.is_empty() {
-                        let under = self.scene.cards.iter().rev().find(|frame| {
-                            matches!(frame.shape, Shape::Group | Shape::Band)
-                                && (frame.x - card.x).abs() <= frame.w / 2.
+                        let under = frames.iter().find(|frame| {
+                            (frame.x - card.x).abs() <= frame.w / 2.
                                 && (frame.y - card.y).abs() <= frame.h / 2.
                         });
                         let role = match under.map(|frame| frame.shape) {

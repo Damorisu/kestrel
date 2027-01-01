@@ -75,7 +75,7 @@ fn an_agent_gets_a_name_and_labels_on_one_line() {
     tied.happen([overview(&hawk, from_ref(&worker))]);
     assert_eq!(tied.sees(Area::Tabs), "흐름|빈 칸");
     assert!(tied.sees(Area::Tree).contains("빈 칸 #표 #급함"));
-    assert!(tied.sees(Area::Summary).contains("|라벨 표 · 급함|"));
+    assert!(tied.sees(Area::Summary).contains("|라벨: 표 · 급함|"));
     command(&mut tied.shell, RENAME);
     assert_eq!(tied.sees(Area::Field), "빈 칸 #표 #급함");
 }

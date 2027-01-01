@@ -135,8 +135,9 @@ impl Card {
         let sheet = self.sheet.borrow();
         match () {
             () if self.ask.cut => Some("모두 보여 줄 수 없어 허용할 수 없습니다"),
-            () if !sheet.seen => Some("끝까지 내려 읽어야 허용됩니다"),
-            () => None,
+            () if sheet.seen => None,
+            () if self.scripts.is_some() => Some("끝까지 내려 읽어야 신뢰할 수 있습니다"),
+            () => Some("끝까지 내려 읽어야 허용됩니다"),
         }
     }
 

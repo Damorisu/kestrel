@@ -97,8 +97,8 @@ impl Graph<'_> {
                 });
                 Ok(k)
             };
-            let main = a != ROOT && b != ROOT;
             let e = self.diagram.edges.at(i)?;
+            let main = a != ROOT && b != ROOT || e.a == id || e.b == id;
             routes.push(Route {
                 edge: i,
                 a: index(a, true)?,
