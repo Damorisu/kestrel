@@ -50,6 +50,7 @@ use kestrel_base::time::{Date, DateTime};
 use kestrel_macos::{Binding, Client, EditorSnapshot, Error, Result};
 use kestrel_proto::{Agent, Bond};
 use kestrel_search::rank;
+use kestrel_ui::ax::{Action as Act, Key as Place, Tree as AxTree};
 use kestrel_ui::{
     Action, Button, Capture, DisplayList, Edit, EditState, Event, Face, Field, FieldView, Font, Id,
     Key, KeyEvent, KeyState, Label, Measure, NamedKey, Point, PointerButton, PointerEvent,
@@ -943,6 +944,23 @@ impl Client for Shell {
 
     fn reveal(&mut self) -> Option<PathBuf> {
         self.revealed.take()
+    }
+
+    fn access(&mut self, size: Size, measure: &dyn Measure) -> Result<Option<AxTree>> {
+        Ok(Some(Self::access(self, size, measure)?))
+    }
+
+    fn act(
+        &mut self,
+        key: Place,
+        action: Act,
+        measure: &dyn Measure,
+    ) -> Result<Option<&'static str>> {
+        Ok(Self::act(self, key, action, measure)?)
+    }
+
+    fn told(&self) -> Option<String> {
+        self.notice.as_ref().map(|(_, text)| text.clone())
     }
 
     fn badge(&self) -> usize {

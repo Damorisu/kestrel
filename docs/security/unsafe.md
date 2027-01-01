@@ -127,6 +127,44 @@
 | crates/kestrel-sys/src/apple/queue.rs | later | 1 | 1시간 이하로 확인한 나노초 간격을 DISPATCH_TIME_NOW(0)에 더해 시각 값만 계산한다. |
 | crates/kestrel-sys/src/apple/queue.rs | later | 2 | 메인 스레드 표지(&Main)로 호출하며 영속 메인 큐에 F의 Box를 넘기고 같은 F의 콜백을 지정 시각에 한 번 예약한다. |
 | crates/kestrel-sys/src/apple/queue.rs | run | 1 | 메인 스레드 확인 뒤 한 번 호출되는 작업에서 예약한 동일 형의 Box를 복원한다. |
+| crates/kestrel-sys/tests/ax.rs | - | 1 | 메시지 함수 주소를 담는 형이며 고정 인자 형으로 바꾼 뒤에만 부른다. |
+| crates/kestrel-sys/tests/ax.rs | - | 2 | Objective-C 런타임의 공개 함수를 SDK 선언과 같은 형으로 선언한다. |
+| crates/kestrel-sys/tests/ax.rs | selector | 1 | NUL로 끝나는 고정 이름으로 선택자를 등록한다. |
+| crates/kestrel-sys/tests/ax.rs | class | 1 | NUL로 끝나는 고정 이름으로 AppKit 클래스를 찾는다. |
+| crates/kestrel-sys/tests/ax.rs | get | 1 | 시험 메시지는 무인자 객체 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/ax.rs | get | 2 | 메시지 주소를 무인자 객체 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/ax.rs | get | 3 | 풀 안에서 조회한 객체와 시험이 유지한 객체만 쓴다. |
+| crates/kestrel-sys/tests/ax.rs | number | 1 | 시험 메시지는 무인자 NSUInteger 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/ax.rs | number | 2 | 메시지 주소를 무인자 NSUInteger 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/ax.rs | number | 3 | 비널 배열·접근성 객체의 수만 읽는다. |
+| crates/kestrel-sys/tests/ax.rs | is | 1 | 시험 메시지는 무인자 BOOL 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/ax.rs | is | 2 | 메시지 주소를 무인자 BOOL 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/ax.rs | is | 3 | 살아 있는 접근성 객체의 상태와 누르기만 부른다. |
+| crates/kestrel-sys/tests/ax.rs | turn | 1 | 시험 메시지는 BOOL 인자와 void 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/ax.rs | turn | 2 | 메시지 주소를 BOOL 인자와 void 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/ax.rs | turn | 3 | 살아 있는 접근성 객체의 초점과 펼침만 바꾼다. |
+| crates/kestrel-sys/tests/ax.rs | nth | 1 | 시험 메시지는 NSUInteger 인자와 객체 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/ax.rs | nth | 2 | 메시지 주소를 NSUInteger 인자와 객체 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/ax.rs | nth | 3 | 개수보다 작은 순번의 항목만 조회한다. |
+| crates/kestrel-sys/tests/ax.rs | line | 1 | 시험 메시지는 NSInteger 인자와 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/ax.rs | line | 2 | 메시지 주소를 NSInteger 인자와 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/ax.rs | line | 3 | 살아 있는 접근성 객체에 글자 자리를 넘긴다. |
+| crates/kestrel-sys/tests/ax.rs | lines | 1 | 시험 메시지는 NSInteger 인자와 NSRange 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/ax.rs | lines | 2 | 메시지 주소를 NSInteger 인자와 NSRange 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/ax.rs | lines | 3 | 살아 있는 접근성 객체에 줄 번호를 넘긴다. |
+| crates/kestrel-sys/tests/ax.rs | part | 1 | 시험 메시지는 NSRange 인자와 객체 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/ax.rs | part | 2 | 메시지 주소를 NSRange 인자와 객체 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/ax.rs | part | 3 | 살아 있는 접근성 객체에 글의 범위를 넘긴다. |
+| crates/kestrel-sys/tests/ax.rs | chosen | 1 | 시험 메시지는 무인자 NSRange 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/ax.rs | chosen | 2 | 메시지 주소를 무인자 NSRange 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/ax.rs | chosen | 3 | 살아 있는 접근성 객체에서 값으로 받는다. |
+| crates/kestrel-sys/tests/ax.rs | frame | 1 | 시험 메시지는 무인자 CGRect 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/ax.rs | frame | 2 | 메시지 주소를 무인자 CGRect 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/ax.rs | frame | 3 | 살아 있는 접근성 객체에서 값으로 받는다. |
+| crates/kestrel-sys/tests/ax.rs | hit | 1 | 시험 메시지는 CGPoint 인자와 객체 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/ax.rs | hit | 2 | 메시지 주소를 CGPoint 인자와 객체 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/ax.rs | hit | 3 | 살아 있는 내용 뷰에 화면 좌표를 넘긴다. |
+| crates/kestrel-sys/tests/ax.rs | text | 1 | 풀 안에서 살아 있는 문자열의 비널 UTF-8 주소를 복사할 동안만 빌린다. |
 | crates/kestrel-sys/tests/main_queue.rs | - | 1 | 시험에서 실행 루프와 예외를 일으킬 수 있는 메시지를 C-unwind로 선언한다. |
 | crates/kestrel-sys/tests/main_queue.rs | exception | 1 | 송신 전용 심볼의 함수 포인터다. |
 | crates/kestrel-sys/tests/main_queue.rs | exception | 2 | array는 객체를 반환하고 추가 인자가 없다. |
@@ -574,6 +612,32 @@
 | crates/kestrel-sys/src/apple/app/menu.rs | new_item | 2 | objc_msgSend를 SDK와 대조한 initWithTitle:action:keyEquivalent: 형으로 변환한다. |
 | crates/kestrel-sys/src/apple/app/menu.rs | new_item | 3 | 비널 제목·키와 고정 선택자 또는 NULL을 넘긴다. alloc의 +1을 init에 이전하고 결과의 +1은 Owned가 받는다. |
 | crates/kestrel-sys/src/apple/app/menu.rs | numbered | 1 | 대리자 클래스에 등록한 콜백의 수신자에서만 대리자 상태를 읽는다. |
+| crates/kestrel-sys/src/apple/ax.rs | - | 1 | 알림을 보내는 AppKit의 공개 함수 둘을 SDK 선언과 같은 형으로 선언한다. 알림이 콜백을 부를 수 있어 C-unwind다. |
+| crates/kestrel-sys/src/apple/ax.rs | element | 1 | 이 클래스로 만든 객체의 상태만 읽는다. 상태는 번호와 원자값뿐이라 스레드를 가리지 않는다. |
+| crates/kestrel-sys/src/apple/ax.rs | written | 1 | NSString인지 확인한 비널 값을 콜백의 풀 안에서만 CF로 빌려 길이 확인 뒤 복사한다. |
+| crates/kestrel-sys/src/apple/ax.rs | above | 1 | 상위 구현의 무인자 객체 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/ax.rs | above | 2 | objc_msgSendSuper만 Super 포인터 원형으로 변환한다. |
+| crates/kestrel-sys/src/apple/ax.rs | above | 3 | 살아 있는 내용 뷰의 NSView 상위 구현에 접근성 자식만 묻는다. Super는 호출 동안 스택에 있다. |
+| crates/kestrel-sys/src/apple/ax.rs | frame | 1 | arm64 무인자 사각형 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/ax.rs | frame | 2 | objc_msgSend를 SDK와 대조한 accessibilityFrame 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/ax.rs | frame | 3 | 풀 안의 비널 접근성 객체에서 값으로 받는다. |
+| crates/kestrel-sys/src/apple/ax.rs | place | 1 | arm64 사각형 인자와 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/ax.rs | place | 2 | objc_msgSend를 SDK와 대조한 setAccessibilityFrameInParentSpace: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/ax.rs | place | 3 | 소유한 접근성 객체에 확인한 크기의 자리를 값으로 넘긴다. |
+| crates/kestrel-sys/src/apple/ax.rs | count | 1 | arm64 NSInteger 인자와 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/ax.rs | count | 2 | objc_msgSend를 SDK와 대조한 정수를 받는 접근성 설정 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/ax.rs | count | 3 | 소유한 접근성 객체에 고정 이름의 정수 설정만 보낸다. |
+| crates/kestrel-sys/src/apple/ax.rs | number_of | 1 | arm64 NSInteger 인자와 객체 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/ax.rs | number_of | 2 | objc_msgSend를 SDK와 대조한 numberWithInteger: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/ax.rs | number_of | 3 | NSNumber 클래스에 값을 넘기고 풀 안에서만 쓴다. |
+| crates/kestrel-sys/src/apple/ax.rs | choose | 1 | arm64 NSRange 인자와 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/ax.rs | choose | 2 | objc_msgSend를 SDK와 대조한 setAccessibilitySelectedTextRange: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/ax.rs | choose | 3 | 글 안에 드는 것을 확인한 범위만 소유한 접근성 객체에 넘긴다. |
+| crates/kestrel-sys/src/apple/ax.rs | tell | 1 | 살아 있는 뷰나 유지한 접근성 객체와 풀 안의 이름을 넘긴다. 빌려 둔 것이 없을 때 부른다. |
+| crates/kestrel-sys/src/apple/ax.rs | announce | 1 | 살아 있는 창과 풀 안의 이름·사전을 넘긴다. 빌려 둔 것이 없을 때 부른다. |
+| crates/kestrel-sys/src/apple/ax.rs | put | 1 | arm64 객체 두 개와 void 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/ax.rs | put | 2 | objc_msgSend를 SDK와 대조한 setObject:forKey: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/ax.rs | put | 3 | 새로 만든 사전에 비널 값과 NSString 키를 넣는다. |
 | crates/kestrel-sys/src/apple/board.rs | - | 1 | 평문 형식 이름은 AppKit이 제공하는 변하지 않는 비널 전역 객체다. |
 | crates/kestrel-sys/src/apple/board.rs | put | 1 | arm64 객체 두 개와 BOOL 반환 C-unwind 형을 쓴다. |
 | crates/kestrel-sys/src/apple/board.rs | put | 2 | objc_msgSend를 SDK와 대조한 setString:forType: 형으로 변환한다. |

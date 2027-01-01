@@ -1,15 +1,20 @@
+mod ax;
 mod screen;
 
 use crate::{
     Binding, CoreMeasure, EditorSnapshot, Error, Ime, Renderer, Result, command::menu_items,
     event::modifiers, ime::MISSING, render::to_sys_rect, translate,
 };
+use ax::Ear;
 use kestrel_sys::apple::{
-    self, Application, Canvas, Delegate, Disposition, InputReply, InputRequest, Main, MenuItem,
-    NativeEvent, Point as SysPoint, Rect as SysRect, Size as SysSize, View, Window, pool,
+    self, Application, AxAct, AxKey, AxNews, AxNode, Canvas, Delegate, Disposition, InputReply,
+    InputRequest, Main, MenuItem, NativeEvent, Point as SysPoint, Rect as SysRect, Size as SysSize,
+    View, Window, pool,
 };
 use kestrel_ui::{
-    DisplayList, Edit, Event, Key, Measure, NamedKey, Point, PointerKind, Rect, Size, single_line,
+    DisplayList, Edit, Event, Key, Measure, NamedKey, Point, PointerKind, Rect, Size,
+    ax::{Action, Key as Place, Tree},
+    single_line,
 };
 use screen::Screen;
 use std::{
@@ -72,6 +77,15 @@ pub trait Client {
     fn reveal(&mut self) -> Option<PathBuf> {
         None
     }
+    fn access(&mut self, _: Size, _: &dyn Measure) -> Result<Option<Tree>> {
+        Ok(None)
+    }
+    fn act(&mut self, _: Place, _: Action, _: &dyn Measure) -> Result<Option<&'static str>> {
+        Ok(None)
+    }
+    fn told(&self) -> Option<String> {
+        None
+    }
     fn placement(&self) -> Option<String> {
         None
     }
@@ -119,6 +133,10 @@ trait Host: Clone + Sized + 'static {
     fn choose_folder(&self, main: &Self::Token, prompt: &str) -> Result<Option<PathBuf>>;
     fn choose_files(&self, main: &Self::Token, prompt: &str) -> Result<Vec<PathBuf>>;
     fn reveal(&self, main: &Self::Token, path: &Path) -> Result<()>;
+    fn has_reader(&self, main: &Self::Token) -> bool;
+    fn describe(&self, win: &Self::Win, main: &Self::Token, nodes: &[AxNode]) -> Result<()>;
+    fn tell(&self, win: &Self::Win, main: &Self::Token, news: AxNews) -> Result<()>;
+    fn announce(&self, win: &Self::Win, main: &Self::Token, text: &str) -> Result<()>;
     fn stop(&self, app: &Self::App, main: &Self::Token) -> Result<()>;
     fn run_app(
         &self,
@@ -211,6 +229,18 @@ impl Host for SystemHost {
     }
     fn reveal(&self, main: &Self::Token, path: &Path) -> Result<()> {
         apple::reveal(main, path).map_err(Error::Sys)
+    }
+    fn has_reader(&self, main: &Self::Token) -> bool {
+        apple::has_reader(main)
+    }
+    fn describe(&self, win: &Self::Win, main: &Self::Token, nodes: &[AxNode]) -> Result<()> {
+        win.describe(main, nodes).map_err(Error::Sys)
+    }
+    fn tell(&self, win: &Self::Win, main: &Self::Token, news: AxNews) -> Result<()> {
+        win.tell(main, news).map_err(Error::Sys)
+    }
+    fn announce(&self, win: &Self::Win, main: &Self::Token, text: &str) -> Result<()> {
+        win.announce(main, text).map_err(Error::Sys)
     }
     fn save_file(&self, main: &Self::Token, name: &str) -> Result<Option<PathBuf>> {
         apple::save_file(main, name).map_err(Error::Sys)
@@ -357,6 +387,14 @@ impl View for ContentView {
             .upgrade()
             .map_or(InputReply::None, |c| c.input(main, request)))
     }
+    fn asked(&self, main: &Main) {
+        if let Some(controller) = self.0.upgrade() {
+            controller.asked(main);
+        }
+    }
+    fn act(&self, main: &Main, key: AxKey, act: AxAct) -> bool {
+        self.0.upgrade().is_some_and(|c| c.act(main, key, act))
+    }
     fn takes_files(&self, _: &Main) -> bool {
         self.0.upgrade().is_some_and(|c| c.takes_files())
     }
@@ -378,6 +416,23 @@ impl View for ContentView {
 }
 
 type SharedClient = Rc<RefCell<Box<dyn Client>>>;
+
+struct Wishes {
+    command: Option<u16>,
+    save: Option<String>,
+    reveal: Option<PathBuf>,
+}
+
+impl Wishes {
+    fn of(client: &mut dyn Client) -> Self {
+        Self {
+            command: client.requested(),
+            save: client.save_name(),
+            reveal: client.reveal(),
+        }
+    }
+}
+
 struct State<W> {
     launched: bool,
     terminated: bool,
@@ -386,6 +441,7 @@ struct State<W> {
     metrics: Option<ViewMetrics>,
     screen: Screen,
     client: Option<SharedClient>,
+    ear: Ear,
     badge: usize,
     startup_error: Option<Error>,
 }
@@ -469,29 +525,28 @@ impl<H: Host> Controller<H> {
         let Some((win, client)) = self.active() else {
             return false;
         };
-        let (result, requested, save, reveal) = {
+        let (result, wishes) = {
             let Ok(mut client) = client.try_borrow_mut() else {
                 return false;
             };
             client.touched(by_hand);
             let result = client.event(event, &self.measure);
             client.touched(false);
-            (
-                result,
-                client.requested(),
-                client.save_name(),
-                client.reveal(),
-            )
+            (result, Wishes::of(&mut **client))
         };
         if !matches!(result, Ok(false)) {
             self.respond(&win, main);
         }
-        if let Some(path) = reveal
+        self.grant(main, wishes);
+        result.is_ok()
+    }
+    fn grant(self: &Rc<Self>, main: &H::Token, wishes: Wishes) {
+        if let Some(path) = wishes.reveal
             && let Err(error) = self.host.reveal(main, &path)
         {
             self.reject(main, &error);
         }
-        if let Some(name) = save {
+        if let Some(name) = wishes.save {
             let weak = Rc::downgrade(self);
             let queued = self.host.later(main, Duration::ZERO, move |main| {
                 let Some(controller) = weak.upgrade() else {
@@ -507,11 +562,10 @@ impl<H: Host> Controller<H> {
                 self.finish_save(main, Err(error))
             }
         }
-        if let Some(id) = requested {
+        if let Some(id) = wishes.command {
             self.command_soon(main, id);
         }
         self.arm(main);
-        result.is_ok()
     }
     fn takes_files(&self) -> bool {
         let (_, client) = match self.active() {
@@ -855,7 +909,7 @@ impl<H: Host> Controller<H> {
         true
     }
 
-    fn changed(&self, main: &H::Token, size: SysSize, scale: f64, dark: bool) {
+    fn changed(self: &Rc<Self>, main: &H::Token, size: SysSize, scale: f64, dark: bool) {
         let Some(metrics) = validated_metrics(size, scale, dark) else {
             return;
         };
@@ -872,6 +926,14 @@ impl<H: Host> Controller<H> {
         self.measure.clear_cache();
         if let Some(window) = window {
             self.ask(&window, main, metrics.size.rect());
+        }
+        if self.state.borrow().ear.is_open() {
+            let weak = Rc::downgrade(self);
+            let _ = self.host.later(main, Duration::ZERO, move |main| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.describe(main);
+                }
+            });
         }
     }
 
@@ -892,6 +954,7 @@ impl<H: Host> Controller<H> {
                 self.ask(win, main, *area);
             }
         }
+        self.describe(main);
     }
 
     fn compose(&self) -> Result<Option<DisplayList>> {
@@ -1018,6 +1081,7 @@ fn run_with<H: Host>(host: H, options: WindowOptions, client: Box<dyn Client>) -
                 metrics: None,
                 screen: Screen::default(),
                 client: Some(Rc::new(RefCell::new(client))),
+                ear: Ear::default(),
                 badge: 0,
                 startup_error: None,
             }),

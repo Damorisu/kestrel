@@ -81,3 +81,13 @@
 - 복사는 copied의 글을 그대로 쓴다. 잘라내기는 쓰기에 성공한 뒤에만 선택을 지운다. M2의 복사와 잘라내기는 사용자가 입력한 원문과 고정 명령 이름만 다룬다. 에이전트·노트에서 온 글의 비밀값은 M6부터 T-11에 따라 가린다. 입력 글은 진단에 남기지 않는다.
 - Shift와 함께 누른 줄 처음·끝 이동은 그곳까지 선택을 넓힌다.
 - 완료 조건은 명령 1회 실행, 비활성·미등록 무시, 조합 확정 뒤 실행, 메뉴 항목의 키와 Shift 구분, 중복 키 거부, 빈 보드·접근 실패·4 MiB 경계·입력 한도 초과·줄바꿈·탭 변환, 제어·방향 제어 문자 거부, 합성 선택 원문과 보드의 일치, 잘라내기 실패 시 선택 보존, 진단에 원문 0건이다. 일반 시험은 실제 보드를 바꾸지 않는다. 메뉴와 키의 실제 연결은 ㉖의 실창에서 확인한다.
+## ㉖ 접근성
+
+- Client에 `access(&mut self, Size, &dyn Measure) -> Result<Option<ax::Tree>>`(기본 None), `act(&mut self, ax::Key, ax::Action, &dyn Measure) -> Result<Option<&'static str>>`(기본 None), `told(&self) -> Option<String>`(기본 None)을 더한다.
+- 누가 접근성으로 묻기 전에는 `access`를 부르지 않는다. 물으면 트리를 만들어 창에 알리고, 그 뒤로는 화면을 다시 그릴 때마다 트리를 다시 만들어 달라졌을 때만 알린다. 마지막으로 물은 지 30초가 지나고 VoiceOver가 꺼져 있으면 객체를 비우고 처음 상태로 돌아간다. 창의 크기가 바뀌면 콜백이 끝난 다음 차례에 다시 만든다.
+- 역할은 이렇게 옮긴다: 도구 막대 `AXToolbar`, 단추 `AXButton`, 탭 `AXTabGroup`과 `AXRadioButton`(`AXTabButton`), 목록 `AXOutline`, 행 `AXRow`(`AXOutlineRow`), 글과 표의 칸 `AXStaticText`, 제목 `AXHeading`(값은 단계), 링크 `AXLink`, 할 일 `AXCheckBox`, 입력 칸 `AXTextField`, 편집기 `AXTextArea`, 그림 `AXImage`, 경계 `AXSplitter`, 나머지 `AXGroup`.
+- VoiceOver는 행의 이름이 아니라 그 안의 글을 읽으므로, 자식이 없는 행에는 이름과 오른쪽 글을 담은 `AXStaticText`를 하나 넣는다. 그 글을 눌러도 행을 누른 것과 같다. 이름이 빈 행은 넣지 않는다.
+- 보호한 것에는 도움말로 ‘키보드나 마우스로 직접 눌러야 합니다’를 붙인다. 눌러도 `act`가 막고, 돌려준 글을 VoiceOver가 읽는다.
+- 달라진 것에 따라 구조(`Layout`), 초점(`Focus`), 초점이 있는 글 칸의 값(`Value`)과 고른 범위(`Chosen`)만 알린다. `told`가 새 글이면 읽어 준다.
+- `act` 뒤에는 사건을 처리한 뒤와 같은 길로 `requested`·`save_name`·`reveal`을 처리한다. 조합 중이면 먼저 확정한다.
+- 완료 조건은 묻기 전 `access` 0회, 바뀐 것만 알림, 30초 뒤 비우기, 모든 역할의 표다. 실제 창은 다른 프로세스에서 접근성 API로 읽어 확인한다.

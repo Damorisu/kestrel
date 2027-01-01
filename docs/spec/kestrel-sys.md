@@ -325,3 +325,15 @@
 - 앱 번들 밖에서 알림 센터를 부르면 예외가 나서 프로그램이 끝난다. 그래서 실행 파일이 `.app` 안에 있고 번들 이름이 있을 때만 부르고, 아니면 `Unsupported`다.
 - 답을 받는 자리에는 아무 일도 하지 않는 정적 블록 하나를 넘긴다. 블록의 생김새와 서명은 시스템의 블록 함수로 대조한다.
 - `badge(&Main, 수)`는 Dock의 아이콘에 수를 적고, 0이면 지운다. 알림 센터를 쓴 앱은 배지까지 허용받아야 보인다. 허용받지 않은 채 알림을 하나 보내기만 해도 macOS가 배지를 숨긴다(2026-12-25 실측). 알림 센터를 쓰지 않는 앱의 배지는 늘 보인다.
+
+### ㉖ 접근성
+
+- 창의 내용 뷰가 `accessibilityChildren`·`accessibilityHitTest:`·`accessibilityFocusedUIElement`에 답한다. 물을 때마다 `View::asked(&self, &Main)`를 먼저 부르므로, 바깥은 그때 `Window::describe(&self, &Main, &[AxNode]) -> Result<()>`로 지금 화면을 알린다. 아무도 묻지 않으면 객체를 하나도 만들지 않는다.
+- `AxNode { key, role, subrole, label, help, value, frame, enabled, focused, selected, modal, open, level, index, chosen, children }`는 플랫폼의 역할 이름(`AXButton` 등)과 뷰 좌표의 자리를 담은 값이다. `value`는 `AxValue::{Nothing, Number, Text}`이고, `chosen`은 글 안의 고른 범위(UTF-16)다.
+- 노드마다 `NSAccessibilityElement`의 하위 클래스 객체 하나다. 같은 `key`는 `describe`를 다시 불러도 같은 객체라 VoiceOver의 커서가 튀지 않는다. 사라진 객체는 부모를 떼어 더는 동작을 전하지 않는다. 부모는 약한 참조라 서로 붙잡지 않는다.
+- 자리는 부모 안의 좌표로 적고 macOS가 화면 좌표로 바꾼다. 그래서 창을 옮겨도 맞는다.
+- 누르기·초점 옮기기·펼치기는 `View::act(&self, &Main, AxKey, AxAct) -> bool`로 한 번 전한다. 마우스나 키 사건을 만들지 않는다. 값을 쓰는 길은 없다.
+- 글 칸은 글자 수, 고른 범위와 글, 범위의 글, 줄과 범위 사이의 변환에 답한다. 모두 UTF-16으로 센다. 넘치거나 글자 중간을 가르는 범위에는 빈 값으로 답한다. 줄은 줄바꿈으로 나눈 것이다.
+- `Window::tell(&self, &Main, AxNews)`는 `Layout`·`Focus`·`Value`·`Chosen`을, `announce(&self, &Main, &str)`는 읽어 줄 글을 알린다. `has_reader(&Main) -> bool`은 VoiceOver가 켜져 있는지다.
+- 깊이는 20까지이고 `key`가 겹치면 `Invalid`다. 이름과 형은 C 탐침으로 SDK와 견준다.
+- 완료 조건은 시험 프로세스 안에서 `objc_msgSend`로 물은 역할·이름·값·자리·초점·자식·범위의 글이 기대와 같은 것, 누르기가 한 번만 가는 것, 사라진 객체와 닫은 창의 객체가 아무 일도 하지 않는 것이다.
