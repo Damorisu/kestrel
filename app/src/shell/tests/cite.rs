@@ -92,8 +92,13 @@ fn only_links_to_notes_that_exist_are_attached() {
     folder.write("둘.md", &"가".repeat(20_000));
     folder.write("셋.md", &"가".repeat(20_000));
     folder.write("빈 글.md", "\n");
+    let many: Vec<String> = (0..17).map(|one| format!("[[n{one}]]")).collect();
+    for one in 0..17 {
+        folder.write(&format!("n{one}.md"), "글\n");
+    }
     look_around(&mut tied.shell);
     for (text, why) in [
+        (&*many.join(" "), "한 번에 16개까지"),
         ("[[큰 글]] 읽어 줘", "64 KiB를 넘는 글은"),
         ("[[하나]] [[둘]] [[셋]] 읽어 줘", "모두 합해 128 KiB"),
         ("[[자료#없음]] 읽어 줘", "없는 제목이라"),
@@ -106,6 +111,10 @@ fn only_links_to_notes_that_exist_are_attached() {
         let asked = tied.asks();
         let ran = asked.iter().any(|call| matches!(call, Call::Run { .. }));
         assert!(!ran && told(&tied).1.contains(why), "{:?}", told(&tied));
-        assert_eq!(tied.sees(Area::Composer), text);
+        assert_eq!(tied.shell.talk().unwrap().composer.text(), text);
     }
+    command(&mut tied.shell, NEW_AGENT);
+    send(&mut tied.shell, Event::Edit(Edit::SelectAll));
+    typed(&mut tied.shell, &many[1..].join(" "));
+    assert_eq!(sent(&mut tied).len(), 16);
 }

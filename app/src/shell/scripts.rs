@@ -12,6 +12,8 @@ const NONE: &str = "이 작업 공간에 kestrel.json이 없습니다";
 const MALFORMED: &str = "kestrel.json의 형식이 맞지 않습니다";
 const ABSENT: &str = "kestrel.json에 적힌 프로그램을 찾을 수 없습니다";
 const TRUST: &str = "처음 쓰거나 바뀌었습니다";
+const GONE: &str = "이미 끝난 서버입니다";
+const STOP: u64 = FIRST + 1_000;
 
 #[derive(Default)]
 pub(super) struct Bench {
@@ -191,20 +193,25 @@ impl Shell {
         if !scripts.trusted {
             return self.show_trust(scripts);
         }
-        let mut all = scripts.all.iter().zip(FIRST..);
+        let stops = chosen.0 >= STOP;
+        let mut all = scripts.all.iter().zip(if stops { STOP } else { FIRST }..);
         let Some((script, _)) = all.find(|(_, id)| Id(*id) == chosen) else {
             return Ok(());
         };
         let space = scripts.space;
-        self.projects
-            .ask(match self.projects.serving(space, &script.name) {
-                Some(id) => Call::End { id },
-                None => Call::Launch {
-                    space,
-                    name: script.name.clone(),
-                    digest: scripts.digest.clone(),
-                },
-            });
+        let call = match self.projects.serving(space, &script.name) {
+            Some(id) if stops => Call::End { id },
+            None if stops => {
+                self.warn(GONE);
+                return Ok(());
+            }
+            _ => Call::Launch {
+                space,
+                name: script.name.clone(),
+                digest: scripts.digest.clone(),
+            },
+        };
+        self.projects.ask(call);
         Ok(())
     }
 
@@ -228,15 +235,15 @@ fn rows(scripts: &Scripts, serving: impl Fn(&str) -> bool) -> Vec<Row> {
             ..row(NEW, "읽고 신뢰하기…", true)
         }];
     }
-    let rows = scripts.all.iter().zip(FIRST..).map(|(script, id)| {
-        let title = match script.part {
-            Part::Server if serving(&script.name) => format!("서버 {} 끄기", script.name),
-            Part::Server => format!("서버 {} 켜기", script.name),
-            _ => format!("{} 명령 실행", script.name),
+    let rows = scripts.all.iter().zip(0..).map(|(script, at)| {
+        let (from, title) = match script.part {
+            Part::Server if serving(&script.name) => (STOP, format!("서버 {} 끄기", script.name)),
+            Part::Server => (FIRST, format!("서버 {} 켜기", script.name)),
+            _ => (FIRST, format!("{} 명령 실행", script.name)),
         };
         Row {
             detail: quoted(&script.command),
-            ..row(Id(id), title, true)
+            ..row(Id(from + at), title, true)
         }
     });
     rows.collect()

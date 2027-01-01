@@ -270,6 +270,10 @@ impl Shell {
         profile: bool,
         measure: &dyn Measure,
     ) -> Result<()> {
+        if profile && !self.is_pressed() {
+            self.warn(UNSURE);
+            return Ok(());
+        }
         let provider = choice.provider;
         if self.projects.is_signed_out(provider) {
             self.projects.ask(Call::SignIn { provider });

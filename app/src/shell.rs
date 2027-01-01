@@ -192,6 +192,7 @@ pub(crate) struct Shell {
     export: Option<crate::output::Export>,
     requested: Option<u16>,
     revealed: Option<PathBuf>,
+    copying: Option<attach::Copying>,
     clock: fn() -> kestrel_base::Result<Date>,
     size: Cell<Option<Size>>,
     editor: Cell<Option<FieldView>>,
@@ -261,6 +262,7 @@ impl Shell {
             export: None,
             requested: None,
             revealed: None,
+            copying: None,
             clock: || Ok(DateTime::now_local()?.date),
             size: Cell::new(None),
             editor: Cell::new(None),
@@ -939,7 +941,7 @@ impl Client for Shell {
         at: Option<Point>,
         measure: &dyn Measure,
     ) -> Result<()> {
-        self.attach(&files, at, measure)
+        self.attach(files, at, measure)
     }
 
     fn reveal(&mut self) -> Option<PathBuf> {
@@ -971,7 +973,8 @@ impl Client for Shell {
         let notes = self.notes.as_ref();
         let notes = notes.and_then(|notes| notes.wake(Instant::now(), self.active));
         let projects = self.projects.pace(self.active);
-        notes.into_iter().chain(projects).min()
+        let copying = self.copying.as_ref().map(|_| attach::SOON);
+        notes.into_iter().chain(projects).chain(copying).min()
     }
 
     fn tick(&mut self, measure: &dyn Measure) -> Result<bool> {
@@ -982,6 +985,7 @@ impl Client for Shell {
 
     fn closing(&mut self) {
         let _ = self.finish_move(LONGEST_MOVE);
+        let _ = self.finish_copy(LONGEST_MOVE);
         let _ = self.save_now();
         self.keep_unsaved();
     }

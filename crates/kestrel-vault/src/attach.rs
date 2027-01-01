@@ -124,11 +124,12 @@ impl Vault {
                 Err(error) if is_taken(&error) => continue,
                 Err(error) => return Err(write_sys(error)),
             };
-            if let Err(error) = fill(source, &mut file) {
+            let filled = fill(source, &mut file);
+            let filled = filled.and_then(|()| dir.sync().map_err(sys_err));
+            if let Err(error) = filled {
                 let _ = dir.remove_file(Path::new(&name));
                 return Err(error);
             }
-            dir.sync().map_err(sys_err)?;
             return Ok(path);
         }
         Err(Error::Taken)

@@ -6,7 +6,6 @@ use std::ops::Range;
 
 const TYPE: &str = "ledger";
 const COLUMNS: [&str; 5] = ["번호", "원문", "판정 기준", "상태", "증거"];
-const KEPT: usize = 3;
 const MAX_ITEMS: usize = 1_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,9 +102,11 @@ impl Item {
         evidence: &str,
     ) -> Option<(String, Self)> {
         let evidence = escaped(evidence);
-        let mut parts = raw(source, self.line.clone());
-        parts.resize(KEPT, "");
-        parts.extend([verdict.name(), &evidence]);
+        let parts = raw(source, self.line.clone());
+        let cell = |at: usize| parts.get(at).copied().unwrap_or_default();
+        let own = [cell(0), cell(1), cell(2), verdict.name(), &evidence];
+        let more = parts.get(own.len()..).unwrap_or_default();
+        let parts = [&own[..], more].concat();
         let row = format!("| {} |", parts.join(" | "));
         let (before, after) = (source.get(..self.line.start)?, source.get(self.line.end..)?);
         let text = [before, &row, after].concat();
@@ -156,7 +157,8 @@ mod tests {
 
     #[test]
     fn a_verdict_changes_only_its_own_row() {
-        let source = HEAD.to_owned() + "|K1|하나|된다|FAIL|옛것|\n| K2 | 둘 |\n\n끝\n";
+        let source = HEAD.to_owned()
+            + "|K1|하나|된다|FAIL|옛것|\n| K2 | 둘 |\n|K3|셋|된다|FAIL||메모|`a\\|b`|\n\n끝\n";
         let items = read(&source).unwrap();
         let (row, made) = items[0]
             .judged(&source, Verdict::Pass, "a|b \\| c\\")
@@ -165,6 +167,8 @@ mod tests {
         assert_ne!(made.digest(), items[0].digest());
         let (row, _) = items[1].judged(&source, Verdict::Blocked, "").unwrap();
         assert_eq!(row, "| K2 | 둘 |  | BLOCKED |  |");
+        let (row, _) = items[2].judged(&source, Verdict::Pass, "봄").unwrap();
+        assert_eq!(row, "| K3 | 셋 | 된다 | PASS | 봄 | 메모 | `a\\|b` |");
     }
 
     #[test]

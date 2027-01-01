@@ -224,10 +224,13 @@ impl Shell {
         ) else {
             return Ok(());
         };
+        if let Some((notes, id)) = self.notes.as_mut().zip(self.tabs.selected()) {
+            let _ = notes.look(id);
+        }
         let Some(note) = self.note_mut() else {
             return Ok(());
         };
-        let text = note.editor.text();
+        let (text, path) = (note.editor.text(), note.path.clone());
         let is_same = read(text).is_some_and(|all| all.contains(&docket.item));
         let made = docket.item.judged(text, verdict, &evidence);
         let Some((row, item)) = made.filter(|_| is_same) else {
@@ -240,8 +243,8 @@ impl Shell {
             Err(error) => Err(error.into()),
         };
         self.tell(saved)?;
-        let note = self.note().filter(|note| !note.is_unsaved());
-        if let Some(path) = note.map(|note| note.path.clone()) {
+        let note = self.note();
+        if note.is_some_and(|note| !note.is_unsaved() && note.path == path) {
             self.projects.ask(Call::Judge(Judged {
                 vault,
                 path,

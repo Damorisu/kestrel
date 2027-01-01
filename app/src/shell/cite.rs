@@ -2,11 +2,12 @@ use super::notes::reason;
 use super::places::{FIRST, Purpose, row};
 use super::{Palette, Shell, regions::Area};
 use crate::note::{Notes, shorten};
-use kestrel_proto::{Excerpt, MAX_ATTACHED};
+use kestrel_proto::{Excerpt, MAX_ATTACHED, MAX_EXCERPTS};
 use kestrel_ui::{Id, Measure, Result, Row};
 use kestrel_vault::Error;
 
 const WHOLE: &str = "노트 전체";
+const TOO_MANY: &str = "노트는 한 번에 16개까지 붙일 수 있습니다";
 
 impl Shell {
     pub(super) fn read_cited(&mut self) {
@@ -52,7 +53,7 @@ impl Shell {
         for ((level, title), id) in places.into_iter().zip(FIRST + 1..) {
             rows.push(Row {
                 detail: format!("제목 {level}"),
-                ..row(Id(id), &title, true)
+                ..row(Id(id), shorten(&title), true)
             });
             names.push(title);
         }
@@ -81,6 +82,10 @@ impl Shell {
     pub(super) fn attached(&mut self) -> Option<Vec<Excerpt>> {
         self.read_cited();
         let cited = self.talk().map(|talk| talk.cited.clone())?;
+        if cited.len() > MAX_EXCERPTS {
+            self.warn(TOO_MANY);
+            return None;
+        }
         let mut attached: Vec<Excerpt> = Vec::new();
         for cited in &cited {
             let excerpt = self.notes.as_ref()?.excerpt(cited);
