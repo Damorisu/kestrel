@@ -449,6 +449,77 @@ fn recent_notes_are_organized_on_time() {
     rests(&mut w, o.agents[0].id, Condition::Resting);
     let heard = desk.read("heard");
     assert!(heard.contains("첫째 글") && heard.contains("너는 노트를 정리하는 담당이다."));
+    let (agent, schedule) = (o.agents[0].id, o.schedules[0].id);
+    w.ask(Call::ScheduleDelete { id: schedule }).unwrap();
+    daemon.advance(nine + 60 * MIN);
+    desk.ends();
+    let place = Path::new(&desk.folder).join("where");
+    fs::remove_file(&place).unwrap();
+    added(
+        &mut w,
+        Call::ScheduleAdd {
+            name: None,
+            target: Target::Agent { agent },
+            cadence: Cadence::Every(30 * MIN),
+            text: "또 말해".into(),
+            max_runs: None,
+            expires_at: None,
+        },
+    );
+    daemon.advance(one(&mut w).next_at);
+    rests(&mut w, agent, Condition::Resting);
+    assert!(desk.read("heard").contains("또 말해"));
+    assert!(desk.read("where").ends_with("/.kestrel/desk"));
+    drop(w);
+    daemon.stop();
+}
+
+#[test]
+fn a_turn_that_could_not_be_organized_is_not_counted() {
+    let desk = Desk::new();
+    let vault = desk.place.folder("볼트");
+    let daemon = desk.place.start();
+    daemon.advance(morning());
+    let mut w = desk.place.join(Mode::Window);
+    let space = desk.space(&mut w);
+    let mut call = add_call(space);
+    if let Call::ScheduleAdd {
+        target, max_runs, ..
+    } = &mut call
+    {
+        let setup = Setup {
+            notes: Some(Notes {
+                vault: vault.clone(),
+                folder: String::new(),
+                adds: false,
+            }),
+            manner: Manner::Reads,
+            organizing: Some(Organizing {
+                from: Material::Folder("모임".into()),
+                forms: Vec::new(),
+            }),
+            ..setup()
+        };
+        *target = Target::Space { space, setup };
+        *max_runs = Some(1);
+    }
+    let id = added(&mut w, call);
+    fs::remove_dir(&vault).unwrap();
+    for failures in 1..=3 {
+        daemon.advance(one(&mut w).next_at);
+        let start = Instant::now();
+        while one(&mut w).failures < failures {
+            assert!(start.elapsed() < super::agents::LONGEST);
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(one(&mut w).runs, 0);
+    }
+    assert_eq!(one(&mut w).state, Paused);
+    drop(w);
+    daemon.stop();
+    let daemon = desk.place.start();
+    let mut w = desk.place.join(Mode::Window);
+    assert_eq!((one(&mut w).id, one(&mut w).failures), (id, 3));
     drop(w);
     daemon.stop();
 }

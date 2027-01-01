@@ -77,7 +77,11 @@ fn what_a_person_did_not_settle_stays_open() {
         proposals: vec![
             propose("K2", Verdict::Pass, "저장 시험"),
             propose("K2", Verdict::Pass, "다시 봄"),
-            propose("K3", Verdict::Blocked, "권한 없음"),
+            propose(
+                "K3",
+                Verdict::Blocked,
+                &format!("권한 없음 {}끝", "가".repeat(60)),
+            ),
         ],
         judged: vec![judged("K1", first[0].digest())],
     };
@@ -111,6 +115,9 @@ fn what_a_person_did_not_settle_stays_open() {
     tied.happen([Happening::Answer(judge, Ok(Reply::Done))]);
     assert!(told(&tied).1.contains("K2의 판정을 확정했습니다"));
     press_text(&mut tied.shell, Area::Records, "K3 지워");
+    let rows = tied.sees(Area::Results);
+    let below = format!("검토|제안대로 BLOCKED|권한 없음 {}|", "가".repeat(27));
+    assert!(rows.contains(&below) && rows.contains("가끝|"), "{rows}");
     typed(&mut tied.shell, "");
     let rows = tied.sees(Area::Results);
     assert!(rows.contains("증거를 적으세요|직접 PASS"), "{rows}");

@@ -3,7 +3,9 @@ use super::crew::{erase, shelve};
 use super::providers::{checked, install, put};
 use super::*;
 use crate::daemon::{fence::fence, guard::barred};
-use kestrel_proto::{Act, Checkup, Condition, Deed, Manner, Provider, Setup};
+use kestrel_proto::{
+    Act, Checkup, Condition, Deed, Manner, Material, Notes, Organizing, Provider, Setup,
+};
 
 const CODEX: &str = include_str!("codex.sh");
 const OPEN: &str = "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HOME/opened\"\n";
@@ -87,6 +89,39 @@ fn codex_works_inside_its_fence_and_goes_on_where_it_stopped() {
     assert!(again.unwrap().contains(r#""threadId":"id-2""#));
     assert_ne!(variable(&desk.read("env"), "TMPDIR="), scratch);
     assert_eq!(files(&home.join(".codex")), before);
+    drop(wire);
+    daemon.stop();
+}
+
+#[test]
+fn what_the_user_tells_codex_stays_out_of_organizing() {
+    let desk = signed();
+    put(desk.place.0.join(".codex/AGENTS.md"), "늘 한국어로");
+    let vault = desk.place.folder("볼트");
+    put(Path::new(&vault).join("자료.md"), "첫째 글\n");
+    let daemon = desk.place.start();
+    let mut wire = desk.place.join(Mode::Window);
+    let setup = Setup {
+        notes: Some(Notes {
+            vault,
+            folder: String::new(),
+            adds: false,
+        }),
+        manner: Manner::Reads,
+        organizing: Some(Organizing {
+            from: Material::Notes(vec!["자료.md".into()]),
+            forms: Vec::new(),
+        }),
+        ..Setup::usual(Provider::Codex)
+    };
+    let space = desk.space(&mut wire);
+    let Ok(Reply::Added(id)) = wire.ask(begin(space, setup, "말해")) else {
+        panic!()
+    };
+    rests(&mut wire, id, Condition::Resting);
+    let heard = desk.read("heard");
+    assert!(heard.contains("첫째 글") && heard.contains("developerInstructions"));
+    assert!(!heard.contains("늘 한국어로"), "{heard}");
     drop(wire);
     daemon.stop();
 }

@@ -30,7 +30,14 @@ struct Process {
 pub(super) struct Task {
     pub(super) command: Option<String>,
     pub(super) agent: Option<Id>,
-    pub(super) script: Option<(Service, Vec<String>, Watch)>,
+    pub(super) script: Option<Launch>,
+}
+
+pub(super) struct Launch {
+    pub(super) service: Service,
+    pub(super) program: Vec<String>,
+    pub(super) watch: Watch,
+    pub(super) digest: String,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -45,6 +52,7 @@ struct Kept {
     shown: Terminal,
     command: Option<String>,
     script: Option<(Vec<String>, Watch)>,
+    digest: Option<String>,
     placed: Option<u64>,
     spot: Option<Spot>,
     process: Option<Process>,
@@ -80,6 +88,9 @@ impl Kept {
             place.insert("window".into(), Value::String(spot.window.clone()));
             place.insert("terminal".into(), Value::String(spot.terminal.clone()));
         }
+        if let Some(digest) = &self.digest {
+            place.insert("digest".into(), Value::String(digest.clone()));
+        }
         if let Some(Process { pid, start }) = self.process {
             place.insert("pid".into(), number(u64::from(pid.unsigned_abs())));
             place.insert("seconds".into(), number(start.0.unsigned_abs()));
@@ -99,6 +110,8 @@ impl Kept {
         };
         let spot = handle("window").zip(handle("terminal"));
         self.spot = spot.map(|(window, terminal)| Spot { window, terminal });
+        let digest = place.get("digest").and_then(Value::as_str);
+        self.digest = digest.map(str::to_owned);
         let pid = number("pid").and_then(|pid| i32::try_from(pid).ok());
         let seconds = number("seconds").and_then(|value| i64::try_from(value).ok());
         let micros = number("micros").and_then(|value| i32::try_from(value).ok());
@@ -119,6 +132,7 @@ impl Terminals {
                 shown,
                 command: None,
                 script: None,
+                digest: None,
                 placed: None,
                 spot: None,
                 process: None,
@@ -164,6 +178,10 @@ impl Terminals {
         all.filter_map(|one| Some((one.shown.agent?, one)))
     }
 
+    pub(super) fn is_away(&self, holds: impl Fn(Id) -> bool) -> bool {
+        self.away().any(|(_, one)| holds(one.shown.space))
+    }
+
     pub(super) fn agents(&self) -> HashSet<Id> {
         self.away().map(|(agent, _)| agent).collect()
     }
@@ -199,10 +217,11 @@ impl Terminals {
             agent,
             script,
         } = task;
-        let (service, script) = match script {
-            Some((service, program, watch)) => (Some(service), Some((program, watch))),
-            None => (None, None),
-        };
+        let (mut service, mut digest) = (None, None);
+        let script = script.map(|launch| {
+            (service, digest) = (Some(launch.service), Some(launch.digest));
+            (launch.program, launch.watch)
+        });
         if self.kept.len() >= MAX_TERMINALS {
             let oldest = self.kept.iter().position(|kept| kept.shown.closed);
             self.kept.remove(oldest.ok_or(Refusal::Full)?);
@@ -234,6 +253,7 @@ impl Terminals {
             shown,
             command,
             script,
+            digest,
             placed: None,
             spot: None,
             process: None,
@@ -291,9 +311,11 @@ impl Terminals {
         service.map(|_| kept.shown.space).ok_or(Refusal::Missing)
     }
 
-    pub(super) fn again(&mut self, id: Id) -> Result<(), Refusal> {
-        let service = self.find(id)?.shown.service.as_mut();
-        let service = service.ok_or(Refusal::Missing)?;
+    pub(super) fn again(&mut self, id: Id, digest: &str) -> Result<(), Refusal> {
+        let kept = self.find(id)?;
+        let same = kept.digest.as_deref() == Some(digest);
+        let service = kept.shown.service.as_mut().ok_or(Refusal::Missing)?;
+        same.then_some(()).ok_or(Refusal::Untrusted)?;
         (service.restarts, service.healthy) = (service.restarts + 1, None);
         self.changed = true;
         Ok(())

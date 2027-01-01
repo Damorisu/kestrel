@@ -2,7 +2,7 @@ use super::agents::{Desk, begin, eventually, follow, refused, rests, seen, told,
 use super::crew::shelve;
 use super::profiles::audited;
 use super::*;
-use kestrel_proto::{Act, Agent, Bond, Condition, Kin, Manner, Provider, Setup};
+use kestrel_proto::{Act, Agent, Bond, Condition, Kin, Manner, Notes, Provider, Setup};
 
 const FIRST: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
@@ -50,6 +50,96 @@ fn young(wire: &mut Wire, of: Id) -> Vec<Agent> {
     };
     let own = |one: &Agent| one.kin.is_some_and(|kin| kin.of == of);
     overview.agents.into_iter().filter(own).collect()
+}
+
+#[test]
+fn what_is_taken_from_an_agent_is_not_reached_through_its_helpers() {
+    let desk = Desk::new();
+    let own = std::env::current_exe().unwrap();
+    std::os::unix::fs::symlink(own, Path::new(&desk.folder).join("kestrel")).unwrap();
+    let requests = Path::new(&desk.folder).join("requests");
+    fs::write(&requests, FIRST).unwrap();
+    let vault = desk.place.folder("볼트");
+    let daemon = desk.place.start_with(|mode| {
+        Some(match mode {
+            Mode::Window => Role::App,
+            _ => Role::Tool,
+        })
+    });
+    let mut wire = desk.place.join(Mode::Window);
+    let space = desk.space(&mut wire);
+    let notes = |folder: &str, adds: bool| {
+        let (vault, folder) = (vault.clone(), folder.to_owned());
+        Some(Notes {
+            vault,
+            folder,
+            adds,
+        })
+    };
+    let setup = Setup {
+        helpers: true,
+        notes: notes("", false),
+        ..Setup::usual(Provider::Claude)
+    };
+    let Ok(Reply::Added(id)) = wire.ask(begin(space, setup, "노트시험")) else {
+        panic!()
+    };
+    let mut talk = Talk {
+        desk: &desk,
+        last: 3,
+    };
+    assert!(talk.hear().contains("번호로 시작했습니다"));
+    for _ in 0..4 {
+        let started = talk.ask("start_agent", r#""task":"말해""#);
+        assert!(started.contains("번호로 시작했습니다"), "{started}");
+        let rested = |wire: &mut Wire| young(wire, id).iter().all(|one| !one.condition.is_busy());
+        let clock = Instant::now();
+        while !rested(&mut wire) {
+            assert!(clock.elapsed() < Duration::from_secs(20));
+        }
+    }
+    let all = young(&mut wire, id);
+    let told = |talk: &mut Talk, at: usize, task: &str| {
+        let number = all[at].id.to_string().split_off(20);
+        talk.ask(
+            "tell_agent",
+            &format!(r#""agent":"{number}","task":"{task}""#),
+        )
+    };
+    for at in 0..4 {
+        assert!(told(&mut talk, at, "버텨").contains("전했습니다"));
+    }
+    let fifth = told(&mut talk, 4, "버텨");
+    assert!(fifth.contains("한 번에 4개까지"), "{fifth}");
+    assert!(told(&mut talk, 3, "버텨").contains("전했습니다"));
+    wire.ask(Call::Halt { id }).unwrap();
+    desk.mark("end");
+    for one in &all {
+        until(&mut wire, one.id, |one| !one.condition.is_busy());
+    }
+    until(&mut wire, id, |one| !one.condition.is_busy());
+    desk.ends();
+    fs::remove_file(Path::new(&desk.folder).join("end")).unwrap();
+    let start = FIRST.lines().next().unwrap().to_owned() + "\n";
+    fs::write(&requests, start).unwrap();
+    for narrower in [None, notes("모임", false)] {
+        let change = Call::Notes {
+            agent: id,
+            notes: narrower,
+        };
+        assert_eq!(wire.ask(change), Ok(Reply::Done));
+        let _ = fs::remove_file(Path::new(&desk.folder).join("replies"));
+        super::agents::say(&mut wire, id, "노트시험").unwrap();
+        eventually(|| desk.read("replies").contains("\"id\":1"));
+        let wider = told(&mut talk, 4, "말해");
+        assert!(wider.contains("그 에이전트가 너보다 넓습니다"), "{wider}");
+        desk.mark("end");
+        rests(&mut wire, id, Condition::Resting);
+        desk.ends();
+        fs::remove_file(Path::new(&desk.folder).join("end")).unwrap();
+    }
+    drop(wire);
+    daemon.stop();
 }
 
 #[test]
@@ -154,6 +244,16 @@ fn an_agent_gives_work_to_helpers_within_its_own_bounds() {
             "start_agent",
             r#""task":"해","tool":"codex""#,
             "찾을 수 없습니다",
+        ),
+        (
+            "start_agent",
+            r#""task":"해","model":"ghp_0123456789abcdef""#,
+            "model에 쓸 수 없는 글이 있습니다",
+        ),
+        (
+            "start_agent",
+            &*format!(r#""task":"해","model":"{}""#, "m".repeat(101)),
+            "model에 쓸 수 없는 글이 있습니다",
         ),
     ] {
         let told = talk.ask(tool, arguments);

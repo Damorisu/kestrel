@@ -987,6 +987,11 @@ impl Agents {
         Ok(id)
     }
 
+    pub(super) fn sessions(&self) -> HashSet<String> {
+        let sessions = self.kept.iter().filter_map(|kept| kept.session.clone());
+        sessions.collect()
+    }
+
     pub(super) fn strangers(&self, found: Vec<Session>) -> Vec<Session> {
         let own = |one: &Session| {
             let mut kept = self.kept.iter();
@@ -1048,7 +1053,8 @@ impl Agents {
 
     fn opening(&self, kept: &Kept, folder: &str) -> Result<Vec<String>, Refusal> {
         let setup = &kept.shown.setup;
-        let flag = reopening(setup.provider).ok_or(Refusal::Invalid)?;
+        let flag = reopening(setup.provider).filter(|_| setup.organizing.is_none());
+        let flag = flag.ok_or(Refusal::Invalid)?;
         let session = kept.session.as_ref().filter(|_| !kept.copied);
         let session = session.ok_or(Refusal::Missing)?;
         let program = self.program(setup, folder)?;
@@ -1083,7 +1089,16 @@ impl Agents {
         }
     }
 
-    pub(super) fn desk(&self) -> Result<String, Refusal> {
+    pub(super) fn seat(&self, id: Id, store: &Store) -> Result<String, Refusal> {
+        let agent = self.agent(id)?;
+        if agent.setup.organizing.is_some() {
+            return self.desk();
+        }
+        let (space, _) = store.space(agent.space).ok_or(Refusal::Missing)?;
+        Ok(space.path.clone())
+    }
+
+    fn desk(&self) -> Result<String, Refusal> {
         let desk = self.home.join(ROOT).join(DESK);
         let made = DirBuilder::new().mode(0o700).create(&desk);
         let there = made.is_ok() || desk.is_dir();
@@ -1232,7 +1247,10 @@ impl Agents {
             let fence = fence(&self.home, place, &program, scratch.path());
             fence.ok_or(Refusal::Unsaved)
         });
-        let fence = fence.transpose()?;
+        let mut fence = fence.transpose()?;
+        if let Some(fence) = fence.as_mut().filter(|_| setup.organizing.is_some()) {
+            fence.guides.clear();
+        }
         let granted = !setup.grant().is_empty();
         let program_path = granted
             .then(|| std::env::current_exe().ok())
@@ -1709,6 +1727,7 @@ impl Agents {
     }
 
     pub(super) fn keep(&mut self, is_known: impl Fn(Id) -> bool, now: u64) {
+        self.tools.forget(|_, order| !is_known(order.space));
         let lost = self.all().filter(|agent| !is_known(agent.space));
         for id in lost.map(|agent| agent.id).collect::<Vec<_>>() {
             let _ = self.shelve(id, true, now);

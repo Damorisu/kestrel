@@ -135,9 +135,14 @@ fn what_runs_below_a_reopened_agent_is_only_a_tool() {
     };
     assert!(matches!(begun, Ok(Reply::Begun { program, .. }) if program.len() == 3));
     assert!(welcomed(&desk.place).contains("tool"));
+    let project = list(&mut wire)[0].id;
+    let mut leave = || wire.ask(Call::Remove { id: project });
+    assert_eq!(refused(leave()), Refusal::Working);
+    assert!(welcomed(&desk.place).contains("tool"));
     let code = 0;
     own.ask(Call::Finish { id: terminal, code }).unwrap();
     assert!(welcomed(&desk.place).contains("client"));
+    assert_eq!(leave(), Ok(Reply::Done));
     drop((own, wire));
     daemon.stop();
 }

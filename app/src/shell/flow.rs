@@ -108,7 +108,7 @@ fn record(at: &str, (from, to): (u64, u64), kind: Kind, text: &str, tone: Role) 
     }
 }
 
-const fn width(ch: char) -> usize {
+pub(super) const fn width(ch: char) -> usize {
     if ch < '\u{1100}' { 1 } else { 2 }
 }
 

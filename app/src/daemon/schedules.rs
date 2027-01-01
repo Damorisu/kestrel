@@ -306,7 +306,10 @@ impl Daemon {
             s.last_error = None;
         }
         record_schedule(&self.agents.audit, &s, action, at).ok_or(Refusal::Unsaved)?;
-        if !delete {
+        if delete {
+            let asker = (TIMER, rpc::Id::Str(s.id.to_string()));
+            self.agents.tools.forget(|one, _| *one == asker);
+        } else {
             list.push(s);
         }
         self.schedules.write(&list)?;
@@ -339,10 +342,13 @@ impl Daemon {
         };
         match begun {
             Err(error) if error != Refusal::Missing => {
+                s.runs = s.runs.saturating_sub(1);
                 fail(s, error, at);
                 if s.failures >= MAX_FAILURES {
                     s.state = Paused;
                     s.next_at = None;
+                } else if s.state == Ended {
+                    advance(s, at);
                 }
                 let _ = record_schedule(&self.agents.audit, s, "schedule.fail", at);
             }
@@ -388,9 +394,9 @@ impl Daemon {
                     if a.condition != Condition::Resting || a.away || !a.asks.is_empty() {
                         return Ok(Fired::Not);
                     }
-                    let folder = &self.store.space(a.space).ok_or(Refusal::Missing)?.0.path;
+                    let folder = self.agents.seat(*agent, &self.store)?;
                     self.agents
-                        .say(*agent, folder, Words::new(s.text.clone(), &[])?, at)?;
+                        .say(*agent, &folder, Words::new(s.text.clone(), &[])?, at)?;
                     Ok(Fired::Agent(*agent))
                 }
             });

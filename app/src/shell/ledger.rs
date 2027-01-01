@@ -1,4 +1,5 @@
 use super::asks::UNSURE;
+use super::flow::width;
 use super::places::{FIRST, Purpose, row};
 use super::{Palette, Shell};
 use crate::note::ledger::{Item, read};
@@ -13,6 +14,10 @@ const TOO_LONG: &str = "증거는 500자까지입니다";
 const APART: &str = "표가 바뀌어 판정을 적지 못했습니다. 다시 골라 주세요";
 const DIRECT: u64 = FIRST + 1_000;
 const DISMISS: u64 = FIRST + 2_000;
+const EVIDENCE: u64 = FIRST + 3_000;
+const MAX_LINES: u64 = 100;
+const BESIDE: usize = 40;
+const BELOW: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Docket {
@@ -28,6 +33,20 @@ const fn label(verdict: Verdict) -> &'static str {
         Verdict::Blocked => "BLOCKED",
         Verdict::Unverified => "미확인",
     }
+}
+
+fn folded(text: &str, room: usize) -> Vec<String> {
+    let (mut lines, mut line, mut used) = (Vec::new(), String::new(), 0);
+    for ch in text.chars() {
+        if used + width(ch) > room {
+            lines.push(std::mem::take(&mut line));
+            used = 0;
+        }
+        used += width(ch);
+        line.push(ch);
+    }
+    lines.push(line);
+    lines
 }
 
 fn names(item: &Item) -> String {
@@ -88,20 +107,31 @@ impl Docket {
     }
 
     pub(super) fn rows(&self, written: &str) -> Vec<Row> {
-        let proposals = self.proposals.iter().zip(FIRST..).map(|(one, id)| {
-            let evidence = self.evidence(one, written);
+        let proposals = self.proposals.iter().zip(0..).flat_map(|(one, at)| {
+            let (evidence, who) = (self.evidence(one, written), shorten(&one.title));
+            let mut more = Vec::new();
             let detail = match &evidence {
-                Some(evidence) => format!("{evidence} — {}", shorten(&one.title)),
                 None => TOO_LONG.to_owned(),
+                Some(evidence) => match folded(&format!("{evidence} — {who}"), BESIDE).as_slice()
+                {
+                    [whole] => whole.clone(),
+                    _ => {
+                        more = folded(evidence, BELOW);
+                        who
+                    }
+                },
             };
-            Row {
+            let title = format!("제안대로 {}", label(one.verdict));
+            let head = Row {
                 detail,
-                ..row(
-                    Id(id),
-                    format!("제안대로 {}", label(one.verdict)),
-                    evidence.is_some(),
-                )
-            }
+                ..row(Id(FIRST + at), title, evidence.is_some())
+            };
+            let first = EVIDENCE + at * MAX_LINES;
+            let more = more.into_iter().zip(first..).map(|(line, id)| Row {
+                depth: 1,
+                ..row(Id(id), line, false)
+            });
+            [head].into_iter().chain(more)
         });
         let typed = clean_evidence(written);
         let direct = Verdict::ALL.into_iter().zip(DIRECT..).map(|(verdict, id)| {
