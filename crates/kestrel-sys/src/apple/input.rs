@@ -482,7 +482,7 @@ pub(super) extern "C" fn attributes(this: Id, _: Id) -> Raw {
             .unwrap_or(ptr::null_mut())
     }))
 }
-fn return_object(raw: Raw) -> Raw {
+pub(super) fn return_object(raw: Raw) -> Raw {
     let Some(object) = Id::new(raw) else {
         return ptr::null_mut();
     };

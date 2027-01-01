@@ -1,5 +1,6 @@
 use super::{
     Canvas, CfString, Id, Main, Owned, Point, Raw, Rect, Size,
+    ax::{self, AxAct, AxKey, Elements},
     class::{Method, Registration, State, instance, state},
     dragging,
     input::{self, Disposition, InputReply, InputRequest, NativeEvent},
@@ -9,7 +10,8 @@ use super::{
 };
 use crate::{Error, Result};
 use std::{
-    ffi::CStr, marker::PhantomData, mem::transmute, path::PathBuf, ptr, rc::Rc, sync::OnceLock,
+    cell::RefCell, ffi::CStr, marker::PhantomData, mem::transmute, path::PathBuf, ptr, rc::Rc,
+    sync::OnceLock,
 };
 
 #[link(name = "AppKit", kind = "framework")]
@@ -42,6 +44,10 @@ pub trait View {
         false
     }
     fn files(&self, _: &Main, _: Vec<PathBuf>, _: Point) -> bool {
+        false
+    }
+    fn asked(&self, _: &Main) {}
+    fn act(&self, _: &Main, _: AxKey, _: AxAct) -> bool {
         false
     }
     fn draw(&self, main: &Main, canvas: &mut Canvas<'_>, dirty: Rect);
@@ -90,7 +96,7 @@ pub(super) fn object_arg(receiver: Id, name: &'static CStr, object: Id) -> Raw {
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name), object) }
 }
-fn bounds(receiver: Id) -> Rect {
+pub(super) fn bounds(receiver: Id) -> Rect {
     type Send = unsafe extern "C-unwind" fn(Id, Id) -> Rect;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(c"bounds")) }
@@ -353,6 +359,21 @@ impl State for Content {
             dragging::dropped as *const (),
             c"B24@0:8@16",
         ),
+        Method(
+            c"accessibilityChildren",
+            ax::children as *const (),
+            c"@16@0:8",
+        ),
+        Method(
+            c"accessibilityHitTest:",
+            ax::hit as *const (),
+            c"@32@0:8{CGPoint=dd}16",
+        ),
+        Method(
+            c"accessibilityFocusedUIElement",
+            ax::focused_element as *const (),
+            c"@16@0:8",
+        ),
         Method(c"isFlipped", yes as *const (), c"B16@0:8"),
         Method(c"acceptsFirstResponder", yes as *const (), c"B16@0:8"),
         Method(
@@ -486,6 +507,7 @@ extern "C" fn draw(this: Id, _: Id, dirty: Rect) {
 pub struct Window {
     pub(super) window: Owned<()>,
     pub(super) view: Owned<Content>,
+    pub(super) elements: RefCell<Elements>,
 }
 impl Window {
     pub fn new(main: &Main, initial: Size, min: Size, view: Rc<dyn View>) -> Result<Self> {
@@ -524,7 +546,11 @@ impl Window {
                 return Err(Error::Framework("makeFirstResponder"));
             }
             callback(|| changed(view.0, main));
-            Ok(Self { window, view })
+            Ok(Self {
+                window,
+                view,
+                elements: RefCell::default(),
+            })
         })
     }
     pub fn show(&self, _: &Main) -> Result<()> {

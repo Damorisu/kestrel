@@ -23,7 +23,7 @@ fn validate_folder(text: &str) -> Result<PathBuf> {
     Ok(PathBuf::from(text))
 }
 
-fn object_at(array: Id, index: usize) -> Raw {
+pub(super) fn object_at(array: Id, index: usize) -> Raw {
     type Send = unsafe extern "C-unwind" fn(Id, Id, usize) -> Raw;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(array, selector(c"objectAtIndex:"), index) }

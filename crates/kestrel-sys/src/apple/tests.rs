@@ -780,6 +780,12 @@ if(check(class_getInstanceMethod([NSOpenPanel class],sel_registerName("URLs")),"
 if(check(class_getClassMethod([NSWorkspace class],sel_registerName("sharedWorkspace")),"@16@0:8"))return __LINE__;
 if(check(class_getInstanceMethod([NSWorkspace class],sel_registerName("activateFileViewerSelectingURLs:")),"v24@0:8@16"))return __LINE__;
 if(check(class_getClassMethod([NSBundle class],sel_registerName("mainBundle")),"@16@0:8"))return __LINE__;
+void (*post)(id,NSAccessibilityNotificationName)=NSAccessibilityPostNotification;
+void (*postInfo)(id,NSAccessibilityNotificationName,NSDictionary<NSAccessibilityNotificationUserInfoKey,id>*)=NSAccessibilityPostNotificationWithUserInfo;
+if(!post || !postInfo)return __LINE__;
+if(check(class_getInstanceMethod([NSWorkspace class],sel_registerName("isVoiceOverEnabled")),"B16@0:8"))return __LINE__;
+if(check(class_getClassMethod([NSNumber class],sel_registerName("numberWithInteger:")),"@24@0:8q16"))return __LINE__;
+if(check(class_getInstanceMethod([NSMutableDictionary class],sel_registerName("setObject:forKey:")),"v32@0:8@16@24"))return __LINE__;
 if(check(class_getInstanceMethod([NSBundle class],sel_registerName("bundlePath")),"@16@0:8"))return __LINE__;
 if(check(class_getInstanceMethod([NSBundle class],sel_registerName("bundleIdentifier")),"@16@0:8"))return __LINE__;
 if(check(class_getClassMethod([UNUserNotificationCenter class],sel_registerName("currentNotificationCenter")),"@16@0:8"))return __LINE__;
@@ -793,6 +799,81 @@ if(check(class_getInstanceMethod([NSDockTile class],sel_registerName("setBadgeLa
 void (^granted)(BOOL,NSError*)=^(BOOL allowed,NSError *error){(void)allowed;(void)error;};
 if(strcmp(@encode(__typeof__(granted)),"@?"))return __LINE__;
 "#);
+    for class::Method(name, _, types) in <std::sync::Arc<ax::Element> as class::State>::METHODS {
+        let (name, types) = (name.to_str().unwrap(), types.to_str().unwrap());
+        source.push_str(&format!("if(check(class_getInstanceMethod([NSAccessibilityElement class],sel_registerName(\"{name}\")),\"{types}\"))return __LINE__;\n"));
+    }
+    for (name, types) in [
+        (
+            "accessibilityFrame",
+            "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8",
+        ),
+        (
+            "setAccessibilityFrameInParentSpace:",
+            "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",
+        ),
+        (
+            "setAccessibilitySelectedTextRange:",
+            "v32@0:8{_NSRange=QQ}16",
+        ),
+        ("setAccessibilityNumberOfCharacters:", "v24@0:8q16"),
+        ("setAccessibilityDisclosureLevel:", "v24@0:8q16"),
+        ("setAccessibilityIndex:", "v24@0:8q16"),
+        ("setAccessibilityEnabled:", "v20@0:8B16"),
+        ("setAccessibilitySelected:", "v20@0:8B16"),
+        ("setAccessibilityModal:", "v20@0:8B16"),
+        ("setAccessibilityParent:", "v24@0:8@16"),
+        ("setAccessibilityChildren:", "v24@0:8@16"),
+        ("setAccessibilityRows:", "v24@0:8@16"),
+        ("setAccessibilitySelectedRows:", "v24@0:8@16"),
+        ("setAccessibilityRole:", "v24@0:8@16"),
+        ("setAccessibilitySubrole:", "v24@0:8@16"),
+        ("setAccessibilityLabel:", "v24@0:8@16"),
+        ("setAccessibilityHelp:", "v24@0:8@16"),
+        ("setAccessibilityValue:", "v24@0:8@16"),
+        ("setAccessibilitySelectedText:", "v24@0:8@16"),
+    ] {
+        source.push_str(&format!("if(check(class_getInstanceMethod([NSAccessibilityElement class],sel_registerName(\"{name}\")),\"{types}\"))return __LINE__;\n"));
+    }
+    for (constant, text) in [
+        (
+            "NSAccessibilityFocusedUIElementChangedNotification",
+            ax::FOCUS,
+        ),
+        ("NSAccessibilityLayoutChangedNotification", ax::LAYOUT),
+        ("NSAccessibilityValueChangedNotification", ax::VALUE),
+        ("NSAccessibilitySelectedTextChangedNotification", ax::CHOSEN),
+        (
+            "NSAccessibilityAnnouncementRequestedNotification",
+            ax::SAID[0],
+        ),
+        ("NSAccessibilityAnnouncementKey", ax::SAID[1]),
+        ("NSAccessibilityPriorityKey", ax::SAID[2]),
+        ("NSAccessibilityOutlineRole", OUTLINE),
+        ("NSAccessibilityGroupRole", "AXGroup"),
+        ("NSAccessibilityToolbarRole", "AXToolbar"),
+        ("NSAccessibilityButtonRole", "AXButton"),
+        ("NSAccessibilityTabGroupRole", "AXTabGroup"),
+        ("NSAccessibilityRadioButtonRole", "AXRadioButton"),
+        ("NSAccessibilityTabButtonSubrole", "AXTabButton"),
+        ("NSAccessibilityRowRole", "AXRow"),
+        ("NSAccessibilityOutlineRowSubrole", "AXOutlineRow"),
+        ("NSAccessibilityStaticTextRole", "AXStaticText"),
+        ("NSAccessibilityLinkRole", "AXLink"),
+        ("NSAccessibilityCheckBoxRole", "AXCheckBox"),
+        ("NSAccessibilityTextFieldRole", "AXTextField"),
+        ("NSAccessibilityTextAreaRole", "AXTextArea"),
+        ("NSAccessibilityImageRole", "AXImage"),
+        ("NSAccessibilitySplitterRole", "AXSplitter"),
+    ] {
+        source.push_str(&format!(
+            "if(![{constant} isEqualToString:@\"{text}\"])return __LINE__;\n"
+        ));
+    }
+    source.push_str(&format!(
+        "_Static_assert(NSAccessibilityPriorityMedium=={},\"priority\");\n",
+        ax::MEDIUM
+    ));
     source.push_str(&format!(
         "_Static_assert((UNAuthorizationOptionAlert|UNAuthorizationOptionBadge)=={},\"notices\");\n",
         notice::ALERTS_AND_BADGES

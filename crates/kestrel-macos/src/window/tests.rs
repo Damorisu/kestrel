@@ -92,6 +92,7 @@ fn draw_to_png(
     decode_png(&bytes).unwrap()
 }
 
+mod ax;
 mod command;
 mod pace;
 mod place;
@@ -136,6 +137,9 @@ struct FakeState {
     controller: Option<Weak<Controller<FakeHost>>>,
     folder_hook: Option<FolderHook>,
     chosen: Vec<PathBuf>,
+    reader: bool,
+    described: Vec<Vec<AxNode>>,
+    heard: Vec<String>,
 
     initial_dark: bool,
     is_key: bool,
@@ -164,6 +168,9 @@ impl FakeState {
             controller: None,
             folder_hook: None,
             chosen: Vec::new(),
+            reader: false,
+            described: Vec::new(),
+            heard: Vec::new(),
 
             initial_dark: false,
             is_key: true,
@@ -288,6 +295,21 @@ impl Host for FakeHost {
 
     fn save_file(&self, main: &FakeToken, name: &str) -> Result<Option<PathBuf>> {
         self.choose_folder(main, name)
+    }
+    fn has_reader(&self, _: &FakeToken) -> bool {
+        self.0.borrow().reader
+    }
+    fn describe(&self, _: &FakeWin, _: &FakeToken, nodes: &[AxNode]) -> Result<()> {
+        self.0.borrow_mut().described.push(nodes.to_vec());
+        Ok(())
+    }
+    fn tell(&self, _: &FakeWin, _: &FakeToken, news: AxNews) -> Result<()> {
+        self.0.borrow_mut().heard.push(format!("{news:?}"));
+        Ok(())
+    }
+    fn announce(&self, _: &FakeWin, _: &FakeToken, text: &str) -> Result<()> {
+        self.0.borrow_mut().heard.push(text.to_owned());
+        Ok(())
     }
     fn choose_files(&self, _: &FakeToken, prompt: &str) -> Result<Vec<PathBuf>> {
         let mut st = self.0.borrow_mut();

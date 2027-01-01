@@ -37,3 +37,7 @@ harness = false
 [[test]]
 name = "dragging"
 harness = false
+
+[[test]]
+name = "ax"
+harness = false
