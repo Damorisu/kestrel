@@ -146,10 +146,6 @@ impl Tools {
         }
     }
 
-    pub(super) fn is_held(&self, ticket: u64) -> bool {
-        self.pending.contains_key(&ticket)
-    }
-
     fn ticket(&mut self) -> u64 {
         self.serial += 1;
         u64::MAX - self.serial
@@ -162,13 +158,16 @@ impl Tools {
         ticket: u64,
         work: Work,
     ) -> Option<Instant> {
-        let tell = tell.clone();
-        let worker = self.workers.entry(root.clone()).or_insert_with(|| {
+        if !self.workers.contains_key(&root) {
             let (send, jobs) = sync_channel(32);
+            let (place, tell) = (root.clone(), tell.clone());
             let thread = thread::Builder::new().name("notes".into());
-            let _ = thread.spawn(move || serve(&root, jobs, tell));
-            Worker { send, last: now() }
-        });
+            let started = thread.spawn(move || serve(&place, jobs, tell));
+            started.ok()?;
+            self.workers
+                .insert(root.clone(), Worker { send, last: now() });
+        }
+        let worker = self.workers.get_mut(&root)?;
         worker.last = now();
         let until = Instant::now() + Duration::from_secs(15);
         let job = Job {
@@ -277,29 +276,29 @@ impl Agents {
             }
         };
         let ticket = self.tools.ticket();
-        if let Action::Start(_) | Action::Wait(..) | Action::Tell(..) | Action::Stop(_) = action {
-            return self.command_helper(client, store, &action, ticket);
-        }
-        let agent = self.agent(id)?;
+        let scope = || self.agent(id)?.setup.notes.as_ref().ok_or(Refusal::Denied);
         let mut origin = None;
         let (deed, what) = match action {
-            Action::Read(path, ..) => (Deed::Read, path),
-            Action::Append(path, _) => (Deed::Write, path),
-            Action::List(folder) => (Deed::Search, folder.unwrap_or_default()),
-            Action::Search(query, _) => (Deed::Search, query),
+            Action::Read(path, ..) => (Deed::Read, path.to_owned()),
+            Action::Append(path, _) => (Deed::Write, path.to_owned()),
+            Action::List(folder) => (Deed::Search, folder.unwrap_or(&scope()?.folder).to_owned()),
+            Action::Search(query, _) => (Deed::Search, query.to_owned()),
             Action::Save { form, title, .. } => {
+                let agent = self.agent(id)?;
                 if !self.organized.is_open() {
                     return failed("정리 노트의 기록을 열 수 없어 저장하지 않습니다");
                 }
                 origin = Some(Box::new(self.origin(agent, store, form)?));
-                (Deed::Write, title)
+                (Deed::Write, title.to_owned())
             }
             Action::Start(_) | Action::Wait(..) | Action::Tell(..) | Action::Stop(_) => {
-                return Err(Refusal::Denied);
+                return self.command_helper(client, store, &action, ticket);
             }
-            Action::Propose { path, .. } => (Deed::Other, path),
+            Action::Propose { item, verdict, .. } => {
+                (Deed::Other, format!("{item} {}", verdict.name()))
+            }
             Action::Agents => {
-                let (_, spaces) = store.space(agent.space).ok_or(Refusal::Missing)?;
+                let (_, spaces) = store.space(self.agent(id)?.space).ok_or(Refusal::Missing)?;
                 let same = self
                     .kept
                     .iter()
@@ -343,12 +342,7 @@ impl Agents {
                 return Ok(Some(reply(Ok(result))));
             }
         };
-        let scope = self.agent(id)?.setup.notes.clone().ok_or(Refusal::Denied)?;
-        let what = match &action {
-            Action::List(None) => scope.folder.clone(),
-            Action::Propose { item, verdict, .. } => format!("{item} {}", verdict.name()),
-            _ => what.to_owned(),
-        };
+        let scope = scope()?.clone();
         let work = Work::Tool {
             origin,
             folder: scope.folder,

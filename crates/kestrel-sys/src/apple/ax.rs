@@ -285,10 +285,10 @@ fn each(all: Option<Id>) -> impl DoubleEndedIterator<Item = Id> {
     (0..count).filter_map(move |at| Id::new(object_at(all?, at)))
 }
 
-fn deepest(all: Option<Id>, wanted: &dyn Fn(Id) -> bool) -> Option<Id> {
-    let one = each(all).rev().find(|one| wanted(*one))?;
+fn hit_in(all: Option<Id>, at: Point) -> Option<Id> {
+    let one = each(all).rev().find(|one| inside(frame(*one), at))?;
     let below = Id::new(get(one, c"accessibilityChildren"));
-    Some(deepest(below, wanted).unwrap_or(one))
+    Some(hit_in(below, at).unwrap_or(one))
 }
 
 fn focused_in(all: Option<Id>) -> Option<Id> {
@@ -312,7 +312,7 @@ pub(super) extern "C" fn children(this: Id, _: Id) -> Raw {
 }
 pub(super) extern "C" fn hit(this: Id, _: Id, at: Point) -> Raw {
     return_object(callback(|| {
-        let found = deepest(asked(this), &|one| inside(frame(one), at));
+        let found = hit_in(asked(this), at);
         keep(found.unwrap_or(this))
     }))
 }

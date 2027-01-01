@@ -27,8 +27,7 @@ pub struct Shelf {
 
 pub(crate) fn read_folder(value: &Value) -> Read<String> {
     let folder = read_text(value, "folder")?;
-    let plain = |part: &str| !part.is_empty() && !part.starts_with('.');
-    let sound = folder.split('/').all(plain) && is_path(&format!("/{folder}"));
+    let sound = folder.len() <= crate::material::MAX_FOLDER && crate::material::is_inside(folder);
     sound.then(|| folder.to_owned()).ok_or(Refusal::Invalid)
 }
 
@@ -79,14 +78,14 @@ impl Organized {
             };
             sources.map(source).collect::<Read<Vec<_>>>()
         });
-        let vault = read_text(value, "vault")?;
+        let vault = crate::project::read_path(value, "vault")?;
         let form = read_text(value, "form")?;
-        if !is_path(vault) || !is_form(form) {
+        if !is_form(form) {
             return Err(Refusal::Invalid);
         }
         Ok(Self {
             id: read_id(value, "id")?,
-            vault: vault.to_owned(),
+            vault,
             path: read_note_path(value)?,
             form: form.to_owned(),
             agent: read_id(value, "agent")?,

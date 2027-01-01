@@ -6,7 +6,6 @@ mod images;
 pub(crate) mod ledger;
 mod lookout;
 mod material;
-pub(crate) use images::{Image, Images, is_picture};
 mod mention;
 mod organize;
 mod reader;
@@ -17,6 +16,7 @@ pub(crate) mod tools;
 pub(crate) use cite::Cited;
 pub(crate) use find::{Answer, MAX_PLACES};
 pub(crate) use form::Form;
+pub(crate) use images::{Image, Images, is_picture};
 pub(crate) use organize::{Gathered, Standing, demo as demo_organized, digest};
 pub(crate) use reader::{Pick, column};
 pub(crate) use relate::Room;
@@ -115,6 +115,13 @@ pub(crate) enum Saved {
 pub(crate) fn shorten(text: &str) -> String {
     let end = text.floor_char_boundary(TITLE_BYTES);
     text.get(..end).unwrap_or_default().to_owned()
+}
+
+fn inside(path: &str, folder: &str) -> bool {
+    folder.is_empty()
+        || path
+            .strip_prefix(folder)
+            .is_some_and(|tail| tail.starts_with('/'))
 }
 
 fn words(text: &str) -> String {
@@ -634,15 +641,8 @@ impl Notes {
     }
 
     pub(crate) fn top_folders(&self) -> impl Iterator<Item = &str> {
-        self.index
-            .entries()
-            .iter()
-            .filter(|e| {
-                e.kind == Kind::Folder
-                    && !e.path.contains('/')
-                    && !e.path.chars().any(char::is_control)
-            })
-            .map(|e| e.path.as_str())
+        self.folders()
+            .filter(|path| !path.contains('/') && !path.chars().any(char::is_control))
     }
 
     pub(crate) fn folders(&self) -> impl Iterator<Item = &str> {

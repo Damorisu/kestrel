@@ -187,13 +187,7 @@ impl Vault {
         wiki: bool,
     ) -> Result<Vec<u8>> {
         const BAD: Error = Error::Invalid("picture");
-        let path = if wiki {
-            address::decoded(target).unwrap_or_else(|| target.to_owned())
-        } else {
-            let path = address::decoded(address::divide(target).0).ok_or(BAD)?;
-            let reached = address::Reached::from(from, &path).ok_or(BAD)?;
-            reached.inside().ok_or(BAD)?
-        };
+        let path = crate::address::destination(from, target, wiki).ok_or(BAD)?;
         if path.contains([':', '\\']) {
             return Err(BAD);
         }

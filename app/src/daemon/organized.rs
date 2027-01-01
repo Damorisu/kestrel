@@ -3,13 +3,13 @@ use super::session::{Field, grown, scalar, stamp};
 use super::store::{load, save, text};
 use crate::note::form::{Form, clean_title};
 use crate::note::tools::Outcome;
-use kestrel_base::{hex, id::Id, sha256};
+use kestrel_base::id::Id;
 use kestrel_guard::mask_text;
 use kestrel_json::{Object, Value};
 use kestrel_md::parse;
 use kestrel_proto::{Organized, Refusal, Shelf, decode_organized, encode_organized};
 use kestrel_sys::fs::Dir;
-use kestrel_vault::{Vault, body, clean_title as title_of, title_from};
+use kestrel_vault::{Vault, clean_title as title_of, title_from};
 use std::path::Path;
 
 const FILE: &str = "organized.json";
@@ -133,7 +133,7 @@ fn is_it(note: &str, id: Id) -> bool {
 pub(super) fn keep(entry: &Organized, path: &str, digest: &str, at: u64) -> Result<(), Refusal> {
     let vault = Vault::open(Path::new(&entry.vault)).map_err(|_| Refusal::Unusable)?;
     let old = vault.read(path).map_err(|_| Refusal::Missing)?;
-    if !is_it(&old, entry.id) || hex::encode(&sha256::digest(body(&old).as_bytes())) != digest {
+    if !is_it(&old, entry.id) || crate::note::digest(&old) != digest {
         return Err(Refusal::Invalid);
     }
     let mut fields = vec![("status", "kept".to_owned())];

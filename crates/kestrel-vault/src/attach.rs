@@ -1,4 +1,4 @@
-use crate::address::{Reached, decoded, divide as divide_address};
+use crate::address::decoded;
 use crate::path::{check_entry, clean_title, is_md, join, split, title_from};
 use crate::place::{enter, is_taken, unmake};
 use crate::scan::named;
@@ -11,7 +11,7 @@ use std::path::Path;
 pub const MAX_ATTACHMENT: u64 = 200_000_000;
 const FOLDERS: [&str; 3] = ["첨부", "attachments", "assets"];
 const MAX_ENDING: usize = 16;
-const PICTURES: [&str; 3] = ["jpeg", "jpg", "png"];
+pub(super) const PICTURES: [&str; 3] = ["jpeg", "jpg", "png"];
 
 fn divide(name: &str) -> (&str, &str) {
     let parts = name.rsplit_once('.').filter(|(title, ending)| {
@@ -69,12 +69,7 @@ impl Vault {
 
     pub fn locate(&self, from: &str, target: &str, wiki: bool) -> Result<String> {
         const BAD: Error = Error::Invalid("attachment");
-        let path = if wiki {
-            decoded(target).unwrap_or_else(|| target.to_owned())
-        } else {
-            let path = decoded(divide_address(target).0).ok_or(BAD)?;
-            Reached::from(from, &path).ok_or(BAD)?.inside().ok_or(BAD)?
-        };
+        let path = crate::address::destination(from, target, wiki).ok_or(BAD)?;
         check_entry(&path)?;
         match self.dir.open_file(Path::new(&path)) {
             Ok(_) => Ok(path),

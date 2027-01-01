@@ -600,6 +600,26 @@ impl Shell {
         Ok(())
     }
 
+    fn open_card(&mut self, id: Id, measure: &dyn Measure) -> kestrel_ui::Result<()> {
+        let agent = self.open_agent(agents::owner(id), measure)?;
+        if !agent && !self.open_result(id, measure)? {
+            self.show_terminal(id);
+        }
+        Ok(())
+    }
+
+    fn open_row(&mut self, id: Id, measure: &dyn Measure) -> kestrel_ui::Result<()> {
+        let mut schedules = self.projects.schedules.iter().map(|one| one.id);
+        if let Some(schedule) = schedules.find(|one| self.projects.id(*one) == Some(id)) {
+            return self.schedule_actions(schedule, measure);
+        }
+        if !self.open_note(id, measure)? && !self.open_agent(id, measure)? {
+            self.pick(id)?;
+            let _ = self.tree.toggle(id);
+        }
+        Ok(())
+    }
+
     fn apply(
         &mut self,
         area: Area,
@@ -637,28 +657,8 @@ impl Shell {
                 self.settle_ask(is(id, Area::Allow));
                 Ok(())
             }
-            Action::Activate(id) if area == Area::Page => {
-                let agent = self.open_agent(agents::owner(id), measure)?;
-                if !agent && !self.open_result(id, measure)? {
-                    self.show_terminal(id);
-                }
-                Ok(())
-            }
-            Action::Activate(id) if area == Area::Tree => {
-                if let Some(s) = self
-                    .projects
-                    .schedules
-                    .iter()
-                    .find(|s| self.projects.id(s.id) == Some(id))
-                {
-                    return self.schedule_actions(s.id, measure);
-                }
-                if !self.open_note(id, measure)? && !self.open_agent(id, measure)? {
-                    self.pick(id)?;
-                    let _ = self.tree.toggle(id);
-                }
-                Ok(())
-            }
+            Action::Activate(id) if area == Area::Page => self.open_card(id, measure),
+            Action::Activate(id) if area == Area::Tree => self.open_row(id, measure),
             Action::Activate(id) if area == Area::Records && self.has_context() => {
                 self.open_spot(id, measure)
             }

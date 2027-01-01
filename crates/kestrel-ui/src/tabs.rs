@@ -125,7 +125,7 @@ impl Tabs {
         let start = first.saturating_sub(BUFFER).min(total);
         let end = (last + BUFFER).min(total);
         let mut indices = Vec::with_capacity(end - start + 1);
-        if self.selected < start && self.selected < total {
+        if self.selected < start {
             indices.push(self.selected);
         }
         indices.extend(start..end);

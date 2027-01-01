@@ -6,7 +6,7 @@ use super::projects::{Tied, project};
 use super::terminals::double_click;
 use super::*;
 use crate::link::Happening;
-use crate::shell::commands::{GATHER_IN, SHOW_FLOW};
+use crate::shell::commands::{CLOSE_TAB, GATHER_IN, SHOW_FLOW};
 use crate::shell::flow::{Kind, Part};
 use kestrel_base::id::Id as Key;
 use kestrel_proto::{Agent, Call, Organized, Pull, Refusal, Reply};
@@ -99,6 +99,10 @@ fn what_an_agent_made_stands_at_the_end_of_the_flow() {
             .contains("옮기거나 지운 노트입니다: 정리/없앤 것")
     );
     double_click(&mut tied, Area::Page, "무엇을 쓸까");
+    assert!(tied.sees(Area::Tabs).ends_with("무엇을 쓸까"));
+    command(&mut tied.shell, CLOSE_TAB);
+    command(&mut tied.shell, SHOW_FLOW);
+    super::access::pressed(&mut tied.shell, Area::Page, "무엇을 쓸까");
     assert!(tied.sees(Area::Tabs).ends_with("무엇을 쓸까"));
 }
 

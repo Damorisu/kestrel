@@ -1,7 +1,7 @@
 use crate::agent::read_name;
 use crate::organized::{read_digest, read_note_path};
 use crate::project::is_plain;
-use crate::{Read, Refusal, is_path, number, object, read_id, read_number, read_text};
+use crate::{Read, Refusal, number, object, read_id, read_number, read_text};
 use crate::{read_word, text, word};
 use kestrel_base::id::Id;
 use kestrel_json::Value;
@@ -80,11 +80,6 @@ pub fn clean_evidence(evidence: &str) -> Option<String> {
     (fits && (evidence.is_empty() || is_plain(&evidence))).then_some(evidence)
 }
 
-fn read_vault(value: &Value) -> Read<String> {
-    let vault = Some(read_text(value, "vault")?).filter(|vault| is_path(vault));
-    vault.map(str::to_owned).ok_or(Refusal::Invalid)
-}
-
 fn read_item(value: &Value) -> Read<String> {
     let item = read_text(value, "item")?;
     let clean = clean_item(item).filter(|clean| *clean == item);
@@ -111,7 +106,7 @@ impl Judged {
 
     pub(crate) fn decode(value: &Value) -> Read<Self> {
         Ok(Self {
-            vault: read_vault(value)?,
+            vault: crate::project::read_path(value, "vault")?,
             path: read_note_path(value)?,
             item: read_item(value)?,
             digest: read_digest(value, "digest")?,
@@ -139,7 +134,7 @@ impl Proposal {
         let clean = clean_evidence(evidence).filter(|clean| clean == evidence);
         Ok(Self {
             id: read_id(value, "id")?,
-            vault: read_vault(value)?,
+            vault: crate::project::read_path(value, "vault")?,
             path: read_note_path(value)?,
             item: read_item(value)?,
             verdict: read_word(value, "verdict", &VERDICTS)?,

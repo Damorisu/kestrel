@@ -284,12 +284,7 @@ impl Shell {
     }
 
     pub(super) fn ask_scope(&mut self, measure: &dyn Measure) -> Result<()> {
-        let Some((vault, notes)) = self
-            .vault
-            .as_ref()
-            .and_then(|p| p.to_str())
-            .zip(self.notes.as_ref())
-        else {
+        let Some((vault, notes)) = self.open_vault_path().zip(self.notes.as_ref()) else {
             return Ok(());
         };
         let agent = self.talking_to();

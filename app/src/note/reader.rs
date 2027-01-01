@@ -1,9 +1,12 @@
-use crate::page::{Hit, Item, Page, PageView, access_page, draw};
+use super::{Images, Note};
+use crate::output::Export;
+use crate::page::{Figure, Format, Hit, Item, Page, PageView, access_page, draw};
 use kestrel_md::Document;
 use kestrel_ui::{
     Builder, Command, Event, Face, Font, Id, Measure, Metrics, Point, PointerButton, PointerKind,
     Rect, Result, Scroll, Size, Theme, ax,
 };
+use std::collections::{HashMap, HashSet};
 
 const SIDE: f64 = 32.0;
 const COLUMN: f64 = 720.0;
@@ -18,17 +21,17 @@ pub(crate) enum Pick {
     Tag(String),
     Task(usize),
     Toggle(usize),
-    Export(usize, crate::page::Format),
+    Export(usize, Format),
 }
 
 #[derive(Default)]
 pub(super) struct Reader {
-    pub(super) images: Option<super::Images>,
+    pub(super) images: Option<Images>,
     pub(super) path: String,
     pictured: bool,
     anchor: Option<(usize, f64)>,
-    raw: std::collections::HashSet<usize>,
-    figures: std::collections::HashMap<usize, crate::page::Figure>,
+    raw: HashSet<usize>,
+    figures: HashMap<usize, Figure>,
     count: usize,
     items: Vec<Item>,
     hits: Vec<Hit>,
@@ -41,7 +44,7 @@ pub(super) struct Reader {
     scroll: Scroll,
 }
 
-impl super::Note {
+impl Note {
     pub(crate) fn toggle(&mut self, n: usize) {
         let reader = self.reader.get_mut();
         if !reader.raw.insert(n) {
@@ -49,14 +52,10 @@ impl super::Note {
         }
         reader.stale();
     }
-    pub(crate) fn figure(
-        &self,
-        n: usize,
-        format: crate::page::Format,
-    ) -> Option<crate::output::Export> {
+    pub(crate) fn figure(&self, n: usize, format: Format) -> Option<Export> {
         let reader = self.reader.borrow();
         let figure = reader.figures.get(&n)?;
-        Some(crate::output::Export::new(
+        Some(Export::new(
             &self.title,
             figure,
             (reader.count > 1).then_some(n),
@@ -261,7 +260,7 @@ mod tests {
         let temp = temp.canonicalize().unwrap();
         std::fs::write(temp.join("steps.png"), include_bytes!("demo/steps.png")).unwrap();
         let store = super::super::Store::Folder(kestrel_vault::Vault::open(&temp).unwrap());
-        let images = super::super::Images::new(&store).unwrap();
+        let images = super::Images::new(&store).unwrap();
         let mut reader = Reader {
             images: Some(images.clone()),
             path: "n.md".into(),
@@ -314,7 +313,7 @@ mod tests {
 
     #[test]
     fn two_hundred_pictures_and_the_next_name() {
-        let images = super::super::Images::new(&super::super::Store::demo()).unwrap();
+        let images = super::Images::new(&super::super::Store::demo()).unwrap();
         let mut reader = Reader {
             images: Some(images),
             ..Reader::default()

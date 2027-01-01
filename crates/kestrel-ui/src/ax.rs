@@ -1,4 +1,4 @@
-use crate::{Error, Id, Point, Rect, Result};
+use crate::{Error, Id, Rect, Result, display::push_number, is_hidden};
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -258,10 +258,6 @@ impl Tree {
         find_node(&self.root, key)
     }
 
-    pub fn hit(&self, point: Point) -> Option<&Node> {
-        hit_node(&self.root, point)
-    }
-
     pub fn focused(&self) -> Option<&Node> {
         focused_node(&self.root)
     }
@@ -273,7 +269,31 @@ impl Tree {
     }
 }
 
-pub(crate) fn trim_label(text: &str) -> String {
+pub fn clean_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if is_hidden(ch) && !matches!(ch, '\n' | '\t') {
+            let _ = write!(out, "<U+{:04X}>", u32::from(ch));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub fn split_label(text: &str) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut rest = text;
+    while rest.len() > MAX_LABEL_BYTES {
+        let (chunk, tail) = rest.split_at(rest.floor_char_boundary(MAX_LABEL_BYTES));
+        chunks.push(chunk.to_owned());
+        rest = tail;
+    }
+    chunks.push(rest.to_owned());
+    chunks
+}
+
+pub fn trim_label(text: &str) -> String {
     if text.len() <= MAX_LABEL_BYTES {
         return text.to_owned();
     }
@@ -286,15 +306,6 @@ fn find_node(node: &Node, key: Key) -> Option<&Node> {
         return Some(node);
     }
     node.children.iter().find_map(|child| find_node(child, key))
-}
-
-fn hit_node(node: &Node, point: Point) -> Option<&Node> {
-    for child in node.children.iter().rev() {
-        if let Some(found) = hit_node(child, point) {
-            return Some(found);
-        }
-    }
-    node.area.contains(point).then_some(node)
 }
 
 fn focused_node(node: &Node) -> Option<&Node> {
@@ -403,15 +414,6 @@ fn write_state(state: State, out: &mut String) {
         out.push_str(" [");
         out.push_str(&parts.join(" "));
         out.push(']');
-    }
-}
-
-fn push_number(out: &mut String, value: f64) {
-    let start = out.len();
-    let _ = write!(out, "{value:.3}");
-    if out.get(start..) == Some("-0.000") {
-        out.truncate(start);
-        out.push_str("0.000");
     }
 }
 

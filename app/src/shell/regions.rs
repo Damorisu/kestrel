@@ -23,6 +23,7 @@ const FOOT_HEIGHT: f64 = OPEN_HEIGHT + GAP * 2.0;
 const FOOT_BUTTON: f64 = 104.0;
 const CHOICE_WIDTH: f64 = 214.0;
 const MANNER_WIDTH: f64 = 111.0;
+const SCOPE_WIDTH: f64 = 160.0;
 const CAP_WIDTH: f64 = 191.0;
 const STATE_WIDTH: f64 = 96.0;
 const SENDING_WIDTH: f64 = 64.0;
@@ -92,58 +93,59 @@ impl Area {
         Id(self as u64)
     }
 
-    pub(super) const fn from_id(id: Id) -> Option<Self> {
-        Some(match id.0 {
-            1001 => Self::Window,
-            1002 => Self::Toolbar,
-            1003 => Self::ToolbarRow,
-            1004 => Self::ToolbarLeft,
-            1005 => Self::ToolbarRight,
-            1006 => Self::ToolbarSpace,
-            1007 => Self::SidebarButton,
-            1008 => Self::Title,
-            1009 => Self::PaletteButton,
-            1010 => Self::ContextButton,
-            1011 => Self::Middle,
-            1012 => Self::Sidebar,
-            1013 => Self::SidebarRows,
-            1014 => Self::Tree,
-            1015 => Self::AgentButton,
-            1016 => Self::TerminalButton,
-            1017 => Self::SidebarBar,
-            1018 => Self::Body,
-            1019 => Self::Tabs,
-            1020 => Self::Page,
-            1021 => Self::OpenButton,
-            1022 => Self::SearchField,
-            1023 => Self::Found,
-            1024 => Self::Feed,
-            1025 => Self::Cited,
-            1026 => Self::Composer,
-            1027 => Self::Choice,
-            1028 => Self::Manner,
-            1029 => Self::Scope,
-            1030 => Self::Cap,
-            1031 => Self::Foot,
-            1032 => Self::Halt,
-            1033 => Self::Send,
-            1034 => Self::ContextBar,
-            1035 => Self::Context,
-            1036 => Self::Ask,
-            1037 => Self::AskText,
-            1038 => Self::Allow,
-            1039 => Self::Refuse,
-            1040 => Self::Rest,
-            1041 => Self::Summary,
-            1042 => Self::RecordsPane,
-            1043 => Self::Records,
-            1044 => Self::Status,
-            1045 => Self::Scrim,
-            1046 => Self::Palette,
-            1047 => Self::Field,
-            1048 => Self::Results,
-            _ => return None,
-        })
+    pub(super) fn from_id(id: Id) -> Option<Self> {
+        [
+            Self::Window,
+            Self::Toolbar,
+            Self::ToolbarRow,
+            Self::ToolbarLeft,
+            Self::ToolbarRight,
+            Self::ToolbarSpace,
+            Self::SidebarButton,
+            Self::Title,
+            Self::PaletteButton,
+            Self::ContextButton,
+            Self::Middle,
+            Self::Sidebar,
+            Self::SidebarRows,
+            Self::Tree,
+            Self::AgentButton,
+            Self::TerminalButton,
+            Self::SidebarBar,
+            Self::Body,
+            Self::Tabs,
+            Self::Page,
+            Self::OpenButton,
+            Self::SearchField,
+            Self::Found,
+            Self::Feed,
+            Self::Cited,
+            Self::Composer,
+            Self::Choice,
+            Self::Manner,
+            Self::Scope,
+            Self::Cap,
+            Self::Foot,
+            Self::Halt,
+            Self::Send,
+            Self::ContextBar,
+            Self::Context,
+            Self::Ask,
+            Self::AskText,
+            Self::Allow,
+            Self::Refuse,
+            Self::Rest,
+            Self::Summary,
+            Self::RecordsPane,
+            Self::Records,
+            Self::Status,
+            Self::Scrim,
+            Self::Palette,
+            Self::Field,
+            Self::Results,
+        ]
+        .into_iter()
+        .find(|area| area.id() == id)
     }
 }
 
@@ -353,7 +355,7 @@ fn talk(page: Rect, shown: Foot) -> Result<Vec<(Id, Rect)>> {
     let buttons = [
         (Area::Choice, CHOICE_WIDTH, shown.choice),
         (Area::Manner, MANNER_WIDTH, shown.manner),
-        (Area::Scope, 160.0, shown.scope),
+        (Area::Scope, SCOPE_WIDTH, shown.scope),
         (Area::Cap, CAP_WIDTH, shown.cap),
     ];
     let buttons = buttons.into_iter().filter(|(_, _, shown)| *shown);

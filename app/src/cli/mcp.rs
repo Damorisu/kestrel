@@ -1,4 +1,5 @@
-use super::{Call, Error, Mode, Reply, Wire, print};
+use super::{Call, Error, Mode, Reply, Trouble, Wire, print};
+use crate::reason::reason;
 use kestrel_json::{
     jsonl::{self, Reader},
     rpc::Id,
@@ -6,7 +7,7 @@ use kestrel_json::{
 use kestrel_mcp::{MAX_LINE, Server, Step};
 use std::{
     collections::HashMap,
-    io::stdin,
+    io::{Write, stderr, stdin},
     net::Shutdown,
     os::unix::net::UnixStream,
     path::Path,
@@ -55,9 +56,14 @@ impl Drop for Pending {
 pub(super) fn run(home: &Path) -> Result<(), Error> {
     let tools = Wire::connect(home, Mode::Tools)
         .map(|wire| wire.grant)
-        .map_err(|why| {
-            let why = format!("노트 도구에 연결하지 못했습니다 ({why:?})");
-            eprintln!("{why}");
+        .map_err(|trouble| {
+            let why = match trouble {
+                Trouble::Absent => "데몬이 떠 있지 않습니다",
+                Trouble::Broken => "데몬이 답하지 않습니다",
+                Trouble::Refused(refusal) => reason(refusal),
+            };
+            let why = format!("노트 도구에 연결하지 못했습니다. {why}");
+            let _ = writeln!(stderr(), "{why}");
             why
         });
     let mut server = Server::new(env!("CARGO_PKG_VERSION"), tools);

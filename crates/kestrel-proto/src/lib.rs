@@ -8,7 +8,6 @@ mod project;
 mod schedule;
 mod script;
 mod session;
-pub use schedule::*;
 mod setup;
 mod source;
 mod terminal;
@@ -30,6 +29,10 @@ pub use organized::{Organized, Shelf, decode_organized, encode_organized};
 pub use project::{
     MAX_FAMILY, MAX_PROJECTS, MAX_SPACES, Project, Space, clean_name, decode_projects,
     encode_projects, is_branch, is_path,
+};
+pub use schedule::{
+    Cadence, MAX_ERROR, MAX_INTERVAL, MAX_LIFETIME, MAX_RUNS, MAX_SCHEDULES, Schedule,
+    ScheduleState, Target, decode_schedules, encode_schedules,
 };
 pub use script::{
     MAX_SERVERS, Part, Restart, Script, Scripts, Service, Watch, is_health, is_variable, is_words,
@@ -742,7 +745,7 @@ impl Call {
             "watch" => Self::Watch,
             "look" => Self::Look,
             "project.add" => Self::Add {
-                path: project::read_path(params)?,
+                path: project::read_path(params, "path")?,
             },
             "project.rename" => Self::Rename {
                 id: read_id(params, "id")?,
@@ -753,7 +756,7 @@ impl Call {
             },
             "project.clone" => Self::Clone {
                 repository: source::read_repository(params)?,
-                path: project::read_path(params)?,
+                path: project::read_path(params, "path")?,
             },
             "space.branches" => Self::Branches {
                 project: read_id(params, "project")?,
@@ -896,11 +899,11 @@ impl Call {
                 allowed: read_flag(params, "allowed")?.ok_or(Refusal::Invalid)?,
             },
             "organized.place" => Self::Shelf {
-                vault: read_vault(params, "vault")?.ok_or(Refusal::Invalid)?,
+                vault: project::read_path(params, "vault")?,
                 folder: organized::read_folder(params)?,
             },
             "organized.list" => Self::Organized {
-                vault: read_vault(params, "vault")?.ok_or(Refusal::Invalid)?,
+                vault: project::read_path(params, "vault")?,
             },
             "organized.keep" => Self::Confirm {
                 id: read_id(params, "id")?,
@@ -908,7 +911,7 @@ impl Call {
                 digest: organized::read_digest(params, "digest")?,
             },
             "ledger.list" => Self::Ledger {
-                vault: read_vault(params, "vault")?.ok_or(Refusal::Invalid)?,
+                vault: project::read_path(params, "vault")?,
             },
             "ledger.judge" => Self::Judge(Judged::decode(params)?),
             "ledger.dismiss" => Self::Dismiss {
@@ -942,11 +945,10 @@ impl Call {
 }
 
 fn read_vault(value: &Value, key: &str) -> Read<Option<String>> {
-    let vault = value.get(key).map(|_| read_text(value, key)).transpose()?;
-    let sound = vault.is_none_or(is_path);
-    sound
-        .then(|| vault.map(str::to_owned))
-        .ok_or(Refusal::Invalid)
+    value
+        .get(key)
+        .map(|_| project::read_path(value, key))
+        .transpose()
 }
 
 impl Overview {
@@ -1074,10 +1076,10 @@ impl Reply {
             Call::Ledger { .. } => Self::Ledger(Ledger::decode(value).ok_or(Refusal::Invalid)?),
             Call::Branches { .. } => Self::Branches(source::read_branches(value)?),
             Call::Begin { .. } => Self::Begun {
-                folder: project::read_path(value)?,
+                folder: project::read_path(value, "path")?,
                 command: terminal::read_command(value)?,
                 program: terminal::read_program(value)?,
-                watch: value.get("watch").map(Watch::decode).transpose()?,
+                watch: value.get("watch").map(Watch::read).transpose()?,
             },
             Call::ScheduleSet { .. }
             | Call::ScheduleDelete { .. }

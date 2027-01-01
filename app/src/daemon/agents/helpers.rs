@@ -284,9 +284,6 @@ impl Agents {
 
     pub(super) fn settle_waits(&mut self, at: u64) {
         for (ticket, (id, until)) in std::mem::take(&mut self.tools.waits) {
-            if !self.tools.is_held(ticket) {
-                continue;
-            }
             match self.outcome(id, at >= until) {
                 Some(text) => self.finish_tool(ticket, Ok(text)),
                 None => {

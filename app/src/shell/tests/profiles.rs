@@ -534,6 +534,9 @@ fn only_a_press_can_resume_or_delete_a_schedule() {
         ..Overview::default()
     })]);
     assert!(tied.sees(Area::Tree).contains("일정 아침 점검"));
+    super::access::pressed(&mut tied.shell, Area::Tree, "일정 아침 점검");
+    assert!(tied.sees(Area::Results).contains("다시 켜기|지우기"));
+    press(&mut tied.shell, NamedKey::Escape, Modifiers::NONE);
     for pressed in [false, true] {
         for delete in [false, true] {
             command(&mut tied.shell, crate::shell::commands::SCHEDULES);

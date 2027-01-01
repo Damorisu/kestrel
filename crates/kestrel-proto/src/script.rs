@@ -109,7 +109,7 @@ impl Watch {
         members.insert("restart".into(), text(word(&RESTARTS, &self.restart)));
     }
 
-    fn read(value: &Value) -> Read<Self> {
+    pub(crate) fn read(value: &Value) -> Read<Self> {
         let given = |key: &str, is_sound: fn(&str) -> bool| {
             let given = value.get(key).map(|_| read_text(value, key)).transpose()?;
             let sound = given.is_none_or(is_sound);
@@ -129,10 +129,6 @@ impl Watch {
         let mut members = Object::new();
         self.put(&mut members);
         Value::Object(members)
-    }
-
-    pub(crate) fn decode(value: &Value) -> Read<Self> {
-        Self::read(value)
     }
 }
 

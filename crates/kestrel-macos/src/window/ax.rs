@@ -46,16 +46,12 @@ const fn role(role: Role) -> (&'static str, Option<&'static str>) {
     }
 }
 
-fn units(text: &str) -> usize {
-    text.chars().map(char::len_utf16).sum()
-}
-
 pub(super) fn chosen(written: &Written) -> Option<Range16> {
     let before = written.text.get(..written.selected.start)?;
     let inside = written.text.get(written.selected.clone())?;
     Some(Range16 {
-        location: units(before),
-        length: units(inside),
+        location: kestrel_text::utf16::len(before),
+        length: kestrel_text::utf16::len(inside),
     })
 }
 
@@ -125,16 +121,14 @@ pub(super) fn seen(node: &Node) -> AxNode {
     seen
 }
 
-fn find(nodes: &[AxNode], wanted: &dyn Fn(&AxNode) -> bool) -> Option<AxNode> {
-    nodes.iter().find_map(|node| {
-        let below = find(&node.children, wanted);
-        below.or_else(|| wanted(node).then(|| node.clone()))
-    })
+fn focused(nodes: &[AxNode]) -> Option<&AxNode> {
+    nodes
+        .iter()
+        .find_map(|node| focused(&node.children).or_else(|| node.focused.then_some(node)))
 }
 
 fn news(old: &[AxNode], new: &[AxNode]) -> Vec<AxNews> {
-    let is_focused = |node: &AxNode| node.focused;
-    let (was, now) = (find(old, &is_focused), find(new, &is_focused));
+    let (was, now) = (focused(old), focused(new));
     let mut news = vec![AxNews::Layout];
     let Some(now) = now else {
         return news;

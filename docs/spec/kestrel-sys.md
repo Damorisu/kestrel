@@ -312,7 +312,7 @@
 - 종료·숨기기·최소화·창 닫기는 응답자 체인의 표준 동작이다. 전체 선택·복사·잘라내기·붙여넣기와 자체 동작은 1 이상의 명령 번호를 `Delegate::command(&self, &Main, u16, by_hand: bool)`로 전달한다. `by_hand`는 ⑪이 정한다. 메뉴 항목이 아닌 것이 보낸 동작은 전달하지 않는다. 활성 상태는 메뉴에 저장하지 않고 필요할 때마다 `Delegate::enabled(&self, &Main, u16)`로 묻는다(기본은 비활성).
 - AppKit이 스스로 더하는 표준 항목(모두 닫기, 받아쓰기, 이모지 및 기호 등)은 그대로 둔다. 이 항목으로 들어오는 글도 입력기 요청으로 와서 ⑪의 한도와 편집 상태의 검사를 거친다.
 - `paste(&Main) -> Result<Option<String>>`, `copy(&Main, &str) -> Result<()>`. 일반 보드의 NSPasteboardTypeString 전역 값만 쓴다. 평문 부재는 None, 변환·쓰기 실패는 오류다. 사용자 입력의 복사·잘라내기는 원문을 전달한다. 진단에 글을 남기지 않는다. ③의 4 MiB 한도를 적용하고 변환을 마친 뒤 clearContents와 setString을 호출한다.
-- `save_file(&Main, name: &str) -> Result<Option<PathBuf>>`는 NSSavePanel에 처음 이름과 ‘저장’ 단추를 설정하고 폴더 만들기를 허용한다. 취소와 경로 검사는 choose_folder와 같다.
+- `save_file(&Main, prompt: &str, name: &str) -> Result<Option<PathBuf>>`는 NSSavePanel에 처음 이름과 호출자가 지정한 단추 문구를 설정하고 폴더 만들기를 허용한다. 취소와 경로 검사는 choose_folder와 같다.
 - `choose_folder(&Main, prompt: &str) -> Result<Option<PathBuf>>`. `NSOpenPanel`로 단일 폴더를 고르며 `runModal`이 1일 때만 파일 URL의 절대 경로(NUL 없음, 1,023바이트 이하)를 돌려주고 취소는 None, 위반은 `Invalid("folder")`다.
 - `choose_files(&Main, prompt: &str) -> Result<Vec<PathBuf>>`는 같은 패널로 파일을 여럿 고른다. 50개까지이고 경로 검사는 choose_folder와 같다. 취소는 빈 목록이다.
 - `reveal(&Main, &Path) -> Result<()>`는 `NSWorkspace`의 `activateFileViewerSelectingURLs:`로 Finder에서 그 파일을 고른 채 보인다. 파일을 열지 않는다.
