@@ -141,6 +141,7 @@ impl Shell {
             consult: self.can_consult(),
             counsel: self.counsel().is_some(),
             reopen: self.can_reopen(),
+            ledger: self.is_ledger(),
         }
     }
 

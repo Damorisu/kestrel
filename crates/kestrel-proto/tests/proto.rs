@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 const ID: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Y";
 const OTHER: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Z";
-const CALLS: [&str; 55] = [
+const CALLS: [&str; 58] = [
     r#""hello","params":{"mode":"window"}"#,
     r#""status""#,
     r#""stop""#,
@@ -63,6 +63,9 @@ const CALLS: [&str; 55] = [
     r#""agent.reopen","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
     r#""session.list","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
     r#""session.adopt","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","session":"c-1"}"#,
+    r#""ledger.list","params":{"vault":"/볼트"}"#,
+    r#""ledger.judge","params":{"vault":"/볼트","path":"원장.md","item":"K1","digest":"0000000000000000000000000000000000000000000000000000000000000000"}"#,
+    r#""ledger.dismiss","params":{"ids":["01KD7Y3V2M8Q4R6S0T1V2W3X4Y"]}"#,
 ];
 const DIGEST: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -482,6 +485,25 @@ fn every_result_survives_the_wire() {
     let reopen = Call::Reopen { id: id(ID) };
     let sessions = Call::Sessions { space: id(ID) };
     let adopt = read_call(CALLS[54]).unwrap();
+    let [list, judge, dismiss] = [55, 56, 57].map(|n| read_call(CALLS[n]).unwrap());
+    let Call::Judge(judged) = judge.clone() else {
+        panic!()
+    };
+    let proposal = Proposal {
+        id: id(ID),
+        vault: "/볼트".into(),
+        path: "모임/원장.md".into(),
+        item: "K 1".into(),
+        verdict: Verdict::Blocked,
+        evidence: "a | b".into(),
+        agent: id(OTHER),
+        title: "검토".into(),
+        at: 7,
+    };
+    let ledger = Ledger {
+        proposals: vec![proposal; MAX_PROPOSALS],
+        judged: vec![judged],
+    };
     let past = Session {
         id: "c-1".into(),
         title: "표 만들기".into(),
@@ -513,6 +535,10 @@ fn every_result_survives_the_wire() {
         (&reopen, Reply::Added(id(OTHER))),
         (&sessions, Reply::Sessions(vec![past.clone(); MAX_SESSIONS])),
         (&adopt, Reply::Added(id(OTHER))),
+        (&list, Reply::Ledger(ledger)),
+        (&list, Reply::Ledger(Ledger::default())),
+        (&judge, Reply::Done),
+        (&dismiss, Reply::Done),
         (&Call::Show { id: id(ID) }, Reply::Done),
         (&hello, Reply::Welcome(Role::App)),
         (&hello, Reply::Welcome(Role::Client)),
@@ -754,6 +780,9 @@ fn only_the_window_settles_and_a_tool_only_looks() {
                 | "agent.reopen"
                 | "session.list"
                 | "session.adopt"
+                | "ledger.list"
+                | "ledger.judge"
+                | "ledger.dismiss"
                 | "organized.keep"
                 | "schedule.add"
                 | "schedule.set"

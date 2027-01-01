@@ -52,7 +52,7 @@ fn parse_align(cell: &str) -> Option<Align> {
     })
 }
 
-pub fn split_row(source: &str, range: Range<usize>, limit: Option<usize>) -> Vec<MappedText> {
+pub fn cells(source: &str, range: Range<usize>) -> Vec<Range<usize>> {
     let Some(raw) = source.get(range.clone()) else {
         return Vec::new();
     };
@@ -71,43 +71,26 @@ pub fn split_row(source: &str, range: Range<usize>, limit: Option<usize>) -> Vec
     if end > start && bytes.get(end - 1) == Some(&b'|') && !is_escaped_pipe(bytes, end - 1) {
         end -= 1;
     }
+    let is_pipe = |at: &usize| bytes.get(*at) == Some(&b'|') && !is_escaped_pipe(bytes, *at);
     if start >= end {
-        return if bytes.contains(&b'|') {
-            let mut count = 0usize;
-            for (idx, &b) in bytes.iter().enumerate() {
-                if b == b'|' && !is_escaped_pipe(bytes, idx) {
-                    count += 1;
-                }
-            }
-            if count >= 2 {
-                vec![MappedText::new()]
-            } else {
-                Vec::new()
-            }
-        } else {
-            Vec::new()
-        };
+        let is_row = (0..bytes.len()).filter(is_pipe).count() >= 2;
+        let empty = range.start + start..range.start + start;
+        return if is_row { vec![empty] } else { Vec::new() };
     }
-    let mut cells = Vec::new();
-    let mut cell_start = start;
-    let mut i = start;
-    while i <= end {
-        let is_sep = i == end || (bytes.get(i) == Some(&b'|') && !is_escaped_pipe(bytes, i));
-        if is_sep {
-            if let Some(max) = limit
-                && cells.len() >= max
-            {
-                break;
-            }
-            cells.push(build_cell(
-                source,
-                range.start + cell_start..range.start + i,
-            ));
-            cell_start = i + 1;
-        }
-        i += 1;
-    }
-    cells
+    let mut from = start;
+    let ends = (start..end).filter(is_pipe).chain([end]);
+    let cells = ends.map(|end| {
+        let cell = range.start + from..range.start + end;
+        from = end + 1;
+        cell
+    });
+    cells.collect()
+}
+
+pub fn split_row(source: &str, range: Range<usize>, limit: Option<usize>) -> Vec<MappedText> {
+    let cells = cells(source, range).into_iter();
+    let cells = cells.take(limit.unwrap_or(usize::MAX));
+    cells.map(|cell| build_cell(source, cell)).collect()
 }
 
 fn is_escaped_pipe(bytes: &[u8], pipe_idx: usize) -> bool {

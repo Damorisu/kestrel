@@ -1,4 +1,4 @@
-use super::{Palette, Shell, regions::Area};
+use super::{Palette, Shell, ledger::Docket, regions::Area};
 use crate::note::{Heading, Note, Notes, Pick, shorten};
 use kestrel_md::{Span, parse};
 use kestrel_ui::{Event, Id, Measure, Rect, Result, Row, Tree, Widget, visible};
@@ -13,7 +13,9 @@ const PROPERTIES: Id = Id(4);
 const MENTIONS: Id = Id(5);
 const CREW: Id = Id(6);
 const RELATED: Id = Id(7);
-const FOLDS: [Fold; 7] = [
+const LEDGER: Id = Id(8);
+const FOLDS: [Fold; 8] = [
+    (LEDGER, false),
     (CREW, false),
     (RELATED, false),
     (BACKLINKS, false),
@@ -39,6 +41,7 @@ enum Spot {
     Place(Id, usize),
     Pick(Pick),
     Value(String, String),
+    Item(usize),
 }
 
 pub(super) enum Goal {
@@ -49,7 +52,7 @@ pub(super) enum Goal {
 #[derive(PartialEq, Eq)]
 struct Shape {
     subject: Id,
-    versions: (u64, u64),
+    versions: (u64, u64, u64),
     crew: Vec<Row>,
 }
 
@@ -57,7 +60,7 @@ pub(super) struct Context {
     pub(super) tree: Tree,
     spots: HashMap<Id, Spot>,
     shape: Option<Shape>,
-    folds: [Fold; 7],
+    folds: [Fold; 8],
 }
 
 pub(super) fn refold(tree: &mut Tree, rows: &[Row], fresh: bool, folds: &mut [Fold]) -> Result<()> {
@@ -151,6 +154,20 @@ impl Rows {
             self.rest(2, links.len().saturating_sub(MAX_LINES));
         }
         self.rest(1, sources.len().saturating_sub(MAX_SOURCES));
+    }
+
+    fn ledger(&mut self, docket: &[Docket]) {
+        self.section(LEDGER, "요구 원장", docket.len(), "항목 없음");
+        let left = docket.iter().filter(|one| one.is_left()).count();
+        if let Some(head) = self.rows.last_mut().filter(|_| !docket.is_empty()) {
+            head.detail = match left {
+                0 => format!("모두 통과 · {}", docket.len()),
+                left => format!("남은 {left} / {}", docket.len()),
+            };
+        }
+        for one in docket {
+            self.add(1, one.row(), Some(Spot::Item(one.start())));
+        }
     }
 
     fn crew(&mut self, crew: &[Row]) {
@@ -297,13 +314,13 @@ impl Shell {
                 let (subject, parsed) = note.shape();
                 Some(Shape {
                     subject,
-                    versions: (parsed, notes.version),
+                    versions: (parsed, notes.version, self.projects.ledger_version()),
                     crew: self.projects.crew_of(&notes.agents_of(&note.path)),
                 })
             }
             (None, Some((notes, agent))) => self.projects.id(agent.id).map(|subject| Shape {
                 subject,
-                versions: (0, notes.version),
+                versions: (0, notes.version, 0),
                 crew: Vec::new(),
             }),
             (None, None) => None,
@@ -318,6 +335,9 @@ impl Shell {
             room: Some(MAX_BYTES),
         };
         if let Some((notes, note)) = shown {
+            if let Some(docket) = self.docket() {
+                rows.ledger(&docket);
+            }
             rows.crew(shape.as_ref().map_or(&[], |shape| &shape.crew));
             rows.backlinks(notes, note);
             rows.mentions(notes, note);
@@ -353,6 +373,7 @@ impl Shell {
             Some(Spot::Agent(agent)) => self.open_agent(agent, measure).map(drop),
             Some(Spot::Place(note, at)) => self.visit(note, Some(Goal::At(at)), measure),
             Some(Spot::Pick(pick)) => self.follow(Some(pick), measure),
+            Some(Spot::Item(start)) => self.ask_judge(start, measure),
             Some(Spot::Value(name, text)) => {
                 let hint = format!("{name}: {text}");
                 self.show_notes(|notes| notes.with(&name, &text), &hint, measure)

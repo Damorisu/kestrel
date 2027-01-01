@@ -281,6 +281,7 @@ impl Agents {
             Action::Start(_) | Action::Wait(..) | Action::Tell(..) | Action::Stop(_) => {
                 return Err(Refusal::Denied);
             }
+            Action::Propose { path, .. } => (Deed::Other, path),
             Action::Agents => {
                 let (_, spaces) = store.space(agent.space).ok_or(Refusal::Missing)?;
                 let same = self
@@ -329,6 +330,7 @@ impl Agents {
         let scope = self.agent(id)?.setup.notes.clone().ok_or(Refusal::Denied)?;
         let what = match &action {
             Action::List(None) => scope.folder.clone(),
+            Action::Propose { item, verdict, .. } => format!("{item} {}", verdict.name()),
             _ => what.to_owned(),
         };
         let work = Work::Tool {
@@ -403,6 +405,7 @@ impl Agents {
                 self.finish_tool(ticket, Err(&why));
                 return;
             }
+            Ok(Outcome::Claimed(claim)) => self.claim(id, claim, at),
             Ok(Outcome::Saved(entry)) => {
                 let told = format!(
                     "{} 초안으로 저장했습니다. 사용자가 보고 확정합니다",

@@ -3,6 +3,7 @@ mod daily;
 mod find;
 pub(crate) mod form;
 mod images;
+pub(crate) mod ledger;
 mod lookout;
 mod material;
 pub(crate) use images::{Image, Images, is_picture};
@@ -33,6 +34,7 @@ use mention::Seeking;
 use reader::Reader;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
@@ -259,6 +261,13 @@ impl Note {
         let mark = if done { " " } else { "x" };
         let checked = self.editor.replace(at..at + 1, mark);
         checked.map_err(|_| Error::Invalid("task"))?;
+        self.touch();
+        self.parse()
+    }
+
+    pub(crate) fn rewrite(&mut self, range: Range<usize>, text: &str) -> Result<()> {
+        let written = self.editor.replace(range, text);
+        written.map_err(|_| Error::Invalid("row"))?;
         self.touch();
         self.parse()
     }

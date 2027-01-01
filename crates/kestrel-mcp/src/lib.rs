@@ -3,7 +3,7 @@ use kestrel_json::{
     rpc::{self, Id, Message, Mode, RpcError},
     to_string,
 };
-use kestrel_proto::{Access, Grant, MAX_INSTRUCTION};
+use kestrel_proto::{Access, Grant, MAX_EVIDENCE, MAX_INSTRUCTION, Verdict, clean_evidence};
 use std::collections::HashMap;
 
 pub const MAX_LINE: usize = 1 << 20;
@@ -27,6 +27,7 @@ const WAIT: &str = "wait_agent";
 const TELL: &str = "tell_agent";
 const STOP: &str = "stop_agent";
 const AGENTS: &str = "list_agents";
+const PROPOSE: &str = "propose_verdict";
 const CREW: [&str; 4] = [START, WAIT, TELL, STOP];
 const PROVIDERS: [&str; 3] = ["claude", "agy", "codex"];
 const OPTIONAL: [&str; 5] = ["folder", "tool", "model", "read_only", "name"];
@@ -72,6 +73,13 @@ const TOOLS: &[Tool] = &[
         name: APPEND,
         description: "사용자가 허용하면 기존 노트 끝에 16 KiB까지 덧붙인다.",
         fields: &["path", "text"],
+    },
+    Tool {
+        name: PROPOSE,
+        description: "요구 원장(type: ledger) 노트의 항목 하나를 판정해 제안한다. 노트는 바뀌지 않고 사용자가 보고 확정한다. \
+            item은 표의 번호 열에 적힌 그대로다. evidence에는 무엇으로 확인했는지 한 줄로 적는다. \
+            직접 확인한 것만 PASS로 내고, 확인하지 못했으면 UNVERIFIED로 낸다.",
+        fields: &["path", "item", "verdict", "evidence"],
     },
     Tool {
         name: AGENTS,
@@ -175,6 +183,18 @@ impl Tool {
                         ("type", text("string")),
                         ("enum", Value::Array(PROVIDERS.map(text).into())),
                     ]),
+                    "verdict" => obj([
+                        ("type", text("string")),
+                        (
+                            "enum",
+                            Value::Array(Verdict::ALL.map(|one| text(one.name())).into()),
+                        ),
+                    ]),
+                    "evidence" => obj([
+                        ("type", text("string")),
+                        ("minLength", num(1)),
+                        ("maxLength", num(MAX_EVIDENCE as u64)),
+                    ]),
                     "read_only" => obj([("type", text("boolean"))]),
                     "title" | "name" => obj([
                         ("type", text("string")),
@@ -223,6 +243,12 @@ pub enum Action<'a> {
         form: &'a str,
         title: &'a str,
         body: &'a str,
+    },
+    Propose {
+        path: &'a str,
+        item: &'a str,
+        verdict: Verdict,
+        evidence: String,
     },
     Agents,
     Start(Errand<'a>),
@@ -312,6 +338,22 @@ pub fn check<'a>(
                 return Err("text를 1~16384바이트로 주세요");
             }
             Action::Append(string("path")?, t)
+        }
+        PROPOSE => {
+            let verdict = Verdict::ALL.into_iter();
+            let wanted = string("verdict")?;
+            let evidence = clean_evidence(string("evidence")?);
+            Action::Propose {
+                path: string("path")?,
+                item: string("item")?.trim(),
+                verdict: verdict
+                    .into_iter()
+                    .find(|one| one.name() == wanted)
+                    .ok_or("verdict를 스키마의 이름 가운데 하나로 주세요")?,
+                evidence: evidence
+                    .filter(|evidence| !evidence.is_empty())
+                    .ok_or("evidence를 1~500자 한 줄로 주세요")?,
+            }
         }
         SAVE => {
             let (form, title, body) = (string("form")?, string("title")?, string("body")?);
@@ -566,14 +608,14 @@ mod tests {
             helpers: true,
         };
         for (access, n) in [
-            (Ok(all), 10),
+            (Ok(all), 11),
             (Ok(helpers), 5),
-            (Ok(Access::Adds.into()), 6),
-            (Ok(Access::Reads.into()), 4),
+            (Ok(Access::Adds.into()), 7),
+            (Ok(Access::Reads.into()), 5),
             (Ok(Access::Saves.into()), 1),
             (Err("denied".into()), 0),
         ] {
-            let mut s = Server::new("test", access);
+            let mut s = Server::new("test", access.clone());
             s.take(INIT);
             let list = sent(&mut s, br#"{"jsonrpc":"2.0","id":0,"method":"tools/list"}"#);
             let v = parse(list.as_bytes()).unwrap();
@@ -590,8 +632,8 @@ mod tests {
                 let name = tool.get("name").and_then(Value::as_str).unwrap();
                 let write = matches!(name, APPEND | SAVE | START | TELL | STOP);
                 let note = matches!(name, APPEND | SAVE);
-                assert!(!note || matches!(n, 6 | 10) || name == SAVE && n == 1);
-                assert!(!CREW.contains(&name) || matches!(n, 5 | 10));
+                assert!(!note || matches!(n, 7 | 11) || name == SAVE && n == 1);
+                assert!(!CREW.contains(&name) || access.as_ref().is_ok_and(|one| one.helpers));
                 assert_eq!(
                     tool.get("annotations").unwrap().get("readOnlyHint"),
                     Some(&Value::Bool(!write))
@@ -636,6 +678,43 @@ mod tests {
             )
             .contains("-32600")
         );
+    }
+
+    #[test]
+    fn a_verdict_is_one_of_four_with_a_line_of_evidence() {
+        let claim = |item: &str, verdict: &str, evidence: &str| {
+            obj([
+                ("path", text("원장.md")),
+                ("item", text(item)),
+                ("verdict", text(verdict)),
+                ("evidence", text(evidence)),
+            ])
+        };
+        let good = claim(" K1 ", "PASS", " 시험\n통과 ");
+        let Ok(Action::Propose {
+            item,
+            verdict,
+            evidence,
+            ..
+        }) = check(PROPOSE, &good, Access::Reads)
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (item, verdict, &*evidence),
+            ("K1", Verdict::Pass, "시험 통과")
+        );
+        for (verdict, evidence) in [
+            ("pass", "시험"),
+            ("통과", "시험"),
+            ("PASS", " "),
+            ("PASS", "\u{202e}시험"),
+            ("PASS", &"가".repeat(MAX_EVIDENCE + 1)),
+        ] {
+            let wrong = claim("K1", verdict, evidence);
+            assert!(check(PROPOSE, &wrong, Access::Reads).is_err(), "{verdict}");
+        }
+        assert!(check(PROPOSE, &good, Access::Saves).is_err());
     }
 
     #[test]

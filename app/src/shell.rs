@@ -12,6 +12,7 @@ mod flow;
 mod gather;
 mod helpers;
 mod journal;
+mod ledger;
 mod near;
 mod notes;
 mod organize;
@@ -33,7 +34,7 @@ use crate::note::Notes;
 use crate::talk::Talk;
 use commands::{
     ADD_PLAIN, ADOPT, ADVISE, ARCHIVE_SPACE, CAP, CHOOSE, CITE, COMMITTEE, CONFIRM, DROP_PROJECT,
-    ERASE, FIND_TAG, FORGET_PROFILE, GO_BODY, GO_TOOLBAR, HALT, HAND_OVER, HELPERS, JOURNAL,
+    ERASE, FIND_TAG, FORGET_PROFILE, GO_BODY, GO_TOOLBAR, HALT, HAND_OVER, HELPERS, JOURNAL, JUDGE,
     KEEP_PROFILE, MAKE_SPACE, MANNER, NEAR_NOTES, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL, ORGANIZE,
     REOPEN, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SESSION_NOTE, SHELVE, SHOW_ASK,
     SHOW_FLOW, SHOW_ORGANIZED, SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TAKE_ANSWER, TOGGLE_CONTEXT,
@@ -535,6 +536,7 @@ impl Shell {
             HAND_OVER => self.ask_recipe(Bond::Heir, measure)?,
             TAKE_ANSWER => self.take_counsel(measure)?,
             REOPEN => self.ask_reopen(measure)?,
+            JUDGE => self.ask_items(measure)?,
             ADOPT => self.ask_sessions(measure)?,
             CAP => self.ask_cap(measure)?,
             commands::SCHEDULE => self.start_schedule(false, measure)?,

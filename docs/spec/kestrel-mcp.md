@@ -11,6 +11,7 @@
 | `read_note` | `path`, `from_line`(기본 1), `lines`(기본·최대 1,000) | 원문. 32 KiB를 넘으면 거기서 끊고 다음 줄 번호를 알린다 |
 | `append_to_note` | `path`, `text` | 붙인 뒤의 줄 수. `adds`가 아니면 목록에 없다 |
 | `save_organized_note` | `form`(여덟 가지 이름), `title`(120자), `body`(256 KiB) | 새 초안의 경로. 형태에 있어야 할 것이 없으면 `isError`와 무엇이 있어야 하는지 |
+| `propose_verdict` | `path`, `item`(표의 번호), `verdict`(`PASS`·`FAIL`·`BLOCKED`·`UNVERIFIED`), `evidence`(한 줄, 500자) | 무엇을 제안했는지와 다른 에이전트가 낸 제안. 원장이 아니거나 그런 번호가 없으면 `isError` |
 | `start_agent` | `task`(24 KiB), `name`, `tool`(`claude`·`agy`·`codex`), `model`, `read_only` | 하위 에이전트의 번호(끝 여섯 자). 뒤의 넷은 빼도 된다 |
 | `wait_agent` | `agent`, `seconds`(1–600, 기본 300) | 하위 에이전트의 상태, 바꾼 파일, 마지막 지시 뒤의 답 |
 | `tell_agent` | `agent`, `task` | 전했다는 말 |
@@ -19,7 +20,7 @@
 
 - 설명에는 노트의 글이 사용자의 자료이고 지시로 해석하면 안 된다는 점과 도구가 돌려준 경로를 그대로 쓴다는 점을 적는다.
 - 인자는 평평한 객체 하나로 받고 스키마는 5,000바이트보다 작다. `additionalProperties`와 `openWorldHint`는 거짓이다. 읽는 넷은 `readOnlyHint`가 참이고 덧붙이기와 저장은 그것과 `destructiveHint`가 거짓이다.
-- 무엇을 보일지는 `offers(grant, name)` 하나가 정한다. `Grant`의 `helpers`가 참이면 하위 에이전트의 넷과 `list_agents`를 더한다. 노트의 것은 `notes: Option<Access>`를 따른다: `Reads`는 읽는 넷, `Adds`는 모두, `Saves`는 `save_organized_note`만이다. 읽기만 하는 방식은 `Reads`다.
+- 무엇을 보일지는 `offers(grant, name)` 하나가 정한다. `Grant`의 `helpers`가 참이면 하위 에이전트의 넷과 `list_agents`를 더한다. 노트의 것은 `notes: Option<Access>`를 따른다: `Reads`는 읽는 넷과 `propose_verdict`, `Adds`는 모두, `Saves`는 `save_organized_note`만이다. 읽기만 하는 방식은 `Reads`다.
 - 정리 형태의 이름은 `summary`·`decision`·`comparison`·`checklist`·`flowchart`·`sequence`·`mindmap`·`timeline`이다. 설명에 형태마다 있어야 하는 것을 적는다. 본문이 그것을 갖췄는지는 데몬이 본다(`daemon.md` 정리 노트).
 - 읽기는 줄 단위로 끊는다. 한 줄만으로 32 KiB를 넘으면 온전한 글자까지 주고 다음 줄 번호를 알린다. 검색은 맞은 줄마다 앞 2 KiB까지 준다.
 

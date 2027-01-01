@@ -1,4 +1,5 @@
 use super::choice::{Choice, cap_at, manner_at};
+use super::ledger::Docket;
 use super::notes::{Outcome, reason};
 use super::organize::Plan;
 use super::profiles::Draft;
@@ -39,6 +40,8 @@ pub(super) enum Purpose {
     Consult(Key, Bond, Vec<Option<Setup>>),
     Question(Question),
     Reopen(Key),
+    Items(Vec<Docket>),
+    Judge(Box<Docket>),
     Adopt(Key, Vec<Session>),
     Scope(Option<Key>, Vec<Option<kestrel_proto::Notes>>),
     Cap(Option<Key>),
@@ -72,6 +75,8 @@ pub(super) enum Place {
     Consult(Key, Bond, Setup),
     Question(Question, String),
     Reopen(Key),
+    Item(usize),
+    Judged(Box<Docket>, Id, String),
     Adopt(Key, String),
     Scoped(Option<Key>, Option<kestrel_proto::Notes>),
     Capped(Option<Key>, Option<u64>),
@@ -174,6 +179,12 @@ impl Palette {
             }
             Purpose::Question(question) => Some(Place::Question(question, written)),
             Purpose::Reopen(id) => (chosen == NEW).then_some(Place::Reopen(id)),
+            Purpose::Items(all) => {
+                let mut all = all.iter().zip(FIRST..);
+                let item = all.find(|(_, id)| Id(*id) == chosen);
+                item.map(|(one, _)| Place::Item(one.start()))
+            }
+            Purpose::Judge(docket) => Some(Place::Judged(docket, chosen, written)),
             Purpose::Adopt(space, sessions) => {
                 let mut sessions = sessions.into_iter().zip(FIRST..);
                 let session = sessions.find(|(_, id)| Id(*id) == chosen);
@@ -254,6 +265,7 @@ impl Shell {
                 rows = vec![spaces::typed_repository(&palette.written(), folder)];
             }
             Purpose::Schedule(ref prompt) => prompt.search(&palette.written(), &mut rows),
+            Purpose::Judge(ref docket) => rows = docket.rows(&palette.written()),
             Purpose::Question(ref question) => rows = vec![question.row(&palette.written())],
             Purpose::Draft(ref draft) => rows = vec![self.drafted(draft, &palette.written())],
             Purpose::Open
@@ -274,6 +286,7 @@ impl Shell {
             | Purpose::Helpers(_)
             | Purpose::Consult(..)
             | Purpose::Reopen(_)
+            | Purpose::Items(_)
             | Purpose::Forms(_)
             | Purpose::Forget(_) => {}
             Purpose::Choice(_) | Purpose::Adopt(..) => {
@@ -441,6 +454,10 @@ impl Shell {
             }
             Place::Consult(of, bond, setup) => {
                 return self.ask_question(of, bond, vec![setup], measure);
+            }
+            Place::Item(start) => return self.ask_judge(start, measure),
+            Place::Judged(docket, chosen, written) => {
+                return self.judge(&docket, chosen, &written);
             }
             Place::Reopen(id) => {
                 self.reopen(id);

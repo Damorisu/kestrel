@@ -1,7 +1,8 @@
-use super::{Notes, Store};
+use super::{Notes, Store, ledger};
 use crate::daemon::is_secret;
 use kestrel_guard::mask_text;
 use kestrel_mcp::Action;
+use kestrel_proto::{Verdict, clean_evidence};
 use kestrel_sys::apple::CfString;
 use kestrel_vault::{Error, Vault, stem};
 use std::{
@@ -13,8 +14,19 @@ use std::{
 pub(crate) const MISSING: &str = "그런 노트가 없습니다";
 pub(crate) const INDEXING: &str = "색인하는 중입니다. 잠시 뒤 다시 부르세요";
 const SIZE: usize = 32 << 10;
+const PLAIN: &str = "요구 원장이 아닙니다. 속성 type: ledger와 번호·원문·판정 기준·상태·증거 열의 표가 있어야 합니다";
+const MAX_NAMES: usize = 50;
+
+pub(crate) struct Claim {
+    pub(crate) path: String,
+    pub(crate) item: String,
+    pub(crate) verdict: Verdict,
+    pub(crate) evidence: String,
+}
+
 pub(crate) enum Outcome {
     Text(String),
+    Claimed(Claim),
     Refused(String),
     Saved(Box<kestrel_proto::Organized>),
     Gathered(Vec<kestrel_proto::Excerpt>),
@@ -52,6 +64,22 @@ fn page(text: &str, from: usize, count: usize) -> String {
         out.push_str(line);
     }
     out
+}
+
+fn claim(text: &str, path: &str, item: &str, (verdict, evidence): (Verdict, &str)) -> Answer {
+    let items = ledger::read(text).ok_or(PLAIN)?;
+    if !items.iter().any(|one| one.name == item) {
+        let names = items.iter().take(MAX_NAMES);
+        let names: Vec<_> = names.map(|one| mask_text(&one.name)).collect();
+        let why = format!("그런 번호가 없습니다. 있는 번호: {}", names.join(", "));
+        return Ok(Outcome::Refused(why));
+    }
+    Ok(Outcome::Claimed(Claim {
+        path: path.to_owned(),
+        item: item.to_owned(),
+        verdict,
+        evidence: clean_evidence(&mask_text(evidence)).unwrap_or_default(),
+    }))
 }
 
 pub(crate) fn append(vault: &Vault, path: &str, text: &str) -> Answer {
@@ -126,7 +154,7 @@ impl Notes {
                 }
                 Ok(Outcome::Text(listed.join("\n")))
             }
-            Action::Read(path, _, _) | Action::Append(path, _) => {
+            Action::Read(path, _, _) | Action::Append(path, _) | Action::Propose { path, .. } => {
                 let path = CfString::nfc(path).map_err(|_| MISSING)?;
                 if !visible(&path, &folder) {
                     return Err(MISSING);
@@ -135,6 +163,12 @@ impl Notes {
                 let seen = vault.read(actual).map_err(|_| MISSING)?;
                 match action {
                     Action::Read(_, from, count) => Ok(Outcome::Text(page(&seen, from, count))),
+                    Action::Propose {
+                        item,
+                        verdict,
+                        evidence,
+                        ..
+                    } => claim(&seen, actual, item, (verdict, &evidence)),
                     Action::Append(_, text) => Ok(Outcome::Ask(
                         vault.try_clone().map_err(|_| MISSING)?,
                         actual.clone(),
