@@ -80,6 +80,7 @@ pub(crate) fn demo() -> Result<(Overview, Timeline)> {
         trail: Vec::new(),
         past: Past::default(),
         archived: false,
+        away: false,
         note: None,
         kin: None,
     };

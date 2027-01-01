@@ -66,6 +66,7 @@ fn asking<'a>(session: Option<&'a str>, manner: Manner, fence: &'a Fence) -> Ope
         grant: Access::Reads.into(),
         folder: "/합성",
         session,
+        copied: false,
         model: Some("m-1"),
         manner,
         instructions: None,

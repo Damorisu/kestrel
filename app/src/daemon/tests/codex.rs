@@ -16,7 +16,7 @@ fn desk() -> Desk {
     desk
 }
 
-fn signed() -> Desk {
+pub(super) fn signed() -> Desk {
     let desk = desk();
     put(desk.place.0.join(".kestrel/codex/auth.json"), "{}");
     for own in [".kestrel", ".kestrel/codex"] {

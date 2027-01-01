@@ -1,3 +1,4 @@
+mod adopt;
 mod agent;
 mod agents;
 mod audit;
@@ -31,7 +32,7 @@ use kestrel_base::id::Id as Key;
 use kestrel_json::rpc::Id;
 use kestrel_proto::{
     Agent, Ask, Call, Checkup, Condition, Judge as Judged, Mode, News, Overview, Refusal, Reply,
-    Role, Status, answer, notice,
+    Role, Session, Status, answer, notice,
 };
 use kestrel_sys::{
     apple::{ask_for_notices, notify},
@@ -136,6 +137,7 @@ struct Daemon {
     git: Git,
     tell: SyncSender<Event>,
     working: usize,
+    found: Option<(Key, Vec<Session>)>,
     log: Log,
     started: u64,
     looked: Instant,
@@ -260,6 +262,7 @@ fn serve(
         git,
         tell,
         working: 0,
+        found: None,
         log,
         started: now(),
         looked: Instant::now(),
@@ -361,6 +364,9 @@ impl Daemon {
                     self.send(id, answer(Some(key), &Ok(Reply::Tools(grant))).into());
                     return false;
                 }
+                if role::is_below(member.pid, &self.terminals.helpers()) {
+                    member.role = Role::Tool;
+                }
                 let (mode, role) = (member.mode, member.role);
                 self.log.note(format_args!("joined {id} {mode:?} {role:?}"));
                 self.members.insert(id, member);
@@ -441,14 +447,23 @@ impl Daemon {
     }
 
     fn work(&mut self, from: u64, key: &Id, work: Work) -> Result<(), Refusal> {
+        let git = self.git.clone();
+        self.aside(from, key, move || git.perform(work))
+    }
+
+    fn aside(
+        &mut self,
+        from: u64,
+        key: &Id,
+        job: impl FnOnce() -> Result<Found, Refusal> + Send + 'static,
+    ) -> Result<(), Refusal> {
         if self.working >= MAX_WORKING {
             return Err(Refusal::Full);
         }
-        let (git, tell, key) = (self.git.clone(), self.tell.clone(), key.clone());
-        let builder = thread::Builder::new().name("git".to_owned());
+        let (tell, key) = (self.tell.clone(), key.clone());
+        let builder = thread::Builder::new().name("work".to_owned());
         let started = builder.spawn(move || {
-            let result = git.perform(work);
-            let _ = tell.send(Event::Worked(from, key, result));
+            let _ = tell.send(Event::Worked(from, key, job()));
         });
         started.map_err(|_| Refusal::Failed)?;
         self.working += 1;
@@ -468,6 +483,11 @@ impl Daemon {
                 path,
             } => self.store.join(project, &name, &path).map(Reply::Added),
             Found::Project(path) => self.store.add(&path).map(Reply::Added),
+            Found::Sessions(space, found) => {
+                let found = self.agents.strangers(found);
+                self.found = Some((space, found.clone()));
+                Ok(Reply::Sessions(found))
+            }
         });
         if let Err(refusal) = &result {
             self.log.note(format_args!("git: {refusal}"));
@@ -559,6 +579,8 @@ impl Daemon {
     }
 
     fn publish(&mut self) {
+        self.agents
+            .part(&self.terminals.agents(), &self.store, now());
         self.clean_schedules();
         if !self.schedules.save() {
             self.log.note(format_args!("schedules are not saved"));
@@ -713,7 +735,8 @@ impl Daemon {
             Call::Open { space, command } => {
                 let (space, family) = self.store.space(space).ok_or(Refusal::Missing)?;
                 Dir::open(Path::new(&space.path)).map_err(|_| Refusal::Unusable)?;
-                let (id, job) = self.terminals.plan(space, family, command, now())?;
+                let task = (command, None);
+                let (id, job) = self.terminals.plan(space, family, task, now())?;
                 let sent = self.errand(from, key, id, job);
                 if sent.is_err() {
                     self.terminals.drop_unopened(id);
@@ -725,11 +748,18 @@ impl Daemon {
                 return self.errand(from, key, id, job).map(|()| None);
             }
             Call::Begin { id } => {
+                let program = match self.terminals.agent(id)? {
+                    None => Vec::new(),
+                    Some(agent) => {
+                        let folder = self.place(self.agents.agent(agent)?.space)?;
+                        self.agents.handed(agent, &folder)?
+                    }
+                };
                 let (space, command) = self.terminals.begin(id, pid, now())?;
-                let (space, _) = self.store.space(space).ok_or(Refusal::Missing)?;
                 Reply::Begun {
-                    folder: space.path.clone(),
+                    folder: self.place(space)?,
                     command,
+                    program,
                 }
             }
             Call::Finish { id, code } => {
@@ -872,6 +902,31 @@ impl Daemon {
                 Reply::Added(id)
             }
             Call::Answer { id } => Reply::Answer(self.agents.said(id)?),
+            Call::Reopen { id } => {
+                let space = self.agents.agent(id)?.space;
+                let (space, family) = self.store.space(space).ok_or(Refusal::Missing)?;
+                self.agents.reopen(id, &space.path, now())?;
+                let task = (None, Some(id));
+                let (terminal, job) = self.terminals.plan(space, family, task, now())?;
+                let sent = self.errand(from, key, terminal, job);
+                if sent.is_err() {
+                    self.terminals.drop_unopened(terminal);
+                }
+                return sent.map(|()| None);
+            }
+            Call::Sessions { space } => {
+                let (home, folder) = (self.agents.home.clone(), self.place(space)?);
+                let find = move || Ok(Found::Sessions(space, adopt::find(&home, &folder)));
+                return self.aside(from, key, find).map(|()| None);
+            }
+            Call::Adopt { space, session } => {
+                let folder = self.place(space)?;
+                let found = self.found.as_ref().filter(|(place, _)| *place == space);
+                let mut found = found.into_iter().flat_map(|(_, found)| found);
+                let found = found.find(|one| one.id == session);
+                let found = found.cloned().ok_or(Refusal::Missing)?;
+                Reply::Added(self.agents.adopt(space, found, &folder, now())?)
+            }
             Call::Helpers { id, allowed } => {
                 let change = audit::Decision::Helpers(allowed);
                 self.agents.adapt(id, change, now())?;

@@ -14,9 +14,9 @@ pub use plain::{Errand, Plain, SHORTENED, Screen, errand};
 use calls::{Seen, share};
 use kestrel_json::{Number, Value, to_string};
 use kestrel_mcp::offers;
+pub use kestrel_proto::is_session;
 use kestrel_proto::{
-    Act, Ask, Deed, Grant, MAX_ASKED, MAX_MODELS, Manner, Model, Provider, clean_name, is_call,
-    is_model,
+    Act, Ask, Deed, Grant, MAX_ASKED, MAX_MODELS, Manner, Model, Provider, clean_name, is_model,
 };
 use std::ffi::OsString;
 use std::path::Path;
@@ -96,6 +96,7 @@ pub struct Opening<'a> {
     pub home: &'a str,
     pub folder: &'a str,
     pub session: Option<&'a str>,
+    pub copied: bool,
     pub model: Option<&'a str>,
     pub manner: Manner,
     pub instructions: Option<&'a Path>,
@@ -169,6 +170,14 @@ pub fn forgetting(provider: Provider, session: &str) -> Option<Box<dyn Adapter>>
     }
 }
 
+pub const fn reopening(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::Claude => Some("--resume"),
+        Provider::Agy => Some("--conversation"),
+        Provider::Codex | Provider::Plain => None,
+    }
+}
+
 pub const fn watch(provider: Provider) -> Option<(&'static str, &'static str)> {
     match provider {
         Provider::Agy => Some(Acp::WATCH),
@@ -193,10 +202,6 @@ pub fn listed(output: &str) -> Vec<Model> {
         })
     });
     models.take(MAX_MODELS).collect()
-}
-
-pub fn is_session(id: &str) -> bool {
-    is_call(id) && !id.starts_with('-')
 }
 
 #[derive(Default)]

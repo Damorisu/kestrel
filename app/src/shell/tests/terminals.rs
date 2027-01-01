@@ -9,7 +9,7 @@ use kestrel_proto::{Call, Ending, Overview, Project, Refusal, Reply, Space, Term
 
 const START: u64 = 1_700_000_000_000;
 
-fn terminal(project: &Project, number: u64, command: Option<&str>) -> Terminal {
+pub(super) fn terminal(project: &Project, number: u64, command: Option<&str>) -> Terminal {
     let opened = START + number * 60_000;
     Terminal {
         id: Key::new().unwrap(),
@@ -19,6 +19,7 @@ fn terminal(project: &Project, number: u64, command: Option<&str>) -> Terminal {
         opened,
         began: Some(opened + 1_000),
         ended: None,
+        agent: None,
         closed: false,
     }
 }

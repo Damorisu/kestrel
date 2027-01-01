@@ -30,7 +30,7 @@
 | `Archive` | `space.archive` | id, archived | 없음 | App·Client |
 | `Open` | `terminal.open` | space, command(선택) | `Added(Id)` | App·Client |
 | `Show` | `terminal.show` | id | 없음 | App·Client |
-| `Begin` | `terminal.begin` | id | path, command(있을 때만 원문) | App·Client |
+| `Begin` | `terminal.begin` | id | path, command(있을 때만 원문), program(이어 열 때만 프로그램과 인자) | App·Client |
 | `Finish` | `terminal.finish` | id, code(0~255) | 없음 | App·Client |
 | `Check` | `agent.check` | – | 없음. 도구를 살펴보고 결과를 `overview`로 알린다 | App·Client |
 | `Run` | `agent.run` | space, `Setup`의 멤버, text, 있으면 attached | `Added(Id)` | App·Client. 승인 없는 명령, 노트를 지정한 실행, 붙인 노트가 있는 것은 **App만** |
@@ -55,12 +55,15 @@
 | `Helpers` | `agent.helpers` | id, allowed | 없음 | **App만** |
 | `Recipe` | `agent.recipe` | of, bond, `Setup`의 멤버, text | 새 에이전트의 번호 | **App만** |
 | `Answer` | `agent.answer` | id | `{ text }` | App·Client |
+| `Reopen` | `agent.reopen` | id | 터미널의 번호 | **App만** |
+| `Sessions` | `session.list` | space | `{ sessions }` | **App만** |
+| `Adopt` | `session.adopt` | space, session | 새 에이전트의 번호 | **App만** |
 | `Organized` | `organized.list` | vault | 그 볼트의 `Organized` 목록 | **App만** |
 | `Confirm` | `organized.keep` | id, path, digest | 없음 | **App만** |
 
 - 역할이 할 수 없는 요청은 먼저 `Denied`로 답한다.
 
-- `watch`의 답과 `overview`의 `terminals`는 터미널 목록이다. 각 항목은 id·space·number·opened와, 있으면 command(가린 글)·began·ended·code를 담는다. 닫혔으면 closed가 참이다. 시각은 유닉스 밀리초다. id가 겹치면 목록을 받지 않는다.
+- `watch`의 답과 `overview`의 `terminals`는 터미널 목록이다. 각 항목은 id·space·number·opened와, 있으면 command(가린 글)·agent(이어 연 에이전트)·began·ended·code를 담는다. 닫혔으면 closed가 참이다. 시각은 유닉스 밀리초다. id가 겹치면 목록을 받지 않는다.
 - `Project { id, name, spaces: Vec<Space> }`, `Space { id, name, path, branch: Option<String>, missing: bool, archived: bool }`. 번호는 base의 `Id`다. `branch`가 없거나 `missing`·`archived`가 거짓이면 그 멤버를 쓰지 않는다. 번호가 겹치거나 작업 공간이 없는 프로젝트가 있으면 목록 전체를 받지 않는다.
 - `Source`: `New(String)`·`Branch(String)`·`Pull(u32)`. 작업 공간을 무엇에서 만드는지다. PR 번호는 1부터다.
 - `clean_branch(&str) -> Option<&str>`는 앞뒤 공백을 빼고 git이 받는 브랜치 이름만 돌려준다. `-`로 시작하는 이름과 `HEAD`는 받지 않는다. `clean_repository(&str) -> Option<String>`은 `owner/repo`, `https://github.com/…`, `git@github.com:…`만 받아 `.git`으로 끝나는 주소 하나로 맞춘다. 읽을 때는 이미 맞춰진 이름과 주소만 받는다. `repository_name`은 주소의 저장소 이름이다.
@@ -82,9 +85,10 @@
 - `Excerpt { name, text }`: 지시에 붙인 노트다(`attached`). `Excerpt::new(name, text)`는 `text`의 앞뒤 공백과 줄바꿈·탭이 아닌 숨은 글자를 빼고 `name`의 숨은 글자를 빈칸으로 바꾼다. 이름은 1,024바이트, 글은 1바이트부터 64 KiB, 모두 합해 128 KiB, 16개까지다. 넘거나 숨은 글자가 있으면 `Invalid`다. 하나도 없으면 멤버를 쓰지 않는다.
 - `Noted { vault, path }`: 에이전트의 세션 노트가 있는 볼트의 절대 경로와 볼트 안의 경로다. `Agent`의 `note`이고 없으면 쓰지 않는다. `overview`의 `journal`은 세션 노트를 남기는 볼트의 절대 경로이고 남기지 않으면 없다.
 - `Kin { of, bond }`: 다른 에이전트에 딸린 에이전트의 `kin`이다. `of`는 그 에이전트의 번호, `Bond`는 `Helper`(하위)·`Advisor`(조언)·`Member`(위원)·`Heir`(인계)다. 없으면 쓰지 않는다. 받는 쪽은 그 에이전트가 목록에 없으면 홀로인 것으로 본다. `agent.recipe`의 `bond`에 `Helper`는 쓸 수 없고, 조언과 위원은 방식이 `Reads`이고 `helpers`가 거짓이어야 한다.
+- `Session { id, title, changed }`: claude CLI로 나눈 세션이다. `id`는 영숫자와 `-_`이고 `-`로 시작하지 않는다(`is_session`). 목록은 50개까지다. `Agent`의 `away`는 그 세션이 Ghostty에서 이어 열려 있는지이고 거짓이면 쓰지 않는다.
 - `Organized { id, vault, path, form, agent, sources, created, kept }`: 데몬이 기억하는 정리 노트다. `path`는 저장할 때의 경로, `sources`는 원본 노트의 이름, `kept`는 확정한 본문의 SHA-256(소문자 16진 64자)이고 확정하지 않았으면 없다. `overview`의 `organized`는 목록이 바뀔 때마다 느는 수이고 0이면 쓰지 않는다. 창은 이것이 바뀌면 목록을 다시 받는다. 목록은 5,000개, 원본은 200개까지다.
 - `Timeline { first, moments }`: `first`는 첫 기록의 번호다. 번호는 에이전트마다 0부터 하나씩 는다. 기록을 보내는 쪽은 한 줄이 `MAX_REPLY` 안에 들도록 나눠 보낸다.
-- `Refusal`: `Denied`(1)·`Missing`(2)·`Taken(Id)`(3)·`Unusable`(4)·`Full`(5)·`Unsaved`(6)·`Stranger`(7)·`Absent`(8, Ghostty 없음)·`Barred`(9, 자동화 거절)·`Disabled`(10, 제어 꺼짐)·`Unopened`(11, 열기 실패)·`Exists`(12, 같은 이름의 브랜치나 폴더)·`Unversioned`(13, git 저장소의 맨 위가 아님)·`Unsafe`(14, 위험한 저장소 설정)·`Offline`(15)·`Unseen`(16, 없거나 권한 없음)·`Gitless`(17, git 없음)·`Failed`(18, 그 밖의 git 실패)·`Uninstalled`(19, 에이전트 프로그램 없음)·`Busy`(20, 다른 판의 데몬이 에이전트를 돌리는 중)·`Unstarted`(21, 띄우지 못함)·`Armed`(22, 작업 폴더에 도구가 묻지 않고 실행하는 파일이 있음)·`Unguarded`(23, 도구가 묻지 않게 설정됨)·`Spent`(24, 토큰 상한에 닿음)·`Working`(25, 에이전트가 일하는 중)·`Unknown`(−32601)·`Invalid`(−32602). 괄호 안은 JSON-RPC 오류 번호이고, 글은 고정된 영어 문장이다. `Taken`만 `data`에 이미 있는 번호를 담는다. 모르는 번호는 `Invalid`로 읽는다.
+- `Refusal`: `Denied`(1)·`Missing`(2)·`Taken(Id)`(3)·`Unusable`(4)·`Full`(5)·`Unsaved`(6)·`Stranger`(7)·`Absent`(8, Ghostty 없음)·`Barred`(9, 자동화 거절)·`Disabled`(10, 제어 꺼짐)·`Unopened`(11, 열기 실패)·`Exists`(12, 같은 이름의 브랜치나 폴더)·`Unversioned`(13, git 저장소의 맨 위가 아님)·`Unsafe`(14, 위험한 저장소 설정)·`Offline`(15)·`Unseen`(16, 없거나 권한 없음)·`Gitless`(17, git 없음)·`Failed`(18, 그 밖의 git 실패)·`Uninstalled`(19, 에이전트 프로그램 없음)·`Busy`(20, 다른 판의 데몬이 에이전트를 돌리는 중)·`Unstarted`(21, 띄우지 못함)·`Armed`(22, 작업 폴더에 도구가 묻지 않고 실행하는 파일이 있음)·`Unguarded`(23, 도구가 묻지 않게 설정됨)·`Spent`(24, 토큰 상한에 닿음)·`Working`(25, 에이전트가 일하는 중)·`Away`(26, Ghostty에서 이어 열려 있음)·`Unknown`(−32601)·`Invalid`(−32602). 괄호 안은 JSON-RPC 오류 번호이고, 글은 고정된 영어 문장이다. `Taken`만 `data`에 이미 있는 번호를 담는다. 모르는 번호는 `Invalid`로 읽는다.
 - `request`·`answer`·`notice`가 줄을 만들고 `read_request`·`read_incoming`이 읽는다. 만든 것을 읽으면 같다. 모르는 멤버는 무시하고, 빠졌거나 형이 다르거나 한도를 넘는 멤버는 `Invalid`다.
 - 한도: 이름은 앞뒤 공백을 뺀 1~100자다. 경로는 1~1,024바이트의 절대 경로다. 브랜치 이름은 1~255바이트이고 목록은 500개까지다. 명령은 앞뒤 공백을 뺀 1~1,000바이트다. 넷 모두 제어 문자·줄 구분자·방향 제어 문자가 없어야 한다. 프로젝트는 200개, 작업 공간은 프로젝트마다 1~200개, 모두 합쳐 1,000개다. 터미널은 모두 200개다. 모델 번호는 1~100바이트의 영숫자와 `-_.:/[]`이고 `-`로 시작하지 않으며, 목록은 도구마다 64개다. 에이전트는 200개, 답을 기다리는 요청은 모두 합쳐 12개다. 지시는 앞뒤 공백을 뺀 1~24 KiB이고 줄바꿈과 탭을 쓸 수 있다. 기록의 글은 64 KiB, `Called`의 `what`과 `Changed`의 `path`는 8 KiB까지다. `Ask`의 `what`과 `detail`은 합쳐 32 KiB(`MAX_ASKED`)까지다. 한 번에 보내는 기록은 400개까지다.
 
@@ -92,5 +96,5 @@
 
 1. 모든 요청·결과·알림·거절의 왕복이 같다. 요청 이름은 겹치지 않는다.
 2. 멤버가 빠짐, 형이 다름, 한도 초과, 모르는 이름과 번호를 거부하고 모르는 멤버는 무시한다.
-3. `Tools` 접속을 빼면 `Tool`은 `hello`와 `status`만 할 수 있다. `agent.sign_in`·`agent.settle`·`agent.cap`·`agent.manner`·`agent.notes`·`agent.delete`·`profile.keep`·`profile.forget`·`journal.set`·`agent.helpers`·`agent.recipe`·`organized.list`·`organized.keep`과 승인 없는 명령이나 노트를 지정하거나 붙인 `agent.run`·`agent.say`는 `App`만 할 수 있다.
+3. `Tools` 접속을 빼면 `Tool`은 `hello`와 `status`만 할 수 있다. `agent.sign_in`·`agent.settle`·`agent.cap`·`agent.manner`·`agent.notes`·`agent.delete`·`profile.keep`·`profile.forget`·`journal.set`·`agent.helpers`·`agent.recipe`·`agent.reopen`·`session.list`·`session.adopt`·`organized.list`·`organized.keep`과 승인 없는 명령이나 노트를 지정하거나 붙인 `agent.run`·`agent.say`는 `App`만 할 수 있다.
 4. 퍼즈 대상: 임의의 줄을 요청과 결과로 풀어도 패닉이 없고, 풀린 것은 다시 만들었다 풀어도 같다.

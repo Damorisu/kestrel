@@ -7,7 +7,7 @@ use crate::reason::reason;
 use kestrel_base::id::Id as Key;
 use kestrel_proto::{
     Agent, Ask, Call, Checkup, Organized, Overview, Profile, Project, Refusal, Reply, Setup, Space,
-    Terminal, is_path,
+    Stage, Terminal, is_path,
 };
 use kestrel_ui::{Id, Role, Row};
 use kestrel_vault::fold;
@@ -179,6 +179,11 @@ impl Projects {
     pub(super) fn terminal(&self, id: Id) -> Option<&Terminal> {
         let key = self.key(id)?;
         self.terminals.iter().find(|terminal| terminal.id == key)
+    }
+
+    pub(super) fn away(&self, agent: Key) -> Option<Key> {
+        let open = |one: &&Terminal| one.agent == Some(agent) && one.stage() == Stage::Running;
+        self.terminals.iter().find(open).map(|one| one.id)
     }
 
     pub(super) fn agents(&self) -> &[Agent] {
@@ -572,7 +577,25 @@ impl Shell {
                 self.opened(key, command.as_deref());
                 return Ok(());
             }
-            (Call::Open { .. }, Err(Refusal::Unusable)) => {
+            (Call::Sessions { space }, Ok(Reply::Sessions(found))) => {
+                return self.hear_sessions(space, Ok(found));
+            }
+            (Call::Sessions { space }, Err(refusal)) => {
+                return self.hear_sessions(space, Err(refusal));
+            }
+            (Call::Adopt { .. }, Ok(Reply::Added(key))) => return self.adopted(key),
+            (Call::Adopt { .. }, Err(Refusal::Missing)) => {
+                self.warn("그 세션을 찾을 수 없습니다. 목록을 다시 열어 고르세요");
+                return Ok(());
+            }
+            (Call::Reopen { .. }, Ok(_)) => {
+                "Ghostty에서 이어 열었습니다. 그 탭에서 끝내면 여기서 이어 갑니다".to_owned()
+            }
+            (Call::Reopen { .. }, Err(Refusal::Missing)) => {
+                self.warn("이어 열 세션이 아직 없습니다. 여기서 지시를 보낸 뒤 다시 해 보세요");
+                return Ok(());
+            }
+            (Call::Open { .. } | Call::Reopen { .. }, Err(Refusal::Unusable)) => {
                 self.warn("작업 공간의 폴더를 열 수 없습니다");
                 return Ok(());
             }

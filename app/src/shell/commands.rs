@@ -55,6 +55,8 @@ pub(super) const ADVISE: u16 = 51;
 pub(super) const COMMITTEE: u16 = 52;
 pub(super) const HAND_OVER: u16 = 53;
 pub(super) const TAKE_ANSWER: u16 = 54;
+pub(super) const REOPEN: u16 = 55;
+pub(super) const ADOPT: u16 = 56;
 
 pub(super) const SCHEDULE: u16 = 73;
 pub(super) const HEARTBEAT: u16 = 74;
@@ -101,7 +103,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 68] = [
+const BINDINGS: [Binding; 70] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -150,6 +152,8 @@ const BINDINGS: [Binding; 68] = [
     keyless(COMMITTEE, AGENT, "위원회에 묻기…"),
     keyless(TAKE_ANSWER, AGENT, "답을 지시 칸에 붙이기"),
     keyless(HAND_OVER, AGENT, "인계하기…"),
+    keyless(REOPEN, AGENT, "Ghostty에서 이어 열기…"),
+    keyless(ADOPT, AGENT, "claude 세션 가져오기…"),
     key(CITE, AGENT, "노트 붙이기…", "l"),
     shifted(ORGANIZE, AGENT, "정리 맡기기…", "l"),
     key(SEND, AGENT, "지시 보내기", "\r"),
@@ -207,6 +211,7 @@ pub(super) struct Usable {
     pub(super) helpers: bool,
     pub(super) consult: bool,
     pub(super) counsel: bool,
+    pub(super) reopen: bool,
 }
 
 pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
@@ -224,6 +229,8 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             HELPERS => usable.helpers,
             ADVISE | COMMITTEE | HAND_OVER => usable.consult,
             TAKE_ANSWER => usable.counsel,
+            REOPEN => usable.reopen,
+            ADOPT => usable.space && usable.link,
             RENAME => usable.name,
             RELOCATE | DISCARD => usable.entry,
             Binding::OPEN_PROJECT | Binding::CLONE_INTO | ADD_PLAIN => usable.link,

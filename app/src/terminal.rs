@@ -1,7 +1,7 @@
-use crate::link::Caller;
+use crate::link::{Caller, Trouble};
 use kestrel_base::id::Id;
 use kestrel_guard::mask;
-use kestrel_proto::{Call, Mode, Reply};
+use kestrel_proto::{Call, Mode, Refusal, Reply};
 use kestrel_sys::{process::Signal, signal::SignalPipe, terminal::take_terminal};
 use std::ffi::OsString;
 use std::io::{Write, stdin, stdout};
@@ -9,11 +9,14 @@ use std::os::fd::AsFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
-use std::time::Instant;
+use std::thread;
+use std::time::{Duration, Instant};
 
 const SHELL: &str = "/bin/zsh";
 const OWN: [&str; 2] = ["KESTREL_BIN", "KESTREL_TERMINAL"];
 const UNSTARTED: u8 = 127;
+const PAUSE: Duration = Duration::from_millis(100);
+const PATIENCE: Duration = Duration::from_secs(15);
 
 fn shell() -> PathBuf {
     let shell = std::env::var_os("SHELL").map(PathBuf::from);
@@ -42,22 +45,53 @@ fn say(text: &str) {
     let _ = out.flush();
 }
 
+fn wrapped(shell: &Path) -> &'static [&'static str] {
+    match shell.file_name().and_then(|name| name.to_str()) {
+        Some("fish") => &["exec $argv"],
+        _ => &["exec \"$@\"", "kestrel"],
+    }
+}
+
+fn begin(caller: &Caller, id: Id) -> Option<Reply> {
+    let start = Instant::now();
+    loop {
+        match caller.join(Mode::Command).ok()?.ask(Call::Begin { id }) {
+            Err(Trouble::Refused(Refusal::Working)) if start.elapsed() < PATIENCE => {
+                thread::sleep(PAUSE);
+            }
+            answer => return answer.ok(),
+        }
+    }
+}
+
 pub(crate) fn work(home: &Path, id: Id, shell: &Path) -> Option<PathBuf> {
     let caller = Caller::new(home.to_owned());
     let ask = |call| caller.join(Mode::Command).ok()?.ask(call).ok();
-    let Reply::Begun { folder, command } = ask(Call::Begin { id })? else {
+    let Reply::Begun {
+        folder,
+        command,
+        program,
+    } = begin(&caller, id)?
+    else {
         return None;
     };
     let folder = PathBuf::from(folder);
-    let Some(command) = command else {
-        return Some(folder);
+    let mut run = plain(shell);
+    run.args(["-l", "-i", "-c"]);
+    let shown = match (command, program.first()) {
+        (Some(command), _) => {
+            run.arg(&command);
+            mask(&command)
+        }
+        (None, Some(name)) => {
+            run.args(wrapped(shell)).args(&program);
+            Path::new(name).file_name()?.to_string_lossy().into_owned()
+        }
+        (None, None) => return Some(folder),
     };
-    let shown = mask(&command);
     say(&format!("\u{1b}]2;{shown}\u{7}\u{1b}[1m$ {shown}\u{1b}[0m"));
     let _held = SignalPipe::install(&[Signal::Int, Signal::Quit]);
     let start = Instant::now();
-    let mut run = plain(shell);
-    run.args(["-l", "-i", "-c"]).arg(&command);
     let code = match run.current_dir(&folder).status() {
         Ok(status) => code(status),
         Err(error) => {

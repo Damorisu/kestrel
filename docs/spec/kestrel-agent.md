@@ -40,7 +40,7 @@
 ## claude
 
 - claude 2.1.358로 2026-12-24와 25일에 잰 구조를 따른다. 줄 단위 JSON이고 `type`으로 나뉜다. 모르는 `type`·`subtype`과 모르는 멤버는 무시한다. 다만 허용을 묻는 요청의 입력은 모르는 멤버도 모두 보인다.
-- `Claude::arguments(opening)`이 인자를 만든다. `-p`, 양쪽 `stream-json`, `--verbose`, `--permission-prompt-tool stdio`, `--permission-mode manual`, `--setting-sources` 빈 값, `--strict-mcp-config`, `--no-chrome`, `--disable-slash-commands`, `--tools`는 늘 있다. 있으면 `--append-system-prompt-file <파일>`, `--model <번호>`, `--resume <번호>`를 더한다.
+- `Claude::arguments(opening)`이 인자를 만든다. `-p`, 양쪽 `stream-json`, `--verbose`, `--permission-prompt-tool stdio`, `--permission-mode manual`, `--setting-sources` 빈 값, `--strict-mcp-config`, `--no-chrome`, `--disable-slash-commands`, `--tools`는 늘 있다. 있으면 `--append-system-prompt-file <파일>`, `--model <번호>`, `--resume <번호>`를 더한다. `Opening.copied`면 `--fork-session`도 더하고, 원래와 같은 번호로 시작하면 `Unfit`이다.
 - `--tools`에는 `Bash`·`Read`·`Edit`·`Write`·`NotebookEdit`·`Grep`·`Glob`·`WebFetch`·`WebSearch`·`Task`·`TaskStop`만 적는다. 적지 않으면 예약 실행, 원격 실행, 다른 세션에 말 걸기처럼 창에서 다룰 수 없는 도구까지 켜진다. 읽기만이면 `Read`·`Grep`·`Glob`·`WebFetch`·`WebSearch`만 적고, `Opening.grant`의 노트가 `Saves`면 빈 값을 주어 내장 도구를 모두 끈다. 다른 도구가 켜졌다고 알려 오면 `Unfit`이다.
 - `Claude::ENVIRONMENT`는 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 하나다. 없으면 claude가 허용을 묻지 않고 사용자의 claude 폴더에 기억 파일을 쓴다.
 - 설정을 읽지 않게 하는 까닭: 저장소에 적힌 claude 설정은 묻지 않고 훅을 실행하고 명령을 미리 허용할 수 있다. 지침 글은 데몬이 파일로 모아 넘긴다.
@@ -86,7 +86,7 @@
 ## agy
 
 - agy 1.6.4로 2026-12-25에 잰 구조를 따른다. `agy acp --stdio`가 줄 단위 JSON-RPC 2.0으로 말하는 ACP다. 모르는 알림과 멤버는 무시하고, 모르는 요청은 오류로 답하고 `Trouble`을 남긴다.
-- 여는 순서는 `initialize`(판 1.6 이상 2 미만, 규약 1) → `session/new`나 `session/resume` → 방식이 `default`가 아니면 `session/set_mode` → 고른 모델이 지금 것과 다르면 `session/set_model`이다. 앞의 답이 맞아야 다음을 보내고, 모두 끝나야 `Session`과 `Ready`를 낸다. 이어 달라고 한 세션과 다른 번호가 오면 `Unfit`이다. 창의 파일 읽기·쓰기와 단말은 빌려주지 않는다고 알린다.
+- 여는 순서는 `initialize`(판 1.6 이상 2 미만, 규약 1) → `session/new`나 `session/resume` → 방식이 `default`가 아니면 `session/set_mode` → 고른 모델이 지금 것과 다르면 `session/set_model`이다. 앞의 답이 맞아야 다음을 보내고, 모두 끝나야 `Session`과 `Ready`를 낸다. 이어 달라고 한 세션과 다른 번호가 오면 `Unfit`이다. `reopening(provider)`은 CLI가 세션을 이어 여는 옵션이고, 없으면 지원하지 않는다. 창의 파일 읽기·쓰기와 단말은 빌려주지 않는다고 알린다.
 - 로그인하지 않았을 때, 이어 갈 기록이 없을 때, 고른 모델이 없을 때는 할 일을 담은 `Unfit`이다.
 
 | 보내는 것 | 메시지 |

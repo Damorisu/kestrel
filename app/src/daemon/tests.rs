@@ -1,3 +1,4 @@
+mod adopt;
 mod agents;
 mod codex;
 mod commands;

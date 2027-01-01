@@ -27,6 +27,7 @@ pub(super) const HINT: &str = "시킬 일을 적으세요";
 const SHELVED: &str = "되살릴 에이전트";
 const QUEUED: &str = "다른 에이전트가 끝나거나 메모리가 나면 시작합니다";
 const IN_LINE: &str = "차례를 기다립니다";
+const AWAY: &str = "Ghostty에서 이어 열려 있습니다. 그 탭에서 끝내면 여기서 이어 갑니다";
 const ANSWER: &str = "오른쪽에서 답하기 ⌘4";
 const SHELL: u64 = 1 << 40;
 
@@ -35,6 +36,7 @@ const ASKING: (&str, Role) = ("허용 대기", Role::Warning);
 fn told(agent: &Agent) -> (&'static str, Role) {
     match () {
         () if !agent.asks.is_empty() => ASKING,
+        () if agent.away => ("Ghostty에 열림", Role::Focus),
         () if agent.is_spent() && !agent.condition.is_busy() => ("상한에 닿음", Role::Warning),
         () => state(agent.condition),
     }
@@ -395,6 +397,10 @@ impl Shell {
         let setup = agent.unwrap_or_else(|| self.projects.choice());
         let sure = !setup.is_plain() && setup.grant().is_empty() || self.is_pressed();
         let signed_out = self.projects.is_signed_out(setup.provider);
+        if self.talking_to().is_some_and(|agent| agent.away) {
+            self.warn(reason(Refusal::Away));
+            return Ok(());
+        }
         let Some(talk) = self.talk_mut().filter(|talk| talk.sending.is_none()) else {
             return Ok(());
         };
@@ -706,10 +712,13 @@ impl Shell {
         let Some(agent) = agent else {
             return Ok((String::new(), Role::Muted));
         };
+        let fits = |text| Ok(measure.metrics(font, text)?.width.ceil() <= foot.w());
         if agent.condition == Condition::Waiting {
-            let fits = measure.metrics(font, QUEUED)?.width.ceil() <= foot.w();
-            let text = if fits { QUEUED } else { IN_LINE };
+            let text = if fits(QUEUED)? { QUEUED } else { IN_LINE };
             return Ok((text.to_owned(), Role::Muted));
+        }
+        if agent.away && fits(AWAY)? {
+            return Ok((AWAY.to_owned(), Role::Focus));
         }
         if !agent.asks.is_empty() {
             return Ok((ANSWER.to_owned(), Role::Warning));
@@ -795,12 +804,13 @@ impl Shell {
         if self.composing().is_some() {
             self.editor.set(view);
         }
-        let nothing = talk.sending.is_some() || talk.is_blank();
+        let agent = talk.agent.and_then(|id| self.projects.agent_by(id));
+        let away = agent.is_some_and(|agent| agent.away);
+        let nothing = talk.sending.is_some() || talk.is_blank() || away;
         let send = regions.get(Area::Send);
         self.send_button
             .draw(send, nothing, &p.theme, p.measure, &mut p.out)?;
         let foot = regions.get(Area::Foot);
-        let agent = talk.agent.and_then(|id| self.projects.agent_by(id));
         let (told, tone) = self.talk_foot(talk, foot, p.measure)?;
         p.marked(foot, &told, font, tone)?;
         if regions.shows(Area::Cap) {

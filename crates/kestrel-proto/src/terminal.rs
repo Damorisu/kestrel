@@ -1,3 +1,4 @@
+use crate::material::read_texts;
 use crate::project::is_plain;
 use crate::{Read, Refusal, number, read_id, read_number, text};
 use kestrel_base::id::Id;
@@ -6,6 +7,7 @@ use std::collections::HashSet;
 
 pub const MAX_TERMINALS: usize = 200;
 pub const MAX_COMMAND: usize = 1_000;
+const MAX_PROGRAM: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -27,6 +29,7 @@ pub struct Terminal {
     pub space: Id,
     pub number: u64,
     pub command: Option<String>,
+    pub agent: Option<Id>,
     pub opened: u64,
     pub began: Option<u64>,
     pub ended: Option<Ending>,
@@ -50,6 +53,11 @@ pub(crate) fn read_command(value: &Value) -> Read<Option<String>> {
     }
 }
 
+pub(crate) fn read_program(value: &Value) -> Read<Vec<String>> {
+    let program = value.get("program");
+    program.map_or(Ok(Vec::new()), |words| read_texts(words, MAX_PROGRAM))
+}
+
 pub(crate) fn read_code(value: &Value) -> Read<u8> {
     u8::try_from(read_number(value, "code")?).map_err(|_| Refusal::Invalid)
 }
@@ -60,10 +68,11 @@ fn read_some<T>(value: &Value, key: &str, read: impl FnOnce(&Value) -> Read<T>) 
 
 impl Terminal {
     pub fn stage(&self) -> Stage {
-        match (self.began, &self.command, self.ended) {
+        let runs = self.command.is_some() || self.agent.is_some();
+        match (self.began, self.ended) {
             _ if self.closed => Stage::Closed,
-            (None, ..) => Stage::Opening,
-            (Some(_), Some(_), None) => Stage::Running,
+            (None, _) => Stage::Opening,
+            (Some(_), None) if runs => Stage::Running,
             _ => Stage::Open,
         }
     }
@@ -76,6 +85,9 @@ impl Terminal {
         members.insert("opened".into(), number(self.opened));
         if let Some(command) = &self.command {
             members.insert("command".into(), text(command));
+        }
+        if let Some(agent) = &self.agent {
+            members.insert("agent".into(), text(agent.to_string()));
         }
         if let Some(began) = self.began {
             members.insert("began".into(), number(began));
@@ -101,6 +113,7 @@ impl Terminal {
             space: read_id(value, "space")?,
             number: read_number(value, "number")?,
             command: read_command(value)?,
+            agent: read_some(value, "agent", |value| read_id(value, "agent"))?,
             opened: read_number(value, "opened")?,
             began: read_some(value, "began", |value| read_number(value, "began"))?,
             ended: ended.map(|at| Ending { at, code }),

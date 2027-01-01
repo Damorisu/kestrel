@@ -28,7 +28,7 @@ fn is_inside(path: &str) -> bool {
     is_plain(path) && path.split('/').all(inside)
 }
 
-fn read_texts(value: &Value, most: usize) -> Read<Vec<String>> {
+pub(crate) fn read_texts(value: &Value, most: usize) -> Read<Vec<String>> {
     let all = value.as_array().filter(|all| all.len() <= most);
     let all = all.ok_or(Refusal::Invalid)?.iter();
     all.map(|one| one.as_str().map(str::to_owned).ok_or(Refusal::Invalid))

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 const ID: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Y";
 const OTHER: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Z";
-const CALLS: [&str; 52] = [
+const CALLS: [&str; 55] = [
     r#""hello","params":{"mode":"window"}"#,
     r#""status""#,
     r#""stop""#,
@@ -60,6 +60,9 @@ const CALLS: [&str; 52] = [
     r#""agent.recipe","params":{"of":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","bond":"advisor","provider":"codex","manner":"read","text":"물음"}"#,
     r#""agent.recipe","params":{"of":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","bond":"heir","provider":"claude","model":"opus","text":"이어서"}"#,
     r#""agent.answer","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""agent.reopen","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""session.list","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""session.adopt","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","session":"c-1"}"#,
 ];
 const DIGEST: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -109,6 +112,7 @@ fn terminal(command: Option<&str>) -> Terminal {
         opened: 1_800_000_000_000,
         began: None,
         ended: None,
+        agent: None,
         closed: false,
     }
 }
@@ -193,6 +197,7 @@ fn agents() -> Vec<Agent> {
         model: asks.first().map(|_| "synthetic-1".into()),
         tokens: 3,
         archived: asks.is_empty(),
+        away: condition == Condition::Stopped,
         trail: asks.first().map_or_else(Vec::new, |_| trail()),
         past: Past {
             told: asks.len() as u64,
@@ -469,9 +474,18 @@ fn every_result_survives_the_wire() {
         command: None,
     };
     let begin = Call::Begin { id: id(ID) };
-    let begun = |command: Option<&str>| Reply::Begun {
+    let begun = |command: Option<&str>, program: &[&str]| Reply::Begun {
         folder: "/작업/a \"b\"".into(),
         command: command.map(str::to_owned),
+        program: program.iter().map(|word| (*word).to_owned()).collect(),
+    };
+    let reopen = Call::Reopen { id: id(ID) };
+    let sessions = Call::Sessions { space: id(ID) };
+    let adopt = read_call(CALLS[54]).unwrap();
+    let past = Session {
+        id: "c-1".into(),
+        title: "표 만들기".into(),
+        changed: 7,
     };
     let branches = Call::Branches { project: id(ID) };
     let clone = read_call(CALLS[8]).unwrap();
@@ -493,8 +507,12 @@ fn every_result_survives_the_wire() {
         (&make, Reply::Added(id(OTHER))),
         (&archive, Reply::Done),
         (&open, Reply::Added(id(OTHER))),
-        (&begin, begun(None)),
-        (&begin, begun(Some("echo 'a'"))),
+        (&begin, begun(None, &[])),
+        (&begin, begun(Some("echo 'a'"), &[])),
+        (&begin, begun(None, &["/a b/claude", "--resume", "c-1"])),
+        (&reopen, Reply::Added(id(OTHER))),
+        (&sessions, Reply::Sessions(vec![past.clone(); MAX_SESSIONS])),
+        (&adopt, Reply::Added(id(OTHER))),
         (&Call::Show { id: id(ID) }, Reply::Done),
         (&hello, Reply::Welcome(Role::App)),
         (&hello, Reply::Welcome(Role::Client)),
@@ -538,6 +556,28 @@ fn every_result_survives_the_wire() {
 }
 
 #[test]
+fn a_session_that_could_be_an_option_is_refused() {
+    let call = Call::Sessions { space: id(ID) };
+    let read = |session: &str, title: &str, times: usize| {
+        let one = format!(r#"{{"session":"{session}","title":"{title}","changed":1}}"#);
+        let all = vec![one; times].join(",");
+        let value = parse(format!(r#"{{"sessions":[{all}]}}"#).as_bytes()).unwrap();
+        Reply::decode(&call, &value)
+    };
+    assert!(read("g-1", "글", MAX_SESSIONS).is_ok());
+    assert_eq!(read("g-1", "글", MAX_SESSIONS + 1), Err(Refusal::Invalid));
+    for (session, title) in [
+        ("-g", "글"),
+        ("", "글"),
+        ("../g", "글"),
+        ("g", ""),
+        ("g", "a\\u0000"),
+    ] {
+        assert_eq!(read(session, title, 1), Err(Refusal::Invalid), "{session}");
+    }
+}
+
+#[test]
 fn every_refusal_and_notice_survives_the_wire() {
     let mut told = Vec::new();
     for refusal in [
@@ -565,6 +605,7 @@ fn every_refusal_and_notice_survives_the_wire() {
         Refusal::Armed,
         Refusal::Unguarded,
         Refusal::Spent,
+        Refusal::Away,
         Refusal::Unknown,
         Refusal::Invalid,
     ] {
@@ -578,7 +619,7 @@ fn every_refusal_and_notice_survives_the_wire() {
     assert!(told.iter().all(|text| !text.is_empty()));
     told.sort_unstable();
     told.dedup();
-    assert_eq!(told.len(), 26);
+    assert_eq!(told.len(), 27);
     for news in [
         News::Overview(overview()),
         News::Moments(id(ID), timeline()),
@@ -710,6 +751,9 @@ fn only_the_window_settles_and_a_tool_only_looks() {
                 | "organized.list"
                 | "agent.helpers"
                 | "agent.recipe"
+                | "agent.reopen"
+                | "session.list"
+                | "session.adopt"
                 | "organized.keep"
                 | "schedule.add"
                 | "schedule.set"

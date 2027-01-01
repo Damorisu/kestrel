@@ -237,6 +237,7 @@ fn the_arguments_never_let_it_run_unasked() {
         grant: Access::Reads.into(),
         folder: "/일감",
         session: Some("a-1"),
+        copied: false,
         model: Some("opus"),
         manner: Manner::Asks,
         instructions: Some(Path::new("/a b/c.md")),
@@ -254,6 +255,36 @@ fn the_arguments_never_let_it_run_unasked() {
         "a-1",
     ];
     assert_eq!(whole[plain.len()..], more);
+    let copied = Opening {
+        copied: true,
+        ..opening
+    };
+    let copy = Claude::arguments(Some(&copied));
+    assert_eq!(copy[..whole.len()], whole);
+    assert_eq!(copy[whole.len()..], ["--fork-session"]);
+    for (opening, session, same) in [
+        (&opening, "a-1", true),
+        (&opening, "a-2", false),
+        (&copied, "a-1", false),
+        (&copied, "a-2", true),
+    ] {
+        let line = format!(
+            r#"{{"type":"system","subtype":"init","session_id":"{session}","tools":["Bash"],"model":"m","permissionMode":"default"}}"#
+        );
+        let heard = Claude::new(0, Some(opening)).hear(&value(&line), 0, &|_| Verdict::Pass);
+        assert_eq!(heard.is_ok(), same, "{session}");
+    }
+    let flags = [
+        Provider::Claude,
+        Provider::Agy,
+        Provider::Codex,
+        Provider::Plain,
+    ]
+    .map(reopening);
+    assert_eq!(
+        flags,
+        [Some("--resume"), Some("--conversation"), None, None]
+    );
     let saving = Claude::arguments(Some(&Opening {
         grant: Access::Saves.into(),
         ..opening
@@ -291,6 +322,7 @@ fn one_that_only_reads_has_no_other_tool() {
         grant: Access::Reads.into(),
         folder: "/일감",
         session: None,
+        copied: false,
         model: None,
         manner: Manner::Reads,
         instructions: None,
@@ -892,6 +924,7 @@ fn a_talk_that_is_not_the_one_asked_for_never_goes_on() {
         grant: Access::Reads.into(),
         folder: "/일감",
         session: Some("a-1"),
+        copied: false,
         model: None,
         manner: Manner::Asks,
         instructions: None,
@@ -1317,6 +1350,7 @@ fn claude_note_server_contract() {
         tools: None,
         grant: Access::Reads.into(),
         session: None,
+        copied: false,
         model: None,
         manner: Manner::Asks,
         instructions: None,

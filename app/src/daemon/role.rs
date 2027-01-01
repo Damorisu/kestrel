@@ -38,6 +38,11 @@ pub(super) fn provider<T>(pid: i32, running: impl Iterator<Item = (ProcInfo, T)>
     unique(&family(pid)?, running)
 }
 
+pub(super) fn is_below(pid: i32, running: &[(i32, (i64, i32))]) -> bool {
+    let known = |one: &Ancestor| running.contains(&(one.info.pid, one.info.start));
+    !running.is_empty() && family(pid).is_none_or(|family| family.iter().skip(1).any(known))
+}
+
 fn unique<T>(family: &[Ancestor], running: impl Iterator<Item = (ProcInfo, T)>) -> Option<T> {
     let (_, above) = family.split_first()?;
     let mut matches = running.filter(|(process, _)| {
@@ -54,11 +59,21 @@ fn stem(path: impl AsRef<OsStr>) -> Option<String> {
     Some(stem.to_string_lossy().into_owned())
 }
 
+fn spelled(program: &Path) -> Vec<String> {
+    let own = if program.starts_with("/Users") { 3 } else { 0 };
+    let parts = program.iter().skip(own);
+    let mut parts: Vec<_> = parts
+        .map(|part| part.to_string_lossy().into_owned())
+        .collect();
+    parts.reverse();
+    parts
+}
+
 fn names(pid: i32) -> Option<Vec<String>> {
     let program = program(pid).ok()?;
-    let name = program.file_name()?.to_string_lossy().into_owned();
+    let mut names = spelled(&program);
+    let name = names.first()?;
     let runs_scripts = INTERPRETERS.iter().any(|each| name.starts_with(each));
-    let mut names = vec![name];
     if runs_scripts {
         let words: Vec<OsString> = arguments(pid, 4).ok()?;
         names.extend(words.iter().filter_map(stem));
@@ -146,6 +161,38 @@ mod tests {
         let mut recycled = b;
         recycled.0.start.0 += 1;
         assert_eq!(unique(&f, [recycled].into_iter()), None);
+    }
+
+    #[test]
+    fn a_program_is_known_by_the_folders_it_lies_in() {
+        for (path, known) in [
+            ("Users/claude/.local/share/claude/versions/2.1.337", true),
+            ("opt/homebrew/Caskroom/codex/0.180/bin/run", true),
+            ("Users/claude/bin/zsh", false),
+            ("Applications/Ghostty.app/Contents/MacOS/ghostty", false),
+        ] {
+            let names = spelled(&Path::new("/").join(path));
+            assert_eq!(names.iter().any(|name| is_provider(name)), known, "{path}");
+        }
+        let ghostty = spelled(Path::new(
+            "/Applications/Ghostty.app/Contents/MacOS/ghostty",
+        ));
+        assert_eq!(ghostty.first().map(String::as_str), Some("ghostty"));
+    }
+
+    #[test]
+    fn only_what_is_below_a_helper_is_below() {
+        let (own, parent) = (
+            std::process::id().cast_signed(),
+            std::os::unix::process::parent_id(),
+        );
+        let parent = proc_info(parent.cast_signed()).unwrap().unwrap();
+        let known = proc_info(own).unwrap().unwrap();
+        assert!(is_below(own, &[(parent.pid, parent.start)]));
+        assert!(!is_below(own, &[(parent.pid, (parent.start.0 + 1, 0))]));
+        assert!(!is_below(own, &[(known.pid, known.start)]));
+        assert!(!is_below(own, &[]));
+        assert!(is_below(-1, &[(known.pid, known.start)]));
     }
 
     #[test]

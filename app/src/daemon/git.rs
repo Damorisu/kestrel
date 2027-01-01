@@ -1,6 +1,8 @@
 use crate::state::{ROOT, private};
 use kestrel_base::id::Id;
-use kestrel_proto::{MAX_BRANCHES, Refusal, Source, clean_branch, is_path, repository_name};
+use kestrel_proto::{
+    MAX_BRANCHES, Refusal, Session, Source, clean_branch, is_path, repository_name,
+};
 use kestrel_sys::{
     fs::{Dir, ensure_private_dir},
     process::{Child, ExitStatus, Io, Signal, Spawn},
@@ -105,6 +107,7 @@ pub(super) enum Found {
         path: String,
     },
     Project(String),
+    Sessions(Id, Vec<Session>),
 }
 
 #[derive(Clone)]

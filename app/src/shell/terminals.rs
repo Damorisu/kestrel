@@ -52,7 +52,11 @@ pub(super) fn clock(milliseconds: u64) -> String {
 }
 
 fn title(terminal: &Terminal) -> String {
-    format!("터미널 {}", terminal.number)
+    let kind = match terminal.agent {
+        Some(_) => "이어 열기",
+        None => "터미널",
+    };
+    format!("{kind} {}", terminal.number)
 }
 
 fn space_part(title: &str, space: &Space, tokens: u64, id: Id) -> Part {
@@ -76,6 +80,7 @@ fn space_part(title: &str, space: &Space, tokens: u64, id: Id) -> Part {
 fn records(terminal: &Terminal, (space, id): (Id, Id)) -> impl Iterator<Item = (u64, Record)> {
     let (kind, text) = match &terminal.command {
         Some(command) => (Kind::Run, shorten(command)),
+        None if terminal.agent.is_some() => (Kind::Run, "에이전트 세션".to_owned()),
         None => (Kind::Open, "셸".to_owned()),
     };
     let tone = match terminal.stage() {

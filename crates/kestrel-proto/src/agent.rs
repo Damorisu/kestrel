@@ -98,6 +98,7 @@ pub struct Agent {
     pub trail: Vec<Moment>,
     pub past: Past,
     pub archived: bool,
+    pub away: bool,
     pub note: Option<Noted>,
     pub kin: Option<Kin>,
 }
@@ -237,7 +238,7 @@ fn read_long(value: &Value, key: &str, longest: usize) -> Read<String> {
     text.map(str::to_owned).ok_or(Refusal::Invalid)
 }
 
-fn read_name(value: &Value, key: &str) -> Read<String> {
+pub(crate) fn read_name(value: &Value, key: &str) -> Read<String> {
     let name = read_text(value, key)?;
     let clean = clean_name(name).filter(|clean| *clean == name);
     clean.map(str::to_owned).ok_or(Refusal::Invalid)
@@ -525,6 +526,7 @@ impl Agent {
             members.insert("past".into(), object(past));
         }
         flag(&mut members, "archived", self.archived);
+        flag(&mut members, "away", self.away);
         if let Some(note) = &self.note {
             let note = object([("vault", text(&note.vault)), ("path", text(&note.path))]);
             members.insert("note".into(), note);
@@ -585,6 +587,7 @@ impl Agent {
             trail,
             past: Past::read(value.get("past"))?,
             archived: is_on(value, "archived")?,
+            away: is_on(value, "away")?,
             note: value.get("note").map(Noted::read).transpose()?,
             kin: value.get("kin").map(Kin::decode).transpose()?,
         })
