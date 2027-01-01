@@ -21,6 +21,8 @@ pub(crate) struct Talk {
     pub(crate) read: Option<(u64, u64)>,
 }
 
+const MAX_QUOTED: usize = 10 << 10;
+
 impl Talk {
     pub(crate) fn new(
         agent: Option<Key>,
@@ -58,6 +60,18 @@ impl Talk {
         let end = at.start + link.len();
         self.composer.replace(at, &link)?;
         self.composer.show(end)
+    }
+
+    pub(crate) fn quote(&mut self, name: &str, text: &str) -> kestrel_ui::Result<()> {
+        let end = text.floor_char_boundary(MAX_QUOTED);
+        let text = text.get(..end).unwrap_or_default().trim();
+        let quoted = text.lines().map(|line| format!("> {line}\n"));
+        let before = self.composer.text();
+        let gap = if before.trim().is_empty() { "" } else { "\n" };
+        let added = format!("{gap}{name}의 답:\n\n{}\n", quoted.collect::<String>());
+        let end = before.len();
+        self.composer.replace(end..end, &added)?;
+        self.composer.show(end + added.len())
     }
 
     pub(crate) fn hand_over(&mut self) -> kestrel_ui::Result<()> {

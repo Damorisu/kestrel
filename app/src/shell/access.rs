@@ -105,6 +105,7 @@ impl Shell {
             },
             Purpose::Manner(_)
             | Purpose::Helpers(_)
+            | Purpose::Question(_)
             | Purpose::Scope(..)
             | Purpose::Cap(_)
             | Purpose::Draft(_)

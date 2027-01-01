@@ -138,6 +138,8 @@ impl Shell {
             confirm: self.confirming().is_some(),
             organize: self.can_organize(),
             helpers: self.can_allow_helpers(),
+            consult: self.can_consult(),
+            counsel: self.counsel().is_some(),
         }
     }
 

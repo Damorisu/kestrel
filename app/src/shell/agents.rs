@@ -267,7 +267,7 @@ impl Shell {
         self.talks.get_mut(at)
     }
 
-    fn talk_of(&mut self, agent: Key) -> Option<&mut Talk> {
+    pub(super) fn talk_of(&mut self, agent: Key) -> Option<&mut Talk> {
         let mut talks = self.talks.iter_mut();
         talks.find(|talk| talk.agent == Some(agent))
     }

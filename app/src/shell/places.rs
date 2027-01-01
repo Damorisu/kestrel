@@ -2,11 +2,12 @@ use super::choice::{Choice, cap_at, manner_at};
 use super::notes::{Outcome, reason};
 use super::organize::Plan;
 use super::profiles::Draft;
+use super::recipes::{self, Question};
 use super::schedules::Prompt;
 use super::{Palette, Shell, helpers, regions::Area, spaces, terminals};
 use crate::note::{Notes, is_entry, shorten};
 use kestrel_base::id::Id as Key;
-use kestrel_proto::{Call, Manner, Setup, Source, clean_name, clean_repository};
+use kestrel_proto::{Bond, Call, Manner, Setup, Source, clean_name, clean_repository};
 use kestrel_ui::{Edit, EditState, Field, Id, Measure, Result, Role, Row};
 use kestrel_vault::{Entry, Error, Kind, Moved, clean_title, join, split};
 use std::time::Duration;
@@ -35,6 +36,8 @@ pub(super) enum Purpose {
     Choice(Vec<Choice>),
     Manner(Option<Key>),
     Helpers(Option<Key>),
+    Consult(Key, Bond, Vec<Option<Setup>>),
+    Question(Question),
     Scope(Option<Key>, Vec<Option<kestrel_proto::Notes>>),
     Cap(Option<Key>),
     Schedule(Prompt),
@@ -64,6 +67,8 @@ pub(super) enum Place {
     Chosen(Setup, bool),
     Adapted(Option<Key>, Manner),
     Helpers(Option<Key>, bool),
+    Consult(Key, Bond, Setup),
+    Question(Question, String),
     Scoped(Option<Key>, Option<kestrel_proto::Notes>),
     Capped(Option<Key>, Option<u64>),
     Scheduled(Prompt, Id, String),
@@ -160,6 +165,10 @@ impl Palette {
                 vault.map(|(vault, _)| Place::Journal(vault))
             }
             Purpose::Confirm(call) => (chosen == NEW).then_some(Place::Confirm(call)),
+            Purpose::Consult(of, bond, setups) => {
+                recipes::at(setups, chosen).map(|setup| Place::Consult(of, bond, setup))
+            }
+            Purpose::Question(question) => Some(Place::Question(question, written)),
             Purpose::Helpers(agent) => {
                 let allowed = helpers::is_allowing(chosen);
                 allowed.map(|allowed| Place::Helpers(agent, allowed))
@@ -235,6 +244,7 @@ impl Shell {
                 rows = vec![spaces::typed_repository(&palette.written(), folder)];
             }
             Purpose::Schedule(ref prompt) => prompt.search(&palette.written(), &mut rows),
+            Purpose::Question(ref question) => rows = vec![question.row(&palette.written())],
             Purpose::Draft(ref draft) => rows = vec![self.drafted(draft, &palette.written())],
             Purpose::Open
             | Purpose::Restore(_)
@@ -252,6 +262,7 @@ impl Shell {
             | Purpose::Confirm(_)
             | Purpose::Source(_)
             | Purpose::Helpers(_)
+            | Purpose::Consult(..)
             | Purpose::Forms(_)
             | Purpose::Forget(_) => {}
             Purpose::Choice(_) => {
@@ -415,6 +426,13 @@ impl Shell {
             }
             Place::Confirm(call) => {
                 self.confirm(call);
+                return Ok(());
+            }
+            Place::Consult(of, bond, setup) => {
+                return self.ask_question(of, bond, vec![setup], measure);
+            }
+            Place::Question(question, written) => {
+                self.consult(question, &written);
                 return Ok(());
             }
             Place::Helpers(agent, allowed) => {

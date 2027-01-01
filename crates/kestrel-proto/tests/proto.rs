@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 const ID: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Y";
 const OTHER: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Z";
-const CALLS: [&str; 49] = [
+const CALLS: [&str; 52] = [
     r#""hello","params":{"mode":"window"}"#,
     r#""status""#,
     r#""stop""#,
@@ -57,6 +57,9 @@ const CALLS: [&str; 49] = [
     r#""schedule.set","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","active":true}"#,
     r#""schedule.delete","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
     r#""agent.helpers","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","allowed":true}"#,
+    r#""agent.recipe","params":{"of":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","bond":"advisor","provider":"codex","manner":"read","text":"물음"}"#,
+    r#""agent.recipe","params":{"of":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","bond":"heir","provider":"claude","model":"opus","text":"이어서"}"#,
+    r#""agent.answer","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
 ];
 const DIGEST: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -440,7 +443,7 @@ fn every_request_survives_the_wire() {
     let mut names: Vec<_> = calls.iter().map(Call::method).collect();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), CALLS.len() - 12);
+    assert_eq!(names.len(), CALLS.len() - 13);
     for call in calls {
         let line = request(key(3), &call);
         assert!(line.ends_with('\n') && line.lines().count() == 1);
@@ -520,6 +523,10 @@ fn every_result_survives_the_wire() {
         (&gather, Reply::Organized(organized())),
         (&gather, Reply::Organized(Vec::new())),
         (&confirm, Reply::Done),
+        (
+            &Call::Answer { id: id(ID) },
+            Reply::Answer("답\n둘째".into()),
+        ),
     ] {
         let line = answer(Some(key(9)), &Ok(reply.clone()));
         let Some(Incoming::Answer(back, value)) = read_incoming(line.as_bytes()) else {
@@ -702,6 +709,7 @@ fn only_the_window_settles_and_a_tool_only_looks() {
                 | "journal.set"
                 | "organized.list"
                 | "agent.helpers"
+                | "agent.recipe"
                 | "organized.keep"
                 | "schedule.add"
                 | "schedule.set"
