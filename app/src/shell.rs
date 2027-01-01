@@ -9,6 +9,7 @@ mod daily;
 mod find;
 mod flow;
 mod journal;
+mod near;
 mod notes;
 mod paint;
 mod places;
@@ -25,9 +26,10 @@ use crate::note::Notes;
 use crate::talk::Talk;
 use commands::{
     ADD_PLAIN, ARCHIVE_SPACE, CAP, CHOOSE, CITE, DROP_PROJECT, ERASE, FIND_TAG, FORGET_PROFILE,
-    GO_BODY, GO_TOOLBAR, HALT, JOURNAL, KEEP_PROFILE, MAKE_SPACE, MANNER, NEW_AGENT, OPEN_PALETTE,
-    OPEN_TERMINAL, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SESSION_NOTE, SHELVE, SHOW_ASK,
-    SHOW_FLOW, SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
+    GO_BODY, GO_TOOLBAR, HALT, JOURNAL, KEEP_PROFILE, MAKE_SPACE, MANNER, NEAR_NOTES, NEW_AGENT,
+    OPEN_PALETTE, OPEN_TERMINAL, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SESSION_NOTE,
+    SHELVE, SHOW_ASK, SHOW_FLOW, SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT,
+    TOGGLE_SIDEBAR, UNSHELVE,
 };
 use context::{Context, Goal};
 use find::Finder;
@@ -335,7 +337,7 @@ impl Shell {
             Area::SearchField => &mut self.finder_mut()?.field,
             Area::Found => &mut self.finder_mut()?.tree,
             Area::ContextBar => &mut self.panes.context,
-            Area::Records if self.note().is_some() => &mut self.context.tree,
+            Area::Records if self.has_context() => &mut self.context.tree,
             Area::Records => &mut self.flow.as_mut()?.records,
             Area::Field => &mut self.palette.as_mut()?.field,
             Area::Results => &mut self.palette.as_mut()?.results,
@@ -366,6 +368,7 @@ impl Shell {
             cap: asks || agent.is_some_and(Agent::is_spent),
             halt: agent.is_some_and(|agent| agent.condition.is_busy()),
             cited: self.talk().is_some_and(|talk| !talk.cited.is_empty()),
+            notes: self.notes.is_some() && agent.is_some(),
         };
         let body = match self.notes {
             _ if self.talk().is_some() => Body::Talk(foot),
@@ -385,6 +388,10 @@ impl Shell {
 
     fn warn(&mut self, notice: impl Into<String>) {
         self.notice = Some((Role::Danger, notice.into()));
+    }
+
+    fn has_context(&self) -> bool {
+        self.note().is_some() || self.notes.is_some() && self.talking_to().is_some()
     }
 
     fn has_page(&self) -> bool {
@@ -520,6 +527,7 @@ impl Shell {
             CITE => self.ask_cited(measure)?,
             JOURNAL => self.ask_journal(measure)?,
             SESSION_NOTE => self.open_session_note(measure)?,
+            NEAR_NOTES => self.show_near(measure)?,
             SEND => self.send()?,
             HALT => self.halt(),
             SHELVE => self.shelve(true, None),
@@ -605,7 +613,7 @@ impl Shell {
                 }
                 Ok(())
             }
-            Action::Activate(id) if area == Area::Records && self.note().is_some() => {
+            Action::Activate(id) if area == Area::Records && self.has_context() => {
                 self.open_spot(id, measure)
             }
             Action::Edit(_) if area == Area::Page => {

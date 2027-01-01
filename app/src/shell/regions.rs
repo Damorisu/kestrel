@@ -101,6 +101,7 @@ pub(super) struct Foot {
     pub(super) cap: bool,
     pub(super) halt: bool,
     pub(super) cited: bool,
+    pub(super) notes: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,7 +269,9 @@ fn window(panes: &Panes, shape: &Shape, height: f64) -> Node {
         let ask = ask.map(|height| fixed(height, leaf(Area::Ask)));
         let mut parts: Vec<_> = ask.into_iter().collect();
         let (summary, rest) = match (shape.summary, shape.body) {
-            (summary, Body::Talk(_)) | (summary @ None, _) => (summary, leaf(Area::Rest)),
+            (summary, Body::Talk(Foot { notes: false, .. })) | (summary @ None, _) => {
+                (summary, leaf(Area::Rest))
+            }
             (Some(height), _) => (
                 Some(height.min(half.max(SUMMARY_LEAST))),
                 padded(Area::RecordsPane, GAP, GAP, leaf(Area::Records)),

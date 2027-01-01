@@ -11,7 +11,11 @@ const OUTLINE: Id = Id(2);
 const TAGS: Id = Id(3);
 const PROPERTIES: Id = Id(4);
 const MENTIONS: Id = Id(5);
-const FOLDS: [Fold; 5] = [
+const CREW: Id = Id(6);
+const RELATED: Id = Id(7);
+const FOLDS: [Fold; 7] = [
+    (CREW, false),
+    (RELATED, false),
     (BACKLINKS, false),
     (MENTIONS, true),
     (OUTLINE, false),
@@ -31,6 +35,7 @@ enum Spot {
     Fold,
     Heading(usize),
     Note(Id),
+    Agent(Id),
     Place(Id, usize),
     Pick(Pick),
     Value(String, String),
@@ -41,11 +46,18 @@ pub(super) enum Goal {
     At(usize),
 }
 
+#[derive(PartialEq, Eq)]
+struct Shape {
+    subject: Id,
+    versions: (u64, u64),
+    crew: Vec<Row>,
+}
+
 pub(super) struct Context {
     pub(super) tree: Tree,
     spots: HashMap<Id, Spot>,
-    shape: Option<(Id, u64, u64)>,
-    folds: [Fold; 5],
+    shape: Option<Shape>,
+    folds: [Fold; 7],
 }
 
 pub(super) fn refold(tree: &mut Tree, rows: &[Row], fresh: bool, folds: &mut [Fold]) -> Result<()> {
@@ -139,6 +151,35 @@ impl Rows {
             self.rest(2, links.len().saturating_sub(MAX_LINES));
         }
         self.rest(1, sources.len().saturating_sub(MAX_SOURCES));
+    }
+
+    fn crew(&mut self, crew: &[Row]) {
+        if crew.is_empty() {
+            return;
+        }
+        self.section(CREW, "에이전트", crew.len(), "없음");
+        for row in crew {
+            let titles = (row.title.clone(), row.detail.clone());
+            self.add(1, titles, Some(Spot::Agent(row.id)));
+        }
+    }
+
+    fn related(&mut self, notes: &Notes, agent: &str) {
+        let found = notes.of_agent(agent);
+        let none = if notes.indexed {
+            "없음"
+        } else {
+            "찾는 중"
+        };
+        self.section(RELATED, "노트", found.len(), none);
+        for row in found.iter().take(MAX_SOURCES) {
+            let row = Row {
+                depth: 1,
+                ..row.clone()
+            };
+            self.push(row.clone(), Some(Spot::Note(row.id)));
+        }
+        self.rest(1, found.len().saturating_sub(MAX_SOURCES));
     }
 
     fn mentions(&mut self, notes: &Notes, note: &Note) {
@@ -248,11 +289,25 @@ impl Shell {
         if let Some(notes) = &mut self.notes {
             notes.seek(self.tabs.selected(), Instant::now());
         }
+        self.read_near();
         let shown = self.notes.as_ref().zip(self.note());
-        let shape = shown.map(|(notes, note)| {
-            let (id, parsed) = note.shape();
-            (id, parsed, notes.version)
-        });
+        let agent = self.notes.as_ref().zip(self.talking_to());
+        let shape = match (shown, agent) {
+            (Some((notes, note)), _) => {
+                let (subject, parsed) = note.shape();
+                Some(Shape {
+                    subject,
+                    versions: (parsed, notes.version),
+                    crew: self.projects.crew_of(&notes.agents_of(&note.path)),
+                })
+            }
+            (None, Some((notes, agent))) => self.projects.id(agent.id).map(|subject| Shape {
+                subject,
+                versions: (0, notes.version),
+                crew: Vec::new(),
+            }),
+            (None, None) => None,
+        };
         if shape == self.context.shape {
             return Ok(());
         }
@@ -263,14 +318,17 @@ impl Shell {
             room: Some(MAX_BYTES),
         };
         if let Some((notes, note)) = shown {
+            rows.crew(shape.as_ref().map_or(&[], |shape| &shape.crew));
             rows.backlinks(notes, note);
             rows.mentions(notes, note);
             rows.outline(&note.study.outline);
             rows.tags(&note.study.meta.tags);
             rows.properties(note);
+        } else if let Some((notes, agent)) = agent {
+            rows.related(notes, &agent.id.to_string());
         }
-        let id = |shape: Option<(Id, u64, u64)>| shape.map(|(id, ..)| id);
-        let same = id(shape) == id(self.context.shape);
+        let id = |shape: &Option<Shape>| shape.as_ref().map(|shape| shape.subject);
+        let same = id(&shape) == id(&self.context.shape);
         self.context.shape = shape;
         self.context.list(rows, same)?;
         let focused = Event::Focus(self.active && self.focus == Area::Records);
@@ -292,6 +350,7 @@ impl Shell {
                 self.move_focus(Area::Page, measure)
             }
             Some(Spot::Note(note)) => self.visit(note, None, measure),
+            Some(Spot::Agent(agent)) => self.open_agent(agent, measure).map(drop),
             Some(Spot::Place(note, at)) => self.visit(note, Some(Goal::At(at)), measure),
             Some(Spot::Pick(pick)) => self.follow(Some(pick), measure),
             Some(Spot::Value(name, text)) => {
@@ -339,7 +398,7 @@ impl Shell {
         self.show_notes(|notes| notes.tagged(tag), &format!("#{tag}"), measure)
     }
 
-    fn show_notes(
+    pub(super) fn show_notes(
         &mut self,
         find: impl Fn(&Notes) -> Vec<Row>,
         what: &str,

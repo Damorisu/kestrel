@@ -4,12 +4,14 @@ mod find;
 mod lookout;
 mod mention;
 mod reader;
+mod relate;
 mod store;
 pub(crate) mod tools;
 
 pub(crate) use cite::Cited;
 pub(crate) use find::{Answer, MAX_PLACES};
 pub(crate) use reader::{Pick, column};
+pub(crate) use relate::Room;
 
 use find::Finding;
 use kestrel_edit::Editor;

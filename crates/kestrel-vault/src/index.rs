@@ -117,6 +117,20 @@ impl Index {
         })
     }
 
+    pub fn meta(&self, path: &str) -> Option<&Meta> {
+        self.notes.get(path)
+    }
+
+    pub fn links_from(&self, path: &str) -> Vec<&Entry> {
+        let links = self.notes.get(path).map(|meta| meta.links.iter());
+        let links = links.into_iter().flatten();
+        let mut seen = HashSet::new();
+        let entries = links.filter_map(|link| self.at(&link.target));
+        entries
+            .filter(|entry| entry.path != path && seen.insert(&entry.path))
+            .collect()
+    }
+
     fn having(&self, wanted: impl Fn(&Meta) -> bool) -> Vec<&Entry> {
         let has = |entry: &&Entry| self.notes.get(&entry.path).is_some_and(&wanted);
         self.notes().filter(has).collect()

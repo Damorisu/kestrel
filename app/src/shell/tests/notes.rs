@@ -122,7 +122,14 @@ pub(super) fn section(shell: &Shell, name: &str) -> String {
     let all = shown(shell, Area::Records);
     let words: Vec<_> = all.split('|').collect();
     let at = words.iter().position(|word| *word == name).unwrap();
-    let names = ["백링크", "링크 안 된 언급", "개요", "태그", "속성"];
+    let names = [
+        "에이전트",
+        "백링크",
+        "링크 안 된 언급",
+        "개요",
+        "태그",
+        "속성",
+    ];
     let next = words.iter().skip(at + 1).position(|w| names.contains(w));
     let end = next.map_or(words.len(), |next| at + next);
     let count = [words[at - 1]];
