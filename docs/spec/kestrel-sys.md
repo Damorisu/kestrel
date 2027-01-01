@@ -276,10 +276,12 @@
 - 1~256pt 밖·비유한 글꼴 크기와 비유한 좌표는 호출 전에 Invalid, 65,536바이트 초과는 CF 호출 전에 Limit이며, 비유한·음수 지표, 비유한 오프셋, 범위 밖 인덱스 반환은 Framework다.
 - 완료 조건은 빈 줄, 한글·영문 혼합 양의 폭, 끝 대리 쌍 내부 거부, 조판 실패 전달, 연속 두 줄의 독립된 기준선이다.
 
-### ⑥ ImageIO PNG
+### ⑥ ImageIO PNG·JPEG
 
 - `Bitmap::png(&self) -> Result<Vec<u8>>`. 이미지 스냅숏을 가변 CFData의 public.png 목적지에 한 장 추가한다. 추가 메타데이터 없이 Finalize 성공과 양의 길이·유효 주소를 확인한 뒤 복사한다. 실패 경로도 역순으로 해제한다.
-- 완료 조건은 PNG 서명·화소 크기·상하 색 왕복, 생성 실패·Finalize 거짓·빈 결과가 모두 Framework인 것이다. 시험에서만 직접 만든 PNG를 읽는다. 첫 디코딩 전 `CGImageSourceSetAllowableTypes`를 프로세스당 한 번 호출하고 `OnceLock`에 실패까지 저장한다. 실패하면 디코딩하지 않는다. 외부 이미지 속성 검사와 이미지 그리기는 임베드를 지원하는 M9에서 한다.
+- 완료 조건은 PNG 서명·화소 크기·상하 색 왕복, 생성 실패·Finalize 거짓·빈 결과가 모두 Framework인 것이다.
+- `apple::picture::thumbnail(bytes, width_pt)`은 20,000,000바이트 이하에서 PNG·JPEG 서명을 보고, PNG는 `IEND`까지의 청크 CRC를, JPEG는 끝 표식이 있는지를 확인한다(뒤에 덧붙은 바이트는 읽지 않는다). 첫 디코딩 전 `CGImageSourceSetAllowableTypes`를 프로세스당 한 번 호출하고 `OnceLock`에 실패까지 저장한다. 실패하면 디코딩하지 않는다. 허용 목록은 public.png와 public.jpeg다. 소스의 실제 형식도 대조한다.
+- `CGImageSourceCopyPropertiesAtIndex`로 첫 장의 가로·세로가 각각 1~10,000px인지 먼저 확인한다. 회전을 반영한 720×2,000pt 안의 표시 폭에 맞춰 긴 변을 2배까지 올림하고 `CGImageSourceCreateThumbnailAtIndex`에 회전과 즉시 캐시를 지정한다. 원본 디코딩 함수는 쓰지 않는다. `Picture`는 축소본 CGImage를 소유하며 스레드 사이로 옮긴다. `Canvas::picture`는 사각형 안에서만 세로축을 뒤집어 그린다.
 
 ### ⑦ 앱·창·뷰 감싸개
 

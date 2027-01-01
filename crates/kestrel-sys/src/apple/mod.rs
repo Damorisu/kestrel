@@ -104,6 +104,7 @@ pub use code::{Code, own_code};
 
 mod draw;
 pub use draw::{Bitmap, Canvas, Rgba};
+pub mod picture;
 mod png;
 
 mod message;

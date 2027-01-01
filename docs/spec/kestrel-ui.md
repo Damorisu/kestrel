@@ -19,6 +19,7 @@
 ### 바뀐 곳
 
 - `DisplayList::changes(&self, before: &Self) -> Areas`는 앞 목록에서 이 목록으로 바뀔 때 다시 그려야 하는 곳이다. 크기가 다르면 전체다. 보이는 명령을 클립과 함께 차례로 견주어 사라졌거나 생겼거나 순서가 바뀐 명령의 영역을 모은다. 앞뒤의 같은 부분을 걷어 내고, 어긋난 곳부터 64개 안에서 다시 맞는 자리를 찾는다. 찾지 못하면 남은 명령을 모두 바뀐 것으로 본다. 실제로 바뀐 곳보다 넓을 수는 있어도 좁지 않다.
+- `Command::Picture { rect, picture }`는 불투명한 `Rc<dyn Any>`의 동일성과 자리를 견준다. 클립 안의 사각형만 변경 영역에 든다. 스냅숏에는 자리만 적는다.
 - `Command::Polygon { points: Vec<Point>, color: Rgba }`은 점 3~16개만 받는다. 변경 영역은 모든 점을 감싼 네모를 클립으로 자른 뒤 바깥쪽 정수에 맞춘다.
 - `Command::area(&self, clip: Rect) -> Option<Rect>`는 명령이 화소를 남길 수 있는 영역이다. pt 단위로 바깥쪽 정수에 맞추고 클립 밖이면 None이다. 선은 폭의 절반에 1pt를 더하고, 글은 기준선 왼쪽으로 글꼴 크기만큼, 위로 두 배, 아래로 한 배, 오른쪽은 클립 끝까지로 본다. 렌더러는 글을 이 영역 안에만 그리므로 높이 쌓인 결합 문자가 밖에 자국을 남기지 않는다.
 - `Areas`는 서로 겹치지 않는 사각형 묶음이며 16개까지다. `add(&mut self, Rect)`는 겹치는 것을 하나로 합치고 가득 차면 먼저 있던 것과 합친다. `list(&self) -> &[Rect]`, `around(&self) -> Option<Rect>`(모두를 감싸는 사각형), `is_sparse(&self) -> bool`(감싸는 사각형의 절반보다 적게 차지하는가)을 준다.
@@ -30,6 +31,7 @@ UTF-8, BOM 없이 LF로 끝낸다. 첫 줄은 `display 1 w h`다. 명령마다 �
 
 | 명령 | 저장할 한 줄 |
 |---|---|
+| Picture | `picture x y w h` |
 | Fill | `fill x y w h radius color` |
 | Polygon | `polygon color x1 y1 x2 y2 x3 y3 …` |
 | Line | `line x1 y1 x2 y2 width color` |

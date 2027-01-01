@@ -262,12 +262,9 @@
 | crates/kestrel-sys/src/apple/png.rs | copy_bytes | 2 | 호출자가 같은 확정 CFData에서 검증한 비널 포인터와 양의 CFIndex 길이만 넘긴다. |
 | crates/kestrel-sys/src/apple/png.rs | copy_bytes | 3 | 검증된 비널 포인터와 양의 길이로 확정 CFData 수명 안에서 불변 u8 슬라이스를 복사한다. |
 | crates/kestrel-sys/src/apple/png.rs | encode_png_with | 1 | 직전에 같은 확정 data의 data_length·data_ptr로 검증한 양의 길이와 비널 포인터만 data 수명 안에서 전달한다. |
-| crates/kestrel-sys/src/apple/png/tests.rs | - | 1 | 시험 전용 CoreFoundation의 CFData·CFArray·kCFTypeArrayCallBacks 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
+| crates/kestrel-sys/src/apple/png/tests.rs | - | 1 | 시험 전용 CoreFoundation의 CFData 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
 | crates/kestrel-sys/src/apple/png/tests.rs | - | 2 | 시험 전용 CoreGraphics의 CGImage 크기 조회·그리기 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
 | crates/kestrel-sys/src/apple/png/tests.rs | - | 3 | 시험 전용 ImageIO의 CGImageSource 허용 형식·생성·조회·디코딩 선언은 arm64 macOS SDK C 원형과 C 탐침으로 대조한다. |
-| crates/kestrel-sys/src/apple/png/tests.rs | set_allowable_png_type | 1 | 호출 동안 유효한 1원소 CFString 포인터 배열과 영속 kCFTypeArrayCallBacks 주소로 CFArray를 생성한다. |
-| crates/kestrel-sys/src/apple/png/tests.rs | set_allowable_png_type | 2 | CFArrayCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
-| crates/kestrel-sys/src/apple/png/tests.rs | set_allowable_png_type | 3 | 살아 있는 public.png 허용 목록 CFArray로 프로세스 허용 형식을 설정한다. |
 | crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 1 | 기본 할당자 NULL과 호출 동안 유효한 바이트 슬라이스 포인터·길이로 불변 CFData를 복사 생성한다. |
 | crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 2 | CFDataCreate의 NULL 또는 +1 결과를 비널 확인 뒤 Cf로 소유한다. |
 | crates/kestrel-sys/src/apple/png/tests.rs | decode_png_bytes | 3 | 살아 있는 CFData와 옵션 NULL로 시험용 CGImageSource를 생성한다. |
@@ -634,3 +631,43 @@
 | crates/kestrel-sys/src/apple/notice/tests.rs | the_system_reads_our_block_as_its_own | 1 | 정적 전역 블록의 주소를 넘긴다. 전역 블록은 복사하지 않고 그대로 돌려준다. |
 | crates/kestrel-sys/src/apple/notice/tests.rs | the_system_reads_our_block_as_its_own | 2 | 정적 전역 블록의 주소를 넘기고 서명 자리의 주소를 받는다. |
 | crates/kestrel-sys/src/apple/notice/tests.rs | the_system_reads_our_block_as_its_own | 3 | 서명은 널로 끝나는 정적 바이트열이다. |
+| crates/kestrel-sys/src/apple/draw.rs | picture | 1 | 빌린 Canvas 문맥의 상태를 한 번 저장한다. |
+| crates/kestrel-sys/src/apple/draw.rs | picture | 2 | 검사한 유한한 사각형의 왼쪽 아래로 원점을 옮긴다. |
+| crates/kestrel-sys/src/apple/draw.rs | picture | 3 | 저장한 문맥에서 세로축을 한 번 뒤집는다. |
+| crates/kestrel-sys/src/apple/draw.rs | picture | 4 | 살아 있는 Picture의 비널 CGImage와 유한한 사각형을 같은 문맥에 넘긴다. |
+| crates/kestrel-sys/src/apple/draw.rs | picture | 5 | 이 함수에서 저장한 상태 한 개를 복원한다. |
+| crates/kestrel-sys/src/apple/picture.rs | - | 1 | CoreFoundation의 배열·데이터·사전·수 선언은 arm64 SDK의 CFIndex와 Boolean 크기를 따른다. |
+| crates/kestrel-sys/src/apple/picture.rs | - | 2 | ImageIO의 형식 제한·속성·축소본 선언은 CGImageSource.h의 OSStatus와 size_t를 따른다. |
+| crates/kestrel-sys/src/apple/picture.rs | - | 3 | CGImage.h의 행 바이트와 가로·세로 반환형은 size_t다. |
+| crates/kestrel-sys/src/apple/picture.rs | - | 4 | macOS SDK CoreGraphics/CGImage.h는 CGImageRef를 Swift Sendable로 명시한다. CGImageSource.h의 즉시 캐시 옵션으로 만든 불변 축소본의 +1만 옮긴다. 공급자는 복사한 CFData이며 문맥·소스·대여 포인터를 넘기지 않는다. Sync는 구현하지 않는다. |
+| crates/kestrel-sys/src/apple/picture.rs | allow | 1 | 살아 있는 두 UTI 문자열의 주소와 정적 원소 콜백을 넘긴다. |
+| crates/kestrel-sys/src/apple/picture.rs | allow | 2 | CFArrayCreate의 NULL 또는 +1 결과를 검사해 소유한다. |
+| crates/kestrel-sys/src/apple/picture.rs | allow | 3 | CGImageSource.h의 프로세스당 한 번 조건을 OnceLock으로 지키며 PNG·JPEG 배열이 살아 있다. 실패도 기억한다. |
+| crates/kestrel-sys/src/apple/picture.rs | property | 1 | 살아 있는 속성 사전에서 정적 키의 값을 빌린다. |
+| crates/kestrel-sys/src/apple/picture.rs | property | 2 | 사전이 보유하는 비널 CF 객체의 형을 조회한다. |
+| crates/kestrel-sys/src/apple/picture.rs | property | 3 | CFNumber임을 확인하고 SInt64 형 번호 4와 정렬된 i64 쓰기 주소를 넘긴다. |
+| crates/kestrel-sys/src/apple/picture.rs | source | 1 | 20 MB 이하 비어 있지 않은 슬라이스를 호출 중 복사한다. |
+| crates/kestrel-sys/src/apple/picture.rs | source | 2 | CFDataCreate의 NULL 또는 +1을 검사해 소유한다. |
+| crates/kestrel-sys/src/apple/picture.rs | source | 3 | 형식 제한 성공 뒤 불변 CFData와 기본 옵션으로 소스를 만든다. |
+| crates/kestrel-sys/src/apple/picture.rs | source | 4 | Create의 NULL 또는 +1 소스를 검사해 소유한다. |
+| crates/kestrel-sys/src/apple/picture.rs | source | 5 | 살아 있는 소스의 형식 식별자를 빌린다. |
+| crates/kestrel-sys/src/apple/picture.rs | source | 6 | NULL을 거르고 소스가 살아 있는 동안만 CFString을 읽는다. |
+| crates/kestrel-sys/src/apple/picture.rs | source | 7 | 제한된 소스의 0번 속성을 기본 옵션으로 복사한다. |
+| crates/kestrel-sys/src/apple/picture.rs | source | 8 | Copy의 NULL 또는 +1 사전을 검사해 소유한다. |
+| crates/kestrel-sys/src/apple/picture.rs | source | 9 | SDK의 정적 화소 폭 키를 읽는다. |
+| crates/kestrel-sys/src/apple/picture.rs | source | 10 | SDK의 정적 화소 높이 키를 읽는다. |
+| crates/kestrel-sys/src/apple/picture.rs | source | 11 | SDK의 정적 방향 키를 읽는다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 1 | SInt32 형 번호 3에 맞는 정렬된 i32 주소로 수를 복사한다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 2 | Create의 NULL 또는 +1 수를 검사해 소유한다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 3 | 정적 CFBoolean 참을 빌린다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 4 | 정적 축소본 긴 변 키를 읽는다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 5 | 정적 축소본 생성 키를 읽는다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 6 | 정적 방향 변환 키를 읽는다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 7 | 정적 즉시 캐시 키를 읽는다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 8 | 정적 키·참과 살아 있는 긴 변 수를 사전이 유지한다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 9 | 속성을 검사한 소스의 0번에 크기 제한과 회전을 갖춘 비널 옵션을 넘긴다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 10 | Create의 NULL 또는 +1 CGImage를 검사해 소유한다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 11 | 살아 있는 소스의 0번 완료 상태를 확인한다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 12 | 소유한 비널 CGImage의 행 바이트 수를 읽는다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 13 | 같은 CGImage의 높이를 읽는다. |
+| crates/kestrel-sys/src/apple/picture.rs | thumbnail | 14 | 같은 CGImage의 폭을 읽는다. |

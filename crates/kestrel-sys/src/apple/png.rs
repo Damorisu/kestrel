@@ -36,7 +36,7 @@ unsafe extern "C" {
 enum CfMutableDataTag {}
 impl CfType for CfMutableDataTag {}
 
-enum CgImageTag {}
+pub(super) enum CgImageTag {}
 impl CfType for CgImageTag {
     unsafe fn release(ptr: CfNonNull) {
         unsafe { CGImageRelease(ptr) }

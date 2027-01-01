@@ -136,6 +136,13 @@ fn check_snapshot(snapshot: &str, commands: &[Command]) -> Result<(), String> {
     for command in commands {
         let line = lines.next().ok_or("missing command line")?;
         match command {
+            Command::Picture { .. } => {
+                let parts: Vec<_> = line.split(' ').collect();
+                if !matches!(parts.as_slice(),["picture",x,y,w,h] if [x,y,w,h].into_iter().all(|s|valid_number(s)))
+                {
+                    return Err(format!("bad picture line: {line}"));
+                }
+            }
             Command::Fill { .. } => {
                 let parts: Vec<_> = line.split(' ').collect();
                 match parts.as_slice() {
@@ -680,4 +687,23 @@ fn fuzz_edit_state() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn picture_damage_is_clipped() {
+    let rect = Rect::new(10., 20., 60., 40.).unwrap();
+    let list = |picture| {
+        let mut b = Builder::new(Size::new(50., 80.).unwrap()).unwrap();
+        b.push(Command::Picture { rect, picture }).unwrap();
+        b.finish().unwrap()
+    };
+    let p = kestrel_ui::Picture(std::rc::Rc::new(1));
+    let first = list(p.clone());
+    assert!(first.changes(&list(p)).list().is_empty());
+    let second = list(kestrel_ui::Picture(std::rc::Rc::new(2)));
+    assert_eq!(
+        first.changes(&second).list(),
+        &[Rect::new(10., 20., 40., 40.).unwrap()]
+    );
+    assert!(first.snapshot().contains("picture "));
 }

@@ -39,6 +39,7 @@ trait ShapeBackend {
 }
 
 trait DrawTarget<L> {
+    fn picture(&mut self, rect: SysRect, picture: &kestrel_ui::Picture) -> Result<()>;
     fn polygon(&mut self, points: &[SysPoint], color: SysRgba) -> Result<()>;
     fn fill(&mut self, rect: SysRect, radius: f64, color: SysRgba) -> Result<()>;
     fn line(&mut self, from: SysPoint, to: SysPoint, width: f64, color: SysRgba) -> Result<()>;
@@ -67,6 +68,11 @@ impl ShapeBackend for SystemShapeBackend {
 }
 
 impl DrawTarget<SysLine> for Canvas<'_> {
+    fn picture(&mut self, rect: SysRect, picture: &kestrel_ui::Picture) -> Result<()> {
+        let picture = picture.0.downcast_ref().ok_or(Error::Invalid("picture"))?;
+        Canvas::picture(self, picture, rect).map_err(Error::Sys)
+    }
+
     fn polygon(&mut self, points: &[SysPoint], color: SysRgba) -> Result<()> {
         Canvas::polygon(self, points, color).map_err(Error::Sys)
     }
@@ -173,6 +179,9 @@ impl<B: ShapeBackend> RendererInner<B> {
                 continue;
             };
             match command {
+                Command::Picture { rect, picture } => {
+                    target.picture(to_sys_rect(*rect), picture)?
+                }
                 Command::Fill {
                     rect,
                     radius,

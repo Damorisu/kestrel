@@ -53,7 +53,7 @@ impl From<Rect> for Areas {
 impl Command {
     pub fn area(&self, clip: Rect) -> Option<Rect> {
         let (left, top, right, bottom) = match self {
-            Self::Fill { rect, .. } | Self::PushClip(rect) => {
+            Self::Picture { rect, .. } | Self::Fill { rect, .. } | Self::PushClip(rect) => {
                 (rect.x(), rect.y(), rect.right(), rect.bottom())
             }
             Self::Polygon { points, .. } => {

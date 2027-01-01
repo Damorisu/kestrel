@@ -36,6 +36,7 @@ unsafe extern "C" {
     ) -> CfRaw;
     fn CGBitmapContextGetData(context: CfNonNull) -> *mut c_void;
     fn CGBitmapContextGetBytesPerRow(context: CfNonNull) -> usize;
+    fn CGContextDrawImage(context: CfNonNull, rect: Rect, image: CfNonNull);
     fn CGContextRelease(context: CfNonNull);
     fn CGContextSetTextMatrix(context: CfNonNull, transform: AffineTransform);
     fn CGContextSaveGState(context: CfNonNull);
@@ -251,6 +252,17 @@ impl Canvas<'_> {
             _marker: PhantomData,
         };
         draw(&mut canvas)
+    }
+
+    pub fn picture(&mut self, picture: &super::picture::Picture, rect: Rect) -> Result<()> {
+        let mut rect = validate_rect(rect)?;
+        unsafe { CGContextSaveGState(self.ctx) };
+        unsafe { CGContextTranslateCTM(self.ctx, rect.origin.x, rect.origin.y + rect.size.height) };
+        unsafe { CGContextScaleCTM(self.ctx, 1., -1.) };
+        rect.origin = Point::default();
+        unsafe { CGContextDrawImage(self.ctx, rect, picture.image.as_ptr()) };
+        unsafe { CGContextRestoreGState(self.ctx) };
+        Ok(())
     }
 
     pub fn fill(&mut self, rect: Rect, radius: CGFloat, color: Rgba) -> Result<()> {

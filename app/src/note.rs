@@ -1,7 +1,9 @@
 mod cite;
 mod daily;
 mod find;
+mod images;
 mod lookout;
+pub(crate) use images::{Image, Images, is_picture};
 mod mention;
 mod reader;
 mod relate;
@@ -78,6 +80,8 @@ pub(crate) struct Note {
 
 pub(crate) struct Notes {
     store: Store,
+    images: Images,
+    active: bool,
     index: Index,
     ids: HashMap<String, Id>,
     next: u64,
@@ -211,6 +215,10 @@ impl Note {
         self.editor.show(at)
     }
 
+    fn reflow(&self) {
+        self.reader.borrow_mut().reflow();
+    }
+
     pub(crate) fn lay(
         &self,
         known: &dyn Fn(&Pick) -> bool,
@@ -219,6 +227,7 @@ impl Note {
     ) -> UiResult<()> {
         let mut reader = self.reader.borrow_mut();
         let (document, text) = (&self.study.document, self.editor.text());
+        reader.path.clone_from(&self.path);
         reader.lay(document, text, known, area, measure)
     }
 
@@ -290,6 +299,8 @@ impl Notes {
 
     fn new(store: Store) -> Result<Self> {
         let mut notes = Self {
+            images: Images::new(&store)?,
+            active: false,
             store,
             index: Index::default(),
             ids: HashMap::new(),
@@ -361,6 +372,18 @@ impl Notes {
         let Some(lookout) = &mut self.lookout else {
             return Ok(false);
         };
+        let came = active && !self.active;
+        self.active = active;
+        if came {
+            self.images.refresh();
+            self.open.iter().for_each(Note::reflow);
+        }
+        if let Some(resized) = self.images.poll() {
+            self.version += 1;
+            if resized {
+                self.open.iter().for_each(Note::reflow);
+            }
+        }
         let found = lookout.collect(now);
         if active {
             lookout.patrol(now, self.scans);
@@ -498,7 +521,10 @@ impl Notes {
         let Some(entry) = self.entry(id).filter(|entry| entry.kind == Kind::Note) else {
             return Ok(false);
         };
-        self.open.push(Note::read(id, entry, &self.store)?);
+        let mut note = Note::read(id, entry, &self.store)?;
+        note.reader.get_mut().images = Some(self.images.clone());
+        self.images.refresh();
+        self.open.push(note);
         Ok(true)
     }
 
@@ -765,6 +791,9 @@ impl Notes {
     }
 
     pub(crate) fn wake(&self, now: Instant, active: bool) -> Option<Duration> {
+        if self.images.is_busy() {
+            return Some(Duration::from_millis(16));
+        }
         if self.is_moving() {
             return Some(MOVING);
         }
