@@ -856,6 +856,22 @@ impl Daemon {
                 self.agents.keep_journal(vault)?;
                 Reply::Done
             }
+            Call::Recipe {
+                of,
+                bond,
+                setup,
+                text,
+            } => {
+                if !is_sound(&setup) {
+                    return Err(Refusal::Invalid);
+                }
+                let folder = self.place(self.agents.agent(of)?.space)?;
+                let kin = kestrel_proto::Kin { of, bond };
+                let id = self.agents.recipe(kin, (setup, text), &folder, now())?;
+                self.cry(Cry::Ready);
+                Reply::Added(id)
+            }
+            Call::Answer { id } => Reply::Answer(self.agents.said(id)?),
             Call::Helpers { id, allowed } => {
                 let change = audit::Decision::Helpers(allowed);
                 self.agents.adapt(id, change, now())?;

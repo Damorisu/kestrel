@@ -186,6 +186,15 @@ pub enum Call {
         id: Id,
         allowed: bool,
     },
+    Recipe {
+        of: Id,
+        bond: Bond,
+        setup: Setup,
+        text: String,
+    },
+    Answer {
+        id: Id,
+    },
     Organized {
         vault: String,
     },
@@ -236,6 +245,7 @@ pub enum Reply {
     },
     Timeline(Timeline),
     Organized(Vec<Organized>),
+    Answer(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -421,6 +431,8 @@ impl Call {
             Self::Forget { .. } => "profile.forget",
             Self::Journal { .. } => "journal.set",
             Self::Helpers { .. } => "agent.helpers",
+            Self::Recipe { .. } => "agent.recipe",
+            Self::Answer { .. } => "agent.answer",
             Self::Organized { .. } => "organized.list",
             Self::Confirm { .. } => "organized.keep",
         }
@@ -443,6 +455,7 @@ impl Call {
             | Self::Forget { .. }
             | Self::Journal { .. }
             | Self::Helpers { .. }
+            | Self::Recipe { .. }
             | Self::Organized { .. }
             | Self::Confirm { .. } => role == Role::App,
             Self::Run { setup, .. } if setup.is_plain() || !setup.grant().is_empty() => {
@@ -574,6 +587,20 @@ impl Call {
                 }
                 Value::Object(members)
             }
+            Self::Recipe {
+                of,
+                bond,
+                setup,
+                text: said,
+            } => {
+                let mut members = Object::new();
+                members.insert("of".into(), text(of.to_string()));
+                members.insert("bond".into(), text(bond.name()));
+                setup.put(&mut members, "model");
+                members.insert("text".into(), text(said));
+                Value::Object(members)
+            }
+            Self::Answer { id } => object([("id", text(id.to_string()))]),
             Self::Helpers { id, allowed } => object([
                 ("id", text(id.to_string())),
                 ("allowed", Value::Bool(*allowed)),
@@ -715,6 +742,27 @@ impl Call {
             "journal.set" => Self::Journal {
                 vault: read_vault(params, "vault")?,
             },
+            "agent.recipe" => {
+                let Kin { of, bond } = Kin::decode(params)?;
+                let setup = Setup::read(params, "model")?;
+                let reads = setup.manner == Manner::Reads && !setup.helpers;
+                let fits = match bond {
+                    Bond::Helper => false,
+                    Bond::Advisor | Bond::Member => reads,
+                    Bond::Heir => true,
+                };
+                let open = !setup.is_plain() && setup.organizing.is_none();
+                (fits && open).then_some(()).ok_or(Refusal::Invalid)?;
+                Self::Recipe {
+                    of,
+                    bond,
+                    setup,
+                    text: agent::read_instruction(params)?,
+                }
+            }
+            "agent.answer" => Self::Answer {
+                id: read_id(params, "id")?,
+            },
             "agent.helpers" => Self::Helpers {
                 id: read_id(params, "id")?,
                 allowed: read_flag(params, "allowed")?.ok_or(Refusal::Invalid)?,
@@ -809,6 +857,7 @@ impl Reply {
             }
             Self::Timeline(timeline) => object(timeline.encode()),
             Self::Organized(all) => organized::encode_reply(all),
+            Self::Answer(said) => object([("text", text(said))]),
         }
     }
 
@@ -833,9 +882,11 @@ impl Reply {
             | Call::Clone { .. }
             | Call::Make { .. }
             | Call::Open { .. }
+            | Call::Recipe { .. }
             | Call::Run { .. } => Self::Added(read_id(value, "id")?),
             Call::Follow { .. } => Self::Timeline(Timeline::decode(value)?),
             Call::Organized { .. } => Self::Organized(organized::decode_reply(value)?),
+            Call::Answer { .. } => Self::Answer(read_text(value, "text")?.to_owned()),
             Call::Branches { .. } => Self::Branches(source::read_branches(value)?),
             Call::Begin { .. } => Self::Begun {
                 folder: project::read_path(value)?,

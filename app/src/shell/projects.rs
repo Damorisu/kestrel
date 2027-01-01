@@ -531,6 +531,9 @@ impl Shell {
                 });
                 return Ok(());
             }
+            (Call::Recipe { bond, .. }, Ok(Reply::Added(key))) => {
+                return self.consulted(bond, key);
+            }
             (
                 call @ (Call::Run { .. }
                 | Call::Say { .. }
@@ -601,6 +604,13 @@ impl Shell {
             }
             (Call::Remove { .. }, Ok(_)) => {
                 "프로젝트를 목록에서 뺐습니다. 폴더는 그대로입니다".to_owned()
+            }
+            (Call::Recipe { .. }, Err(Refusal::Missing)) => {
+                self.warn("아직 나눈 대화가 없어 넘길 것이 없습니다");
+                return Ok(());
+            }
+            (Call::Answer { id }, Ok(Reply::Answer(text))) => {
+                return self.hear_counsel(id, &text);
             }
             (Call::Organized { vault }, Ok(Reply::Organized(all))) => {
                 return self.hear_organized(&vault, all);

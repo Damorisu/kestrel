@@ -182,7 +182,7 @@ impl Projects {
         note
     }
 
-    fn choices(&self) -> (Vec<Row>, Vec<Choice>) {
+    pub(super) fn choices(&self) -> (Vec<Row>, Vec<Choice>) {
         let (mut rows, mut choices) = (Vec::new(), Vec::new());
         let now = self.choice();
         let mut put = |source: Source, title: String, detail: &str, choice: Option<Setup>| {

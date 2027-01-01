@@ -9,6 +9,7 @@ mod organize;
 mod organized;
 mod profiles;
 mod providers;
+mod recipes;
 mod schedules;
 mod secret;
 mod spaces;

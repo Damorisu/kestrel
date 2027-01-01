@@ -453,7 +453,7 @@ impl Bond {
 }
 
 impl Kin {
-    fn decode(value: &Value) -> Read<Self> {
+    pub(crate) fn decode(value: &Value) -> Read<Self> {
         Ok(Self {
             of: read_id(value, "of")?,
             bond: read_word(value, "bond", &BONDS)?,

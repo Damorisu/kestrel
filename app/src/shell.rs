@@ -19,6 +19,7 @@ mod paint;
 mod places;
 mod profiles;
 mod projects;
+mod recipes;
 mod regions;
 mod schedules;
 mod spaces;
@@ -30,18 +31,19 @@ use crate::args::View;
 use crate::note::Notes;
 use crate::talk::Talk;
 use commands::{
-    ADD_PLAIN, ARCHIVE_SPACE, CAP, CHOOSE, CITE, CONFIRM, DROP_PROJECT, ERASE, FIND_TAG,
-    FORGET_PROFILE, GO_BODY, GO_TOOLBAR, HALT, HELPERS, JOURNAL, KEEP_PROFILE, MAKE_SPACE, MANNER,
-    NEAR_NOTES, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL, ORGANIZE, RESTORE_SPACE, RUN_COMMAND,
-    SEARCH_NOTES, SEND, SESSION_NOTE, SHELVE, SHOW_ASK, SHOW_FLOW, SHOW_ORGANIZED, SHOW_TASKS,
-    SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
+    ADD_PLAIN, ADVISE, ARCHIVE_SPACE, CAP, CHOOSE, CITE, COMMITTEE, CONFIRM, DROP_PROJECT, ERASE,
+    FIND_TAG, FORGET_PROFILE, GO_BODY, GO_TOOLBAR, HALT, HAND_OVER, HELPERS, JOURNAL, KEEP_PROFILE,
+    MAKE_SPACE, MANNER, NEAR_NOTES, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL, ORGANIZE,
+    RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SESSION_NOTE, SHELVE, SHOW_ASK, SHOW_FLOW,
+    SHOW_ORGANIZED, SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TAKE_ANSWER, TOGGLE_CONTEXT,
+    TOGGLE_SIDEBAR, UNSHELVE,
 };
 use context::{Context, Goal};
 use find::Finder;
 use flow::FlowView;
 use kestrel_base::time::{Date, DateTime};
 use kestrel_macos::{Binding, Client, EditorSnapshot, Error, Result};
-use kestrel_proto::Agent;
+use kestrel_proto::{Agent, Bond};
 use kestrel_search::rank;
 use kestrel_ui::{
     Action, Button, Capture, DisplayList, Edit, EditState, Event, Face, Field, FieldView, Font, Id,
@@ -527,6 +529,10 @@ impl Shell {
             CHOOSE => self.ask_choice(measure)?,
             MANNER => self.ask_manner(measure)?,
             HELPERS => self.ask_helpers(measure)?,
+            ADVISE => self.ask_recipe(Bond::Advisor, measure)?,
+            COMMITTEE => self.ask_recipe(Bond::Member, measure)?,
+            HAND_OVER => self.ask_recipe(Bond::Heir, measure)?,
+            TAKE_ANSWER => self.take_counsel(measure)?,
             CAP => self.ask_cap(measure)?,
             commands::SCHEDULE => self.start_schedule(false, measure)?,
             commands::HEARTBEAT => self.start_schedule(true, measure)?,
