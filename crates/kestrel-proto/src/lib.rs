@@ -3,6 +3,8 @@ mod excerpt;
 mod label;
 mod organized;
 mod project;
+mod schedule;
+pub use schedule::*;
 mod setup;
 mod source;
 mod terminal;
@@ -154,6 +156,21 @@ pub enum Call {
         ask: u64,
         allowed: bool,
     },
+    ScheduleAdd {
+        name: Option<String>,
+        target: Target,
+        cadence: Cadence,
+        text: String,
+        max_runs: Option<u32>,
+        expires_at: Option<u64>,
+    },
+    ScheduleSet {
+        id: Id,
+        active: bool,
+    },
+    ScheduleDelete {
+        id: Id,
+    },
     Keep {
         profile: Profile,
     },
@@ -179,6 +196,7 @@ pub struct Status {
     pub started: u64,
     pub windows: u64,
     pub projects: u64,
+    pub schedules: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -188,6 +206,7 @@ pub struct Overview {
     pub agents: Vec<Agent>,
     pub checkups: Vec<Checkup>,
     pub profiles: Vec<Profile>,
+    pub schedules: Vec<Schedule>,
     pub journal: Option<String>,
     pub organized: u64,
 }
@@ -389,6 +408,9 @@ impl Call {
             Self::Erase { .. } => "agent.delete",
             Self::Follow { .. } => "agent.follow",
             Self::Settle { .. } => "agent.settle",
+            Self::ScheduleAdd { .. } => "schedule.add",
+            Self::ScheduleSet { .. } => "schedule.set",
+            Self::ScheduleDelete { .. } => "schedule.delete",
             Self::Keep { .. } => "profile.keep",
             Self::Forget { .. } => "profile.forget",
             Self::Journal { .. } => "journal.set",
@@ -401,7 +423,10 @@ impl Call {
         match self {
             Self::Tool { .. } => role == Role::Tool,
             Self::Hello { .. } | Self::Status => true,
-            Self::Settle { .. }
+            Self::ScheduleAdd { .. }
+            | Self::ScheduleDelete { .. }
+            | Self::ScheduleSet { active: true, .. }
+            | Self::Settle { .. }
             | Self::SignIn { .. }
             | Self::Cap { .. }
             | Self::Notes { .. }
@@ -512,6 +537,26 @@ impl Call {
                 ("ask", number(*ask)),
                 ("allowed", Value::Bool(*allowed)),
             ]),
+            Self::ScheduleAdd {
+                name,
+                target,
+                cadence,
+                text,
+                max_runs,
+                expires_at,
+            } => Value::Object(schedule::fields(
+                name.as_ref(),
+                target,
+                cadence,
+                text,
+                *max_runs,
+                *expires_at,
+            )),
+            Self::ScheduleSet { id, active } => object([
+                ("id", text(id.to_string())),
+                ("active", Value::Bool(*active)),
+            ]),
+            Self::ScheduleDelete { id } => object([("id", text(id.to_string()))]),
             Self::Keep { profile } => profile.encode(),
             Self::Forget { name } => object([("name", text(name))]),
             Self::Journal { vault } => {
@@ -641,6 +686,14 @@ impl Call {
                 ask: read_number(params, "ask")?,
                 allowed: read_flag(params, "allowed")?.ok_or(Refusal::Invalid)?,
             },
+            "schedule.add" => schedule::add(params)?,
+            "schedule.set" => Self::ScheduleSet {
+                id: read_id(params, "id")?,
+                active: read_flag(params, "active")?.ok_or(Refusal::Invalid)?,
+            },
+            "schedule.delete" => Self::ScheduleDelete {
+                id: read_id(params, "id")?,
+            },
             "profile.keep" => Self::Keep {
                 profile: Profile::decode(params)?,
             },
@@ -679,6 +732,7 @@ impl Overview {
             ("terminals", encode_terminals(&self.terminals)),
             ("agents", agent::encode_agents(&self.agents)),
             ("checkups", agent::encode_checkups(&self.checkups)),
+            ("schedules", encode_schedules(&self.schedules)),
             ("profiles", encode_profiles(&self.profiles)),
         ] {
             members.insert(key.into(), value);
@@ -701,6 +755,10 @@ impl Overview {
             terminals: terminals.ok_or(Refusal::Invalid)?,
             agents: agent::decode_agents(value.get("agents").ok_or(Refusal::Invalid)?)?,
             checkups: agent::decode_checkups(value.get("checkups").ok_or(Refusal::Invalid)?)?,
+            schedules: value
+                .get("schedules")
+                .and_then(decode_schedules)
+                .ok_or(Refusal::Invalid)?,
             profiles: profiles.ok_or(Refusal::Invalid)?,
             journal: read_vault(value, "journal")?,
             organized: match value.get("organized") {
@@ -725,6 +783,7 @@ impl Reply {
                 ("started", number(status.started)),
                 ("windows", number(status.windows)),
                 ("projects", number(status.projects)),
+                ("schedules", number(status.schedules)),
             ]),
             Self::Overview(overview) => overview.encode(),
             Self::Added(id) => object([("id", text(id.to_string()))]),
@@ -752,9 +811,11 @@ impl Reply {
                 started: read_number(value, "started")?,
                 windows: read_number(value, "windows")?,
                 projects: read_number(value, "projects")?,
+                schedules: read_number(value, "schedules")?,
             }),
             Call::Watch => Self::Overview(Overview::decode(value)?),
-            Call::Add { .. }
+            Call::ScheduleAdd { .. }
+            | Call::Add { .. }
             | Call::Clone { .. }
             | Call::Make { .. }
             | Call::Open { .. }
@@ -766,7 +827,9 @@ impl Reply {
                 folder: project::read_path(value)?,
                 command: terminal::read_command(value)?,
             },
-            Call::Stop
+            Call::ScheduleSet { .. }
+            | Call::ScheduleDelete { .. }
+            | Call::Stop
             | Call::Look
             | Call::Check
             | Call::SignIn { .. }

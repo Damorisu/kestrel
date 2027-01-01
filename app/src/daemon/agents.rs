@@ -129,7 +129,7 @@ pub(super) struct Agents {
     pub(super) tools: tools::Tools,
     home: PathBuf,
     dir: Dir,
-    audit: Dir,
+    pub(super) audit: Dir,
     git: Git,
     kept: Vec<Kept>,
     live: BTreeMap<Id, Live>,

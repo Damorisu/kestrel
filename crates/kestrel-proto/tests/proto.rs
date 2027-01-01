@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 const ID: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Y";
 const OTHER: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Z";
-const CALLS: [&str; 45] = [
+const CALLS: [&str; 48] = [
     r#""hello","params":{"mode":"window"}"#,
     r#""status""#,
     r#""stop""#,
@@ -53,6 +53,9 @@ const CALLS: [&str; 45] = [
     r#""journal.set","params":{}"#,
     r#""organized.list","params":{"vault":"/노트"}"#,
     r#""organized.keep","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","path":"정리/표.md","digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}"#,
+    r#""schedule.add","params":{"target":{"agent":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"},"cadence":{"every":60000},"text":"계속"}"#,
+    r#""schedule.set","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","active":true}"#,
+    r#""schedule.delete","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
 ];
 const DIGEST: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -326,6 +329,65 @@ fn profiles() -> Vec<Profile> {
     ]
 }
 
+fn schedule() -> Schedule {
+    let mut setup = Setup::usual(Provider::Claude);
+    setup.cap = Some(1);
+    Schedule {
+        id: Id::new().unwrap(),
+        target: Target::Space {
+            space: id(ID),
+            setup,
+        },
+        cadence: Cadence::Cron("* * * * *".into()),
+        name: "확인".into(),
+        text: "계속".into(),
+        created: 1,
+        next_at: Some(60000),
+        expires_at: Some(60000),
+        max_runs: Some(1),
+        runs: 0,
+        failures: 0,
+        last_agent: None,
+        last_error: None,
+        last_at: None,
+        state: ScheduleState::Active,
+    }
+}
+
+#[test]
+fn schedule_limits() {
+    let pause = Call::ScheduleSet {
+        id: id(ID),
+        active: false,
+    };
+    assert!(pause.allows(Role::Client) && !pause.allows(Role::Tool));
+    let all: Vec<_> = (0..=MAX_SCHEDULES).map(|_| schedule()).collect();
+    assert!(decode_schedules(&encode_schedules(&all)).is_none());
+    let changes: [fn(&mut Schedule); 8] = [
+        |s| s.max_runs = Some(0),
+        |s| s.max_runs = Some(MAX_RUNS + 1),
+        |s| s.name = "가".repeat(101),
+        |s| s.text = "x".repeat(MAX_INSTRUCTION + 1),
+        |s| s.cadence = Cadence::Every(60000),
+        |s| s.cadence = Cadence::Cron("bad".into()),
+        |s| {
+            s.target = Target::Space {
+                space: id(ID),
+                setup: plain("ls"),
+            }
+        },
+        |s| s.last_error = Some("a".repeat(MAX_ERROR + 1)),
+    ];
+    for change in changes {
+        let mut s = schedule();
+        change(&mut s);
+        assert!(decode_schedules(&encode_schedules(&[s])).is_none());
+    }
+    for ms in [59999, MAX_INTERVAL + 1] {
+        assert!(read_call(&CALLS[45].replace("60000", &ms.to_string())).is_err());
+    }
+}
+
 fn overview() -> Overview {
     Overview {
         projects: projects(),
@@ -333,6 +395,7 @@ fn overview() -> Overview {
         agents: agents(),
         checkups: checkups(),
         profiles: profiles(),
+        schedules: vec![schedule()],
         journal: Some("/노트".into()),
         organized: 3,
     }
@@ -389,6 +452,7 @@ fn every_result_survives_the_wire() {
         started: 1_800_000_000_000,
         windows: 1,
         projects: 2,
+        schedules: 1,
     });
     let add = Call::Add { path: "/a".into() };
     let open = Call::Open {
@@ -407,9 +471,13 @@ fn every_result_survives_the_wire() {
     let agents = [19, 22, 24, 26, 27, 28, 31, 33, 36].map(|n| read_call(CALLS[n]).unwrap());
     let [run, cap, say, shelve, follow, settle, manner, keep, forget] = agents;
     let [describe, erase, enter] = [37, 39, 40].map(|n| read_call(CALLS[n]).unwrap());
+    let [schedule, set, delete] = [45, 46, 47].map(|n| read_call(CALLS[n]).unwrap());
     let [gather, confirm] = [43, 44].map(|n| read_call(CALLS[n]).unwrap());
     let many = (0..MAX_BRANCHES).map(|n| format!("feat/{n}")).collect();
     for (call, reply) in [
+        (&schedule, Reply::Added(id(OTHER))),
+        (&set, Reply::Done),
+        (&delete, Reply::Done),
         (&branches, Reply::Branches(Vec::new())),
         (&branches, Reply::Branches(many)),
         (&clone, Reply::Added(id(OTHER))),
@@ -628,6 +696,9 @@ fn only_the_window_settles_and_a_tool_only_looks() {
                 | "journal.set"
                 | "organized.list"
                 | "organized.keep"
+                | "schedule.add"
+                | "schedule.set"
+                | "schedule.delete"
         );
         let unasked = matches!(&call, Call::Run { setup, .. } if setup.is_plain());
         let window = decides || unasked;
@@ -1277,6 +1348,14 @@ fn the_longest_list_fits_in_one_line() {
                 name: format!("{n:\">100}"),
                 note: "\"".repeat(MAX_NOTE),
                 setup: longest.clone(),
+            })
+            .collect(),
+        schedules: (0..MAX_SCHEDULES)
+            .map(|_| Schedule {
+                name: "😀".repeat(100),
+                text: "\"".repeat(MAX_INSTRUCTION),
+                last_error: Some("\"".repeat(MAX_ERROR)),
+                ..schedule()
             })
             .collect(),
         journal: Some(format!("/{}", "\"".repeat(1_023))),

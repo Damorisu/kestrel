@@ -241,6 +241,14 @@ fn order(mut rest: &[OsString]) -> Option<(Order, &[OsString])> {
 
 fn task(word: &str, rest: &[OsString]) -> Option<Task> {
     Some(match word {
+        "schedules" => Task::Schedules(folder(rest)?),
+        "schedule" => {
+            let [action, id] = rest else { return None };
+            if action != "pause" {
+                return None;
+            }
+            Task::Pause(ending(id)?)
+        }
         "projects" if rest.is_empty() => Task::Projects,
         "add" => Task::Add(rest.first().and(folder(rest))?),
         "remove" => Task::Remove(rest.first().and(folder(rest))?),
@@ -587,6 +595,12 @@ mod tests {
         let old = |name: &str| Source::Branch(name.to_owned());
         for (list, task) in [
             (&["projects"][..], Task::Projects),
+            (&["schedules"][..], Task::Schedules(here())),
+            (&["schedules", "a b"][..], Task::Schedules(there())),
+            (
+                &["schedule", "pause", "abcd"][..],
+                Task::Pause("ABCD".into()),
+            ),
             (&["add", "."][..], Task::Add(here())),
             (&["add", "--demo"][..], Task::Add("--demo".into())),
             (&["remove", "a b"][..], Task::Remove(there())),
@@ -642,6 +656,10 @@ mod tests {
         }
         for bad in [
             &["projects", "."][..],
+            &["schedule", "pause", "abc"][..],
+            &["schedule", "delete", "abcd"][..],
+            &["schedule", "resume", "abcd"][..],
+            &["schedules", "a", "b"][..],
             &["add"][..],
             &["add", ""][..],
             &["add", "a", "b"][..],

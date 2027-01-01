@@ -21,6 +21,7 @@ usage: kestrel <command>\n\
 \x20        run [--profile <name>] [--tool claude|agy|codex] [--model <name>] [--ask | --read-only]\n\
 \x20            [--cap <tokens> | --no-cap] <text> [folder]\n\
 \x20        profiles\n\
+\x20        schedules [folder] | schedule pause <number>\n\
 \x20        agents [folder] | send <agent> <text> | halt <agent> | wait <agent>\n\
 \x20        logs <agent> [--follow] | inspect <agent> | archive <agent> | restore <agent>\n\
 \x20        describe <agent> <title [#label]...>\n\

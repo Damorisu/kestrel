@@ -7,6 +7,7 @@ mod journal;
 mod organized;
 mod profiles;
 mod providers;
+mod schedules;
 mod secret;
 mod spaces;
 mod terminals;

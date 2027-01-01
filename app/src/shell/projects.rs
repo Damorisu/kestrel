@@ -29,11 +29,13 @@ pub(super) struct Projects {
     pub(super) agents: Vec<Agent>,
     pub(super) checkups: Vec<Checkup>,
     pub(super) profiles: Vec<Profile>,
+    pub(super) schedules: Vec<kestrel_proto::Schedule>,
     journal: Option<String>,
     serial: u64,
     asked: Option<(String, u64)>,
     organized: Option<Vec<Organized>>,
     pub(super) picked: Option<Setup>,
+    pub(super) manner_chosen: bool,
     seen: Vec<Key>,
     chosen: Option<Key>,
     looked: Option<Instant>,
@@ -124,7 +126,21 @@ impl Projects {
             let own = |terminal: &&Terminal| terminal.space == space.id && !terminal.closed;
             let live = self.terminals.iter().filter(own);
             let live = live.filter_map(|one| Some(terminals::row(one, self.id(one.id)?, depth)));
-            crew.chain(live).collect::<Vec<_>>()
+            let schedules = self.schedules.iter().filter_map(|s| {
+                if !matches!(s.target,kestrel_proto::Target::Space{space:id,..} if id==space.id) {
+                    return None;
+                }
+                Some(Row {
+                    depth,
+                    ..row(
+                        self.id(s.id)?.0,
+                        &format!("일정 {}", s.name),
+                        &super::schedules::detail(s),
+                        true,
+                    )
+                })
+            });
+            crew.chain(live).chain(schedules).collect::<Vec<_>>()
         };
         let mut rows = Vec::new();
         if let Some(first) = project.spaces.first() {
@@ -347,7 +363,9 @@ impl Projects {
             profiles,
             journal,
             organized,
+            schedules,
         } = overview;
+        self.schedules = schedules;
         self.journal = journal;
         self.serial = organized;
         let inside = |project: &Project| {
@@ -356,7 +374,10 @@ impl Projects {
         };
         let keys = projects.iter().flat_map(inside);
         let keys = keys.chain(terminals.iter().map(|terminal| terminal.id));
-        for key in keys.chain(agents.iter().map(|agent| agent.id)) {
+        for key in keys
+            .chain(self.schedules.iter().map(|s| s.id))
+            .chain(agents.iter().map(|agent| agent.id))
+        {
             if !self.seen.contains(&key) {
                 self.seen.push(key);
             }
@@ -448,6 +469,18 @@ impl Shell {
                 Happening::Overview(overview) => {
                     let old = std::mem::take(&mut self.projects.terminals);
                     let crew = std::mem::take(&mut self.projects.agents);
+                    for new in &overview.schedules {
+                        if let Some(why) = &new.last_error
+                            && self.projects.schedules.iter().any(|old| {
+                                old.id == new.id
+                                    && (old.last_error != new.last_error || old.state != new.state)
+                            })
+                        {
+                            self.notice =
+                                Some((Role::Danger, format!("{} · {}", shorten(&new.name), why)));
+                            break;
+                        }
+                    }
                     self.projects.put(overview);
                     let ran = |new: &&Terminal| {
                         let mut old = old.iter();
@@ -497,6 +530,15 @@ impl Shell {
                 | Call::Settle { .. }),
                 result,
             ) => return self.agent_answered(&call, result),
+            (
+                call @ (Call::ScheduleAdd { .. }
+                | Call::ScheduleSet { .. }
+                | Call::ScheduleDelete { .. }),
+                result,
+            ) => {
+                self.schedule_answered(&call, result.err());
+                return Ok(());
+            }
             (call @ (Call::Keep { .. } | Call::Forget { .. }), result) => {
                 self.profile_answered(&call, result.map(drop));
                 return Ok(());
