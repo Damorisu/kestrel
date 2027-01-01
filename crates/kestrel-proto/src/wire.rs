@@ -8,7 +8,7 @@ use kestrel_json::{
 pub const MAX_REQUEST: usize = 64 << 10;
 pub const MAX_TOOL_REQUEST: usize = 640 << 10;
 pub const MAX_LONG_REQUEST: usize = 384 << 10;
-pub const MAX_REPLY: usize = 16 << 20;
+pub const MAX_REPLY: usize = 18 << 20;
 const MAX_DEPTH: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

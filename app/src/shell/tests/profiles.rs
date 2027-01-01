@@ -467,3 +467,87 @@ fn another_vault_stays_with_a_profile_and_an_idle_agent() {
         );
     }
 }
+
+#[test]
+fn schedules_need_a_real_press_and_default_to_capped_reads() {
+    for pressed in [false, true] {
+        let mut tied = start(&project("매", None), &[]);
+        command(&mut tied.shell, crate::shell::commands::SCHEDULE);
+        write(&mut tied, "0 9 * * *", false);
+        write(&mut tied, "확인", false);
+        write(&mut tied, "5", false);
+        enter(&mut tied, false);
+        enter(&mut tied, pressed);
+        if !pressed {
+            is_refused(&tied);
+            continue;
+        }
+        let calls = tied.asks();
+        let [
+            Call::ScheduleAdd {
+                target: kestrel_proto::Target::Space { setup, .. },
+                max_runs: Some(5),
+                ..
+            },
+        ] = calls.as_slice()
+        else {
+            panic!("{calls:?}")
+        };
+        assert_eq!((setup.manner, setup.cap), (Manner::Reads, Some(5000000)));
+    }
+}
+
+#[test]
+fn only_a_press_can_resume_or_delete_a_schedule() {
+    use kestrel_proto::{Cadence, Schedule, ScheduleState, Target};
+    let hawk = project("매", None);
+    let mut tied = Tied::new(from_ref(&hawk));
+    let id = kestrel_base::id::Id::new().unwrap();
+    let mut setup = Setup::usual(Provider::Claude);
+    setup.cap = Some(5000000);
+    let item = Schedule {
+        id,
+        name: "아침 점검".into(),
+        target: Target::Space {
+            space: hawk.spaces[0].id,
+            setup,
+        },
+        cadence: Cadence::Cron("0 9 * * *".into()),
+        state: ScheduleState::Paused,
+        created: 1,
+        text: "읽어".into(),
+        runs: 0,
+        failures: 0,
+        max_runs: None,
+        expires_at: None,
+        next_at: None,
+        last_at: None,
+        last_agent: None,
+        last_error: None,
+    };
+    tied.happen([Happening::Overview(Overview {
+        projects: vec![hawk],
+        schedules: vec![item],
+        ..Overview::default()
+    })]);
+    assert!(tied.sees(Area::Tree).contains("일정 아침 점검"));
+    for pressed in [false, true] {
+        for delete in [false, true] {
+            command(&mut tied.shell, crate::shell::commands::SCHEDULES);
+            enter(&mut tied, false);
+            let call = if delete {
+                write(&mut tied, "지우기", false);
+                write(&mut tied, "지우기", pressed);
+                Call::ScheduleDelete { id }
+            } else {
+                enter(&mut tied, pressed);
+                Call::ScheduleSet { id, active: true }
+            };
+            if pressed {
+                assert_eq!(tied.asks(), [call]);
+            } else {
+                is_refused(&tied);
+            }
+        }
+    }
+}

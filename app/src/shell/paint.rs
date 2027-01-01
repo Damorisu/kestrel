@@ -242,11 +242,22 @@ impl Shell {
             .iter()
             .filter(|one| one.condition.is_busy());
         let (busy, asks) = (busy.count(), self.projects.asks().len());
-        if busy + asks == 0 {
+        let count = self
+            .projects
+            .schedules
+            .iter()
+            .filter(|s| s.state == kestrel_proto::ScheduleState::Active)
+            .count();
+        if busy + asks + count == 0 {
             return Ok(());
         }
         let font = Font::new(Face::System, FONT_PT)?;
-        let told = format!("에이전트 {busy} · 허용 대기 {asks}");
+        let schedules = if count == 0 {
+            String::new()
+        } else {
+            format!(" · 일정 {count}")
+        };
+        let told = format!("에이전트 {busy}{schedules} · 허용 대기 {asks}");
         let area = inset(area, GAP)?;
         let (role, mark) = if asks > 0 {
             (Role::Warning, DOT + GAP)

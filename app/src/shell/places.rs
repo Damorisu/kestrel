@@ -1,6 +1,7 @@
 use super::choice::{Choice, cap_at, manner_at};
 use super::notes::{Outcome, reason};
 use super::profiles::Draft;
+use super::schedules::Prompt;
 use super::{Palette, Shell, regions::Area, spaces, terminals};
 use crate::note::{Notes, is_entry, shorten};
 use kestrel_base::id::Id as Key;
@@ -34,6 +35,7 @@ pub(super) enum Purpose {
     Manner(Option<Key>),
     Scope(Option<Key>, Vec<Option<kestrel_proto::Notes>>),
     Cap(Option<Key>),
+    Schedule(Prompt),
     Draft(Draft),
     Forget(Vec<String>),
     Cite,
@@ -55,10 +57,11 @@ pub(super) enum Place {
     Titled(Key, String),
     Doomed(Id),
     Erased(Key),
-    Chosen(Setup),
+    Chosen(Setup, bool),
     Adapted(Option<Key>, Manner),
     Scoped(Option<Key>, Option<kestrel_proto::Notes>),
     Capped(Option<Key>, Option<u64>),
+    Scheduled(Prompt, Id, String),
     Drafted(Draft, String),
     Forgotten(String),
     Cited(Id),
@@ -121,7 +124,8 @@ impl Palette {
             Purpose::Choice(choices) => {
                 let mut choices = choices.into_iter().zip(FIRST..);
                 let choice = choices.find(|(_, id)| Id(*id) == chosen)?.0;
-                choice.setup.map(Place::Chosen)
+                let profile = matches!(choice.source, super::choice::Source::Profile(_));
+                choice.setup.map(|setup| Place::Chosen(setup, profile))
             }
             Purpose::Scope(agent, choices) => choices
                 .into_iter()
@@ -130,6 +134,7 @@ impl Palette {
                 .map(|(notes, _)| Place::Scoped(agent, notes)),
             Purpose::Manner(agent) => manner_at(chosen).map(|manner| Place::Adapted(agent, manner)),
             Purpose::Cap(agent) => cap_at(chosen).map(|cap| Place::Capped(agent, cap)),
+            Purpose::Schedule(prompt) => Some(Place::Scheduled(prompt, chosen, written)),
             Purpose::Draft(draft) => Some(Place::Drafted(draft, written)),
             Purpose::Forget(names) => {
                 let mut names = names.into_iter().zip(FIRST..);
@@ -212,6 +217,7 @@ impl Shell {
             Purpose::Clone(ref folder) => {
                 rows = vec![spaces::typed_repository(&palette.written(), folder)];
             }
+            Purpose::Schedule(ref prompt) => prompt.search(&palette.written(), &mut rows),
             Purpose::Draft(ref draft) => rows = vec![self.drafted(draft, &palette.written())],
             Purpose::Open
             | Purpose::Restore(_)
@@ -369,10 +375,13 @@ impl Shell {
                 self.erase(id);
                 return Ok(());
             }
-            Place::Chosen(choice) => return self.settle_on(choice, measure),
+            Place::Chosen(choice, profile) => return self.settle_on(choice, profile, measure),
             Place::Scoped(agent, notes) => return self.set_scope(agent, notes, measure),
             Place::Adapted(agent, manner) => return self.set_manner(agent, manner, measure),
             Place::Capped(agent, cap) => return self.set_cap(agent, cap, measure),
+            Place::Scheduled(prompt, id, written) => {
+                return self.schedule_step(prompt, id, &written, measure);
+            }
             Place::Drafted(draft, written) => return self.go_on(draft, &written, measure),
             Place::Forgotten(name) => {
                 self.forget(name);

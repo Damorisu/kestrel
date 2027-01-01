@@ -633,6 +633,21 @@ impl Shell {
                 ]
             }
         };
+        for s in &self.projects.schedules {
+            match s.target {
+                kestrel_proto::Target::Agent { agent: id } if id == agent.id => {
+                    relations.push(format!(
+                        "하트비트 {} · {}",
+                        s.cadence.label(),
+                        super::schedules::detail(s)
+                    ))
+                }
+                kestrel_proto::Target::Space { .. } if s.last_agent == Some(agent.id) => {
+                    relations.push(format!("일정 {}", s.name))
+                }
+                _ => {}
+            }
+        }
         relations.extend(setup.notes.as_ref().map(super::choice::scope_name));
         let note = agent.note.as_ref().map(|note| shorten(&note.path));
         relations.extend(note.map(|note| format!("세션 노트 {note}")));

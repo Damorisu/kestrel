@@ -12,6 +12,7 @@ mod log;
 mod organized;
 mod profiles;
 mod role;
+mod schedules;
 mod secret;
 mod session;
 pub(crate) use secret::is_secret;
@@ -126,6 +127,7 @@ enum Event {
 struct Daemon {
     store: Store,
     profiles: Profiles,
+    schedules: schedules::Schedules,
     terminals: Terminals,
     agents: Agents,
     occupied: Occupied,
@@ -248,6 +250,7 @@ fn serve(
     let agents = Agents::open(home, folders, git.clone(), tell.clone(), is_known);
     let mut daemon = Daemon {
         store,
+        schedules: schedules::Schedules::open(folder("state")?, now()),
         profiles: Profiles::open(home, root),
         terminals: Terminals::open(own),
         agents,
@@ -265,6 +268,7 @@ fn serve(
         shown: Overview::default(),
     };
     daemon.log.note(format_args!("started"));
+    daemon.publish();
     daemon.serve(events);
     daemon.close(events);
     let _ = run.remove_file(Path::new(SOCKET));
@@ -275,7 +279,12 @@ fn serve(
 impl Daemon {
     fn serve(&mut self, events: &Receiver<Event>) {
         loop {
-            let busy = self.terminals.is_opening()
+            #[cfg(test)]
+            let automatic = CLOCK.get().is_none();
+            #[cfg(not(test))]
+            let automatic = true;
+            let busy = self.schedules.active() > 0
+                || self.terminals.is_opening()
                 || self.working > 0
                 || self.agents.is_live()
                 || self.agents.is_noting();
@@ -286,6 +295,11 @@ impl Daemon {
                 false if self.terminals.is_live() || self.agents.is_live() => PACE,
                 false if self.is_stale() => PACE,
                 false => Duration::MAX,
+            };
+            let rest = if automatic {
+                rest.min(self.schedules.rest(now()))
+            } else {
+                rest
             };
             match events.recv_timeout(rest) {
                 Ok(event) => {
@@ -302,10 +316,10 @@ impl Daemon {
             for (from, key, reply) in std::mem::take(&mut self.agents.tools.finished) {
                 self.send(from, answer(Some(key), &Ok(reply)).into());
             }
-            #[cfg(test)]
-            let automatic = CLOCK.get().is_none();
-            #[cfg(not(test))]
-            let automatic = true;
+            if automatic && self.schedules.rest(now()).is_zero() {
+                self.tick_schedules(now());
+                self.publish();
+            }
             if automatic && self.looked.elapsed() >= PACE {
                 self.terminals.look(now());
                 self.agents.look(now());
@@ -327,6 +341,7 @@ impl Daemon {
             Event::Clock(at) => {
                 CLOCK.set(at);
                 self.agents.look(now());
+                self.tick_schedules(now());
                 self.publish();
             }
             Event::Joined(id, key, mut member) => {
@@ -534,12 +549,17 @@ impl Daemon {
             || !self.terminals.all().eq(&self.shown.terminals)
             || !self.agents.all().eq(&self.shown.agents)
             || self.agents.checkups() != self.shown.checkups
+            || self.schedules.all != self.shown.schedules
             || self.profiles.all() != self.shown.profiles
             || self.agents.journal_vault() != self.shown.journal.as_ref()
             || self.agents.organized().serial != self.shown.organized
     }
 
     fn publish(&mut self) {
+        self.clean_schedules();
+        if !self.schedules.save() {
+            self.log.note(format_args!("schedules are not saved"));
+        }
         if !self.terminals.save() {
             self.log.note(format_args!("terminals are not saved"));
         }
@@ -555,6 +575,7 @@ impl Daemon {
                 terminals: self.terminals.all().cloned().collect(),
                 agents: self.agents.all().cloned().collect(),
                 checkups: self.agents.checkups().to_vec(),
+                schedules: self.schedules.all.clone(),
                 profiles: self.profiles.all().to_vec(),
                 journal: self.agents.journal_vault().cloned(),
                 organized: self.agents.organized().serial,
@@ -629,6 +650,7 @@ impl Daemon {
                     pid: std::process::id().cast_signed(),
                     started: self.started,
                     windows: modes.filter(|mode| *mode == Mode::Window).count() as u64,
+                    schedules: self.schedules.active(),
                     projects: self.store.projects().len() as u64,
                 })
             }
@@ -808,6 +830,9 @@ impl Daemon {
                     .settle(id, ask, allowed, Judged::Person, "", now)?;
                 Reply::Done
             }
+            call @ (Call::ScheduleAdd { .. }
+            | Call::ScheduleSet { .. }
+            | Call::ScheduleDelete { .. }) => self.change_schedule(call, now())?,
             Call::Keep { profile } => {
                 self.profiles.keep(profile)?;
                 Reply::Done

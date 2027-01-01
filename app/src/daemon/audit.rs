@@ -128,6 +128,23 @@ impl Refusals {
     }
 }
 
+pub(super) fn record_schedule(
+    dir: &Dir,
+    s: &kestrel_proto::Schedule,
+    act: &str,
+    at: u64,
+) -> Option<()> {
+    let mut line = begin(act, at);
+    line.insert("schedule".into(), text(&s.id.to_string()));
+    line.insert("state".into(), text(s.state.name()));
+    line.insert("runs".into(), number(s.runs.into()));
+    if let Some(error) = &s.last_error {
+        line.insert("why".into(), text(error));
+    }
+    let line = to_string(&Value::Object(line)).ok()?;
+    append(dir, FILES, format!("{line}\n").as_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

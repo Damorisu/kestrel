@@ -4,7 +4,7 @@
 
 ## 틀
 
-- 한 줄이 메시지 하나다. 요청은 64 KiB(`MAX_REQUEST`), `tool.call`은 정리한 글 256 KiB가 이스케이프되어도 들어가게 640 KiB(`MAX_TOOL_REQUEST`), 노트를 붙인 `agent.run`과 `agent.say`는 384 KiB(`MAX_LONG_REQUEST`), 데몬이 보내는 줄은 16 MiB(`MAX_REPLY`)까지이고 깊이는 16이다. 넘거나 틀린 줄을 보낸 연결은 끊는다.
+- 한 줄이 메시지 하나다. 요청은 64 KiB(`MAX_REQUEST`), `tool.call`은 정리한 글 256 KiB가 이스케이프되어도 들어가게 640 KiB(`MAX_TOOL_REQUEST`), 노트를 붙인 `agent.run`과 `agent.say`는 384 KiB(`MAX_LONG_REQUEST`), 데몬이 보내는 줄은 18 MiB(`MAX_REPLY`)까지이고 깊이는 16이다. 넘거나 틀린 줄을 보낸 연결은 끊는다.
 - 첫 메시지는 `hello`다. 판 번호는 주고받지 않는다. 데몬이 같은 판의 프로그램인지를 코드 해시로 확인하기 때문이다(`daemon.md` 역할 판정).
 - 데몬이 먼저 보내는 것은 알림뿐이다. `overview`는 목록이 바뀔 때마다 전체를 보내고, `moments`는 따라가는 에이전트의 새 기록을 보내고, `stopping`은 데몬이 스스로 끝나기 직전에 한 번 보낸다.
 
@@ -17,9 +17,9 @@
 | 요청 | 이름 | 인자 | 결과 | 허용 |
 |---|---|---|---|---|
 | `Hello` | `hello` | mode | `Welcome(Role)`, `Tools`이면 `{ adds }` | 모두 |
-| `Status` | `status` | – | `Status { pid, started, windows, projects }` | 모두 |
+| `Status` | `status` | – | `Status { pid, started, windows, projects, schedules }` | 모두 |
 | `Stop` | `stop` | – | 없음 | App·Client |
-| `Watch` | `watch` | – | `Overview { projects, terminals, agents, checkups, profiles }`, 그 뒤로 알림 | App·Client |
+| `Watch` | `watch` | – | `Overview { projects, terminals, agents, checkups, profiles, schedules }`, 그 뒤로 알림 | App·Client |
 | `Look` | `look` | – | 없음. 폴더와 브랜치를 다시 읽고 달라졌으면 알린다 | App·Client |
 | `Add` | `project.add` | path | `Added(Id)` | App·Client |
 | `Rename` | `project.rename` | id, name | 없음 | App·Client |
@@ -46,6 +46,9 @@
 | `Tool` | `tool.call` | name, arguments | `{ text, failed }` | **Tools 접속만** |
 | `Describe` | `agent.describe` | id, title, labels? | 없음. 없으면 라벨을 모두 뗀다 | App·Client |
 | `Erase` | `agent.delete` | id | 없음 | **App만** |
+| `ScheduleAdd` | `schedule.add` | name?, target, cadence, text, max_runs?, expires_at? | `Added(id)` | **App만** |
+| `ScheduleSet` | `schedule.set` | id, active | 없음 | 켜기는 **App만**, 멈추기는 App·Client |
+| `ScheduleDelete` | `schedule.delete` | id | 없음 | **App만** |
 | `Keep` | `profile.keep` | name, note?, `Setup`의 멤버 | 없음. 같은 이름이 있으면 바꾼다 | **App만** |
 | `Forget` | `profile.forget` | name | 없음 | **App만** |
 | `Journal` | `journal.set` | 있으면 vault(절대 경로) | 없음 | **App만** |
@@ -59,6 +62,9 @@
 - `Source`: `New(String)`·`Branch(String)`·`Pull(u32)`. 작업 공간을 무엇에서 만드는지다. PR 번호는 1부터다.
 - `clean_branch(&str) -> Option<&str>`는 앞뒤 공백을 빼고 git이 받는 브랜치 이름만 돌려준다. `-`로 시작하는 이름과 `HEAD`는 받지 않는다. `clean_repository(&str) -> Option<String>`은 `owner/repo`, `https://github.com/…`, `git@github.com:…`만 받아 `.git`으로 끝나는 주소 하나로 맞춘다. 읽을 때는 이미 맞춰진 이름과 주소만 받는다. `repository_name`은 주소의 저장소 이름이다.
 - `Checkup { provider, path, version, models, trouble, signed_out }`: 도구 하나를 살펴본 결과다. `path`는 찾은 프로그램, `version`은 확인한 판, `models`는 고를 수 있는 `Model { id, name }`, `trouble`은 쓸 수 없는 까닭, `signed_out`은 창에서 로그인할 수 있는 도구에 로그인해야 하는지다. 도구마다 하나까지다.
+- `Status.schedules`는 켜 둔 수다. `Overview.schedules`는 일정과 하트비트를 합쳐 50개까지다. 에이전트마다 하나만 켤 수 있다.
+- `Target`은 작업 공간 번호(`space`)와 `Setup`의 멤버, 또는 에이전트 번호(`agent`)다. 승인 없는 명령은 받지 않고 토큰 상한이 있어야 한다. `Cadence`는 `cron`(다섯 칸, 256바이트까지)이나 하트비트에만 쓰는 `every`(1분~30일, 밀리초)다.
+- `Schedule`에는 등록할 때의 값과 id, state(`active`·`paused`·`ended`), runs, failures, created, next_at?, last_at?, last_agent?, last_error?(8 KiB까지)를 싣는다. 이름은 100자, 지시는 24 KiB까지다. 최대 횟수는 1~10,000회, 만료는 첫 차례 이상, 등록 뒤 1,830일 이내다. 시각은 유닉스 밀리초다.
 - `Setup { provider, model, manner, cap, command, notes }`: 에이전트를 어떻게 돌리는지다. `Provider`는 `Claude`·`Agy`·`Codex`·`Plain`(승인 없는 명령, 이름은 `command`), `model`은 고른 모델의 번호(없으면 도구의 기본), `Manner`는 `Asks`(`ask`, 묻고 하기)·`Reads`(`read`, 읽기만), `cap`은 토큰 상한(1 이상, 없으면 상한 없음)이다. `command`는 `Plain`에만 있고, `Plain`에는 다른 것을 정할 수 없다. 어긋나면 `Invalid`다. `Asks`는 쓰지 않는다. `Setup::usual(provider)`은 모두 기본값이다.
 - `notes: Option<Notes>`는 없으면 쓰지 않는다. 옛 에이전트와 프로필도 그대로 읽는다. `Notes { vault, folder, adds }`는 볼트의 절대 경로, 맨 위 폴더 이름(빈 글이면 전체), 덧붙이기 여부다. 경로는 1,024바이트, 폴더 이름은 1,023바이트까지다. 둘에 제어 글자나 방향 제어 문자, 이름에 `/`나 첫 글자 `.`이 있으면 거절한다.
 - `Tools`의 인사는 무엇을 할 수 있는지(`Access`: `Reads`·`Adds`·`Saves`)를 알려 준다. `Setup::access()`는 노트 범위가 없으면 None, 방식이 읽기만이면 `Reads`다. 그 뒤에는 `tool.call`만 받는다. 인자에 신원을 받지 않는다. 인사와 부름, 설정과 프로필을 주고받아 원래 값이 나오고 잘못된 범위는 거절되는지 확인한다.

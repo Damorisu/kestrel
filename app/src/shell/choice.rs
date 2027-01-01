@@ -18,7 +18,7 @@ pub(super) enum Source {
 }
 
 pub(super) struct Choice {
-    source: Source,
+    pub(super) source: Source,
     pub(super) setup: Option<Setup>,
 }
 
@@ -261,11 +261,17 @@ impl Shell {
         self.ask(Purpose::Choice(choices), palette, measure)
     }
 
-    pub(super) fn settle_on(&mut self, choice: Setup, measure: &dyn Measure) -> Result<()> {
+    pub(super) fn settle_on(
+        &mut self,
+        choice: Setup,
+        profile: bool,
+        measure: &dyn Measure,
+    ) -> Result<()> {
         let provider = choice.provider;
         if self.projects.is_signed_out(provider) {
             self.projects.ask(Call::SignIn { provider });
         }
+        self.projects.manner_chosen |= profile;
         self.projects.picked = Some(choice);
         self.place_focus(Area::Composer, measure)
     }
@@ -360,6 +366,7 @@ impl Shell {
         match agent {
             None => {
                 let choice = self.projects.choice();
+                self.projects.manner_chosen = true;
                 self.projects.picked = Some(Setup { manner, ..choice });
             }
             Some(id) if self.is_pressed() => self.projects.ask(Call::Manner { id, manner }),

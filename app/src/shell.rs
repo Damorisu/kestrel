@@ -17,6 +17,7 @@ mod places;
 mod profiles;
 mod projects;
 mod regions;
+mod schedules;
 mod spaces;
 mod terminals;
 #[cfg(test)]
@@ -524,6 +525,9 @@ impl Shell {
             CHOOSE => self.ask_choice(measure)?,
             MANNER => self.ask_manner(measure)?,
             CAP => self.ask_cap(measure)?,
+            commands::SCHEDULE => self.start_schedule(false, measure)?,
+            commands::HEARTBEAT => self.start_schedule(true, measure)?,
+            commands::SCHEDULES => self.manage(measure)?,
             KEEP_PROFILE => self.ask_profile(measure)?,
             ADD_PLAIN => self.ask_plain(measure)?,
             FORGET_PROFILE => self.ask_forget(measure)?,
@@ -612,6 +616,14 @@ impl Shell {
                 Ok(())
             }
             Action::Activate(id) if area == Area::Tree => {
+                if let Some(s) = self
+                    .projects
+                    .schedules
+                    .iter()
+                    .find(|s| self.projects.id(s.id) == Some(id))
+                {
+                    return self.schedule_actions(s.id, measure);
+                }
                 if !self.open_note(id, measure)? && !self.open_agent(id, measure)? {
                     self.pick(id)?;
                     let _ = self.tree.toggle(id);

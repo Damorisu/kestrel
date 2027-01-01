@@ -5,7 +5,7 @@ use crate::daemon::now;
 use crate::link::{Caller, Trouble, Wire};
 use crate::{Error, daemon, terminal};
 use agents::Errand;
-use kestrel_base::id::Id;
+use kestrel_base::{id::Id, time::DateTime};
 use kestrel_proto::{
     Call, Mode, Overview, Project, Refusal, Reply, Source, Space, Stage, Status, Terminal, is_path,
 };
@@ -29,6 +29,8 @@ pub(crate) enum Command {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Task {
     Projects,
+    Schedules(OsString),
+    Pause(String),
     Terminals(OsString),
     Add(OsString),
     Remove(OsString),
@@ -69,9 +71,12 @@ fn describe(status: Status, role: &str) -> String {
         pid,
         windows,
         projects,
+        schedules,
         ..
     } = status;
-    format!("running  pid {pid}  up {up}  windows {windows}  projects {projects}  role {role}")
+    format!(
+        "running  pid {pid}  up {up}  windows {windows}  projects {projects}  schedules {schedules}  role {role}"
+    )
 }
 
 fn list(projects: &[Project]) -> String {
@@ -169,6 +174,45 @@ fn overview(wire: &mut Wire) -> Result<Overview, Error> {
     }
 }
 
+fn schedules(seen: &Overview, project: &Project) -> String {
+    use kestrel_proto::Target;
+    let blank = || "-".to_owned();
+    let time = |at: Option<u64>| {
+        let time = DateTime::local((at? / 1_000).cast_signed(), 0).ok()?;
+        Some(format!("{} {:02}:{:02}", time.date, time.hour, time.minute))
+    };
+    let rows = seen.schedules.iter().filter_map(|s| {
+        let (kind, space, target) = match s.target {
+            Target::Space { space, .. } => ("schedule", space, space),
+            Target::Agent { agent } => (
+                "heartbeat",
+                seen.agents.iter().find(|a| a.id == agent)?.space,
+                agent,
+            ),
+        };
+        project.spaces.iter().find(|p| p.id == space)?;
+        Some(
+            [
+                agents::short(s.id),
+                kind.into(),
+                s.state.name().into(),
+                s.cadence.label(),
+                time(s.next_at).unwrap_or_else(blank),
+                format!(
+                    "{}/{}",
+                    s.runs,
+                    s.max_runs.map_or_else(blank, |n| n.to_string())
+                ),
+                time(s.expires_at).unwrap_or_else(blank),
+                agents::short(target),
+                s.name.clone(),
+            ]
+            .join("\t"),
+        )
+    });
+    rows.collect::<Vec<_>>().join("\n")
+}
+
 fn describe_new(seen: &Overview, id: Id) -> String {
     let mut terminals = seen.terminals.iter();
     if let Some(terminal) = terminals.find(|terminal| terminal.id == id) {
@@ -186,6 +230,18 @@ pub(crate) fn perform(wire: &mut Wire, task: Task) -> Result<String, Error> {
     let at = |folder: &OsStr| place(&seen, folder, false);
     let adds = matches!(task, Task::Add(_));
     let call = match task {
+        Task::Schedules(folder) => return Ok(schedules(&seen, at(&folder)?.0)),
+        Task::Pause(ending) => {
+            let mut found = seen
+                .schedules
+                .iter()
+                .filter(|s| s.id.to_string().ends_with(&ending));
+            let id = found.next().ok_or(Error::Refused(Refusal::Missing))?.id;
+            if found.next().is_some() {
+                return Err(Error::Usage("more than one schedule ends like that"));
+            }
+            Call::ScheduleSet { id, active: false }
+        }
         Task::Projects => return Ok(list(&seen.projects)),
         Task::Terminals(folder) => return Ok(describe_terminals(&seen, at(&folder)?.0)),
         Task::Add(folder) => Call::Add {

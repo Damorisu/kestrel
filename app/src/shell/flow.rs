@@ -488,6 +488,7 @@ pub(super) fn sidebar_rows() -> Vec<Row> {
         part(STUDY, 3),
         part(TESTS, 2),
         part(SERVER, 2),
+        (900, 2, "일정 아침 점검 · 다음 09:00", false),
     ];
     let row = |(id, depth, title, enabled): (u64, usize, &str, bool)| Row {
         id: Id(id),

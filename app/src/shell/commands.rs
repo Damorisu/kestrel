@@ -50,6 +50,10 @@ pub(super) const NEAR_NOTES: u16 = 46;
 pub(super) const SHOW_ORGANIZED: u16 = 47;
 pub(super) const CONFIRM: u16 = 48;
 
+pub(super) const SCHEDULE: u16 = 73;
+pub(super) const HEARTBEAT: u16 = 74;
+pub(super) const SCHEDULES: u16 = 75;
+
 const OWN_IDS: u16 = 1000;
 
 const APP: &str = "Kestrel";
@@ -91,7 +95,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 59] = [
+const BINDINGS: [Binding; 62] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -144,6 +148,9 @@ const BINDINGS: [Binding; 59] = [
     keyless(ERASE, AGENT, "보관한 에이전트 지우기…"),
     keyless(SESSION_NOTE, AGENT, "세션 노트 열기"),
     keyless(JOURNAL, AGENT, "세션 노트 남기기…"),
+    keyless(SCHEDULE, AGENT, "일정 만들기…"),
+    keyless(HEARTBEAT, AGENT, "하트비트 켜기…"),
+    keyless(SCHEDULES, AGENT, "일정과 하트비트…"),
     keyless(KEEP_PROFILE, AGENT, "프로필로 저장…"),
     keyless(ADD_PLAIN, AGENT, "승인 없는 명령 추가…"),
     keyless(FORGET_PROFILE, AGENT, "프로필 지우기…"),
@@ -206,6 +213,9 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             CITE => usable.vault && (usable.talk || usable.note && usable.space),
             CHOOSE => usable.fresh,
             CAP | MANNER => usable.asks,
+            SCHEDULE => usable.space,
+            HEARTBEAT => usable.agent,
+            SCHEDULES => usable.link,
             KEEP_PROFILE => usable.fresh || usable.agent,
             FORGET_PROFILE => usable.profiles,
             HALT => usable.busy,

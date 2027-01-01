@@ -37,7 +37,7 @@ pub(crate) enum Errand {
     Wait(String),
 }
 
-fn short(id: Id) -> String {
+pub(super) fn short(id: Id) -> String {
     let mut whole = id.to_string();
     whole.split_off(whole.len() - SHORT)
 }
