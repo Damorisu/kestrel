@@ -98,7 +98,8 @@ fn safe(s: &Schedule) -> bool {
         && mask_text(&s.name) == s.name
         && match &s.target {
             Target::Space { setup, .. } => {
-                is_sound(setup) && !setup.is_plain() && setup.cap.is_some()
+                let plain = setup.is_plain() || setup.organizing.is_some();
+                is_sound(setup) && !plain && setup.cap.is_some()
             }
             Target::Agent { .. } => true,
         }

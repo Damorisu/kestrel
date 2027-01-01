@@ -150,6 +150,9 @@ fn paths(provider: Provider, what: &str) -> Vec<&str> {
 }
 
 pub(super) fn barred(setup: &Setup, ask: &Ask, folder: &str, home: &Path) -> Option<&'static str> {
+    if setup.organizing.is_some() {
+        return Some("정리 에이전트는 저장만 할 수 있어 묻지 않고 거부했습니다");
+    }
     let changes = matches!(ask.deed, Deed::Run | Deed::Write | Deed::Other);
     if changes && setup.manner == Manner::Reads {
         return Some("읽기만 하는 방식이라 묻지 않고 거부했습니다");

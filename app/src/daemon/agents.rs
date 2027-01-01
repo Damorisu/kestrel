@@ -8,11 +8,12 @@ use super::git::Git;
 use super::guard::{barred, guard, located};
 use super::journal::{Entry, Job, Journal};
 use super::now;
-use super::organized::{Origin, Registry, keep};
+use super::organized::{Origin, Registry, brief as brief_of, keep};
 use super::secret::judge;
 use super::session;
 use super::store::{Store, append, load, save};
 use crate::reason::reason;
+use crate::state::ROOT;
 use kestrel_agent::{
     Adapter, Answer, Heard, Look, MAX_CALLS, Opening, Verdict, adapter, arguments, bounded, errand,
     forgetting, is_session, signing_in, watch,
@@ -22,7 +23,8 @@ use kestrel_guard::{mask_command, mask_next, mask_text};
 use kestrel_json::{Limits, Number, Value, parse_with, to_string};
 use kestrel_proto::{
     Access, Act, Agent, Ask, Checkup, Condition, Deed, End, Excerpt, Judge, MAX_AGENTS, MAX_ASKED,
-    MAX_ASKS, MAX_MOMENTS, Moment, Noted, Past, Provider, Refusal, Setup, Timeline, join_title,
+    MAX_ASKS, MAX_EXCERPT, MAX_MOMENTS, Moment, Noted, Past, Provider, Refusal, Setup, Timeline,
+    join_title,
 };
 use kestrel_sys::{
     fs::Dir,
@@ -32,12 +34,15 @@ use kestrel_sys::{
 use kestrel_vault::stem;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::ffi::OsString;
+use std::fs::{DirBuilder, read_dir};
 use std::io::{Read, Seek, SeekFrom};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::SyncSender;
 use std::thread;
 
 pub(super) const FOLDER: &str = "agents";
+const DESK: &str = "desk";
 const FILE: &str = "agent.json";
 const EVENTS: [&str; 2] = ["events.jsonl", "events.old.jsonl"];
 const MAX_LIVE: usize = 8;
@@ -65,6 +70,7 @@ struct Kept {
     unnoted: bool,
     ended: bool,
     noting: bool,
+    sources: Vec<String>,
 }
 
 #[derive(Default)]
@@ -329,6 +335,7 @@ impl Kept {
             unnoted: false,
             ended: false,
             noting: false,
+            sources: Vec::new(),
         }
     }
 
@@ -344,6 +351,9 @@ impl Kept {
             _ => 0,
         };
         let is_on = |key: &str| saved.get(key).and_then(Value::as_bool) == Some(true);
+        let sources = saved.get("sources").and_then(Value::as_array);
+        let sources = sources.into_iter().flatten();
+        let sources = sources.filter_map(|one| one.as_str().map(str::to_owned));
         let mut kept = Self {
             named: is_on("named"),
             session: session.map(str::to_owned),
@@ -351,6 +361,7 @@ impl Kept {
             changed: false,
             noted,
             unnoted: is_on("unnoted"),
+            sources: sources.collect(),
             ..Self::new(shown)
         };
         if kept.is_busy() {
@@ -365,12 +376,14 @@ impl Kept {
             ..self.shown.clone()
         };
         let session = self.session.clone().map_or(Value::Null, Value::String);
+        let sources = self.sources.iter().cloned().map(Value::String);
         let members = [
             ("agent", agent.encode()),
             ("session", session),
             ("named", Value::Bool(self.named)),
             ("noted", Value::Number(Number::from_u64(self.noted))),
             ("unnoted", Value::Bool(self.unnoted)),
+            ("sources", Value::Array(sources.collect())),
         ];
         let dir = dir.open_dir(Path::new(&self.shown.id.to_string())).ok()?;
         save(&dir, FILE, members)
@@ -701,16 +714,20 @@ impl Agents {
         let vault = agent.setup.notes.as_ref().map(|notes| notes.vault.clone());
         let vault = vault.ok_or(Refusal::Denied)?;
         let session = agent.note.as_ref().filter(|note| note.vault == vault);
-        let sources: Vec<String> = session
-            .map(|note| stem(&note.path).to_owned())
-            .into_iter()
-            .collect();
+        let session = session.map(|note| stem(&note.path).to_owned());
+        let kept = self.kept.iter().find(|kept| kept.shown.id == agent.id);
+        let organizing = agent.setup.organizing.as_ref();
+        let sources = match organizing.and(kept) {
+            Some(kept) => kept.sources.clone(),
+            None => session.into_iter().collect(),
+        };
         Ok(Origin {
             agent: agent.id,
             fields: session::origin(agent, project, space),
             previous: self.organized.previous(&vault, form, &sources),
             vault,
             sources,
+            forms: organizing.map_or_else(Vec::new, |one| one.forms.clone()),
             at: now(),
         })
     }
@@ -794,7 +811,10 @@ impl Agents {
     pub(super) fn run(&mut self, order: Order, folder: &str, now: u64) -> Result<Id, Refusal> {
         self.program(&order.setup, folder)?;
         let title = title(&order.text);
-        let words = Words::new(order.text, &order.attached)?;
+        let mut words = Words::new(order.text, &order.attached)?;
+        if let Some(organizing) = &order.setup.organizing {
+            words.sent = format!("{}\n{}", brief_of(&organizing.forms), words.sent);
+        }
         let full = self.kept.len() >= MAX_AGENTS;
         let old = full.then(|| {
             let old = self.kept.iter().filter(|kept| kept.shown.archived);
@@ -832,6 +852,59 @@ impl Agents {
         }
         self.kept.retain(|kept| Some(kept.shown.id) != old);
         self.note(id, Act::Told(words.told), now);
+        Ok(id)
+    }
+
+    pub(super) fn desk(&self) -> Result<String, Refusal> {
+        let desk = self.home.join(ROOT).join(DESK);
+        let made = DirBuilder::new().mode(0o700).create(&desk);
+        let there = made.is_ok() || desk.is_dir();
+        let mut inside = read_dir(&desk).map_err(|_| Refusal::Unsaved)?;
+        let empty = there && inside.next().is_none();
+        let desk = desk.to_str().filter(|_| empty);
+        desk.map(str::to_owned).ok_or(Refusal::Unsaved)
+    }
+
+    fn talked(
+        &mut self,
+        id: Id,
+        vault: &str,
+        folder: &str,
+    ) -> Result<(Excerpt, Option<String>), Refusal> {
+        let agent = self.agent(id)?.clone();
+        let timeline = self.follow(id)?;
+        let mut text = String::new();
+        for section in session::sections(&timeline.moments, &agent, folder)
+            .iter()
+            .rev()
+        {
+            let section = section.trim_start();
+            if text.len() + section.len() > MAX_EXCERPT {
+                break;
+            }
+            text = format!("{section}\n{text}");
+        }
+        let note = agent.note.as_ref().filter(|note| note.vault == vault);
+        let source = note.map(|note| stem(&note.path).to_owned());
+        let name = source.as_ref().unwrap_or(&agent.title);
+        let excerpt = Excerpt::new(name, &text);
+        let told = !excerpt.text.is_empty();
+        told.then_some((excerpt, source)).ok_or(Refusal::Missing)
+    }
+
+    fn organize(
+        &mut self,
+        order: Order,
+        attached: Vec<Excerpt>,
+        sources: Vec<String>,
+        now: u64,
+    ) -> Result<Id, Refusal> {
+        let desk = self.desk()?;
+        let id = self.run(Order { attached, ..order }, &desk, now)?;
+        if let Ok(kept) = self.kept(id) {
+            kept.sources = sources;
+            kept.changed = true;
+        }
         Ok(id)
     }
 
@@ -912,8 +985,10 @@ impl Agents {
         let dir = self.folder(id).ok_or(Refusal::Unsaved)?;
         let place = Path::new(folder);
         let instructions = match provider {
-            Provider::Claude => instruct(&self.home, place, &dir, &id.to_string()),
-            Provider::Agy | Provider::Codex | Provider::Plain => None,
+            Provider::Claude if setup.organizing.is_none() => {
+                instruct(&self.home, place, &dir, &id.to_string())
+            }
+            _ => None,
         };
         let guarding = stand_by(&self.home, &self.dir, provider);
         if guarding.is_none() && watch(provider).is_some() {
@@ -1013,7 +1088,7 @@ impl Agents {
     pub(super) fn adapt(&mut self, id: Id, change: Decision, now: u64) -> Result<(), Refusal> {
         let kept = self.kept.iter_mut().find(|kept| kept.shown.id == id);
         let kept = kept.ok_or(Refusal::Missing)?;
-        if kept.shown.setup.is_plain() {
+        if kept.shown.setup.is_plain() || kept.shown.setup.organizing.is_some() {
             return Err(Refusal::Invalid);
         }
         let mut setup = kept.shown.setup.clone();
@@ -1414,9 +1489,10 @@ impl Agents {
     }
 
     pub(super) fn hear(&mut self, id: Id, run: u64, told: Told, now: u64) {
-        let provider = self.kept(id).map(|kept| kept.shown.setup.provider);
+        let setup = self.kept(id).map(|kept| &kept.shown.setup);
+        let setup = setup.map(|setup| (setup.provider, setup.organizing.is_some()));
         let live = self.live.get_mut(&id).filter(|live| live.run == run);
-        let (Ok(provider), Some(live)) = (provider, live) else {
+        let (Ok((provider, closed)), Some(live)) = (setup, live) else {
             return;
         };
         let (folder, git) = (&live.folder, &self.git);
@@ -1430,6 +1506,7 @@ impl Agents {
                 let open = live.takes_answers();
                 let guard = |look: &Look| match open {
                     true if look.own => Verdict::Pass,
+                    true if closed => Verdict::Ask(String::new()),
                     true => judge(provider, folder, look, git),
                     false => Verdict::Ask(String::new()),
                 };
@@ -1967,7 +2044,7 @@ mod tests {
                         panic!()
                     };
                     desk.agents.completed(ticket, result, 5);
-                    desk.agents.tools.finished.pop().unwrap().2
+                    desk.agents.tools.finished.pop().unwrap().2.unwrap()
                 });
             let Reply::Tool {
                 text,
@@ -2045,7 +2122,7 @@ mod tests {
             let ticket = receive(&mut desk);
             if matches!(case, "rest" | "stop") {
                 assert!(
-                    matches!(&desk.agents.tools.finished[0].2,Reply::Tool{failed:true,text} if text=="작업이 멈췄습니다")
+                    matches!(&desk.agents.tools.finished[0].2,Ok(Reply::Tool{failed:true,text}) if text=="작업이 멈췄습니다")
                 );
             } else {
                 assert_eq!(desk.agents.agent(id).unwrap().asks.len(), 1);

@@ -1123,6 +1123,70 @@ fn a_setup_carries_a_command_only_when_it_is_a_plain_one() {
 }
 
 #[test]
+fn an_organizer_only_reads_a_whole_vault_and_names_its_sources_and_forms() {
+    let run = |notes: &str, rest: &str| {
+        let head = format!(r#""agent.run","params":{{"space":"{ID}","text":"해","provider":"#);
+        read_call(&format!(r#"{head}{rest},"notes":{notes}}}"#))
+    };
+    let vault = r#"{"vault":"/노트","folder":"","adds":false}"#;
+    let claude = |from: &str| format!(r#""claude","manner":"read","organizing":{{{from}}}"#);
+    let many = vec![r#""가.md""#; 17].join(",");
+    for (from, wanted) in [
+        (
+            r#""notes":["가/나.md","다#둘째"],"forms":["summary","mindmap"]"#,
+            Material::Notes(vec!["가/나.md".into(), "다#둘째".into()]),
+        ),
+        (
+            r#""folder":"회의/주간","forms":[]"#,
+            Material::Folder("회의/주간".into()),
+        ),
+        (r#""days":366,"forms":[]"#, Material::Days(366)),
+        (
+            &format!(r#""agent":"{OTHER}","forms":[]"#),
+            Material::Agent(id(OTHER)),
+        ),
+    ] {
+        let call = run(vault, &claude(from)).unwrap();
+        let Call::Run { setup, .. } = &call else {
+            panic!("{call:?}")
+        };
+        assert_eq!(setup.access(), Some(Access::Saves));
+        assert_eq!(setup.organizing.as_ref().unwrap().from, wanted);
+        assert!(call.allows(Role::App) && !call.allows(Role::Client));
+        let line = request(key(3), &call);
+        assert_eq!(read_request(line.as_bytes()), Some((key(3), Ok(call))));
+    }
+    let good = claude(r#""days":7,"forms":[]"#);
+    for (notes, rest) in [
+        (
+            r#"{"vault":"/노트","folder":"회의","adds":false}"#,
+            good.clone(),
+        ),
+        (r#"{"vault":"/노트","folder":"","adds":true}"#, good.clone()),
+        (vault, good.replace(r#""manner":"read","#, "")),
+        (vault, good.replace("claude", "agy")),
+        (vault, claude(r#""forms":[]"#)),
+        (vault, claude(r#""days":7"#)),
+        (vault, claude(r#""days":7,"folder":"가","forms":[]"#)),
+        (vault, claude(r#""days":0,"forms":[]"#)),
+        (vault, claude(r#""days":367,"forms":[]"#)),
+        (vault, claude(r#""notes":[],"forms":[]"#)),
+        (vault, claude(r#""notes":["../밖.md"],"forms":[]"#)),
+        (vault, claude(r#""notes":["/가.md"],"forms":[]"#)),
+        (vault, claude(r#""notes":[".숨김/가.md"],"forms":[]"#)),
+        (vault, claude(&format!(r#""notes":[{many}],"forms":[]"#))),
+        (vault, claude(r#""folder":"","forms":[]"#)),
+        (vault, claude(r#""days":7,"forms":["summary","summary"]"#)),
+        (vault, claude(r#""days":7,"forms":["Summary"]"#)),
+    ] {
+        assert_eq!(run(notes, &rest), Err(Refusal::Invalid), "{notes} {rest}");
+    }
+    let profile =
+        format!(r#""profile.keep","params":{{"name":"정리","provider":{good},"notes":{vault}}}"#);
+    assert_eq!(read_call(&profile), Err(Refusal::Invalid));
+}
+
+#[test]
 fn a_profile_has_a_name_of_its_own_and_a_short_note() {
     let whole = profiles();
     assert_eq!(decode_profiles(&encode_profiles(&whole)), Some(whole));

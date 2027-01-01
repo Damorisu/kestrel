@@ -49,6 +49,7 @@ pub(super) const SESSION_NOTE: u16 = 45;
 pub(super) const NEAR_NOTES: u16 = 46;
 pub(super) const SHOW_ORGANIZED: u16 = 47;
 pub(super) const CONFIRM: u16 = 48;
+pub(super) const ORGANIZE: u16 = 49;
 
 pub(super) const SCHEDULE: u16 = 73;
 pub(super) const HEARTBEAT: u16 = 74;
@@ -95,7 +96,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 62] = [
+const BINDINGS: [Binding; 63] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -140,6 +141,7 @@ const BINDINGS: [Binding; 62] = [
     keyless(MANNER, AGENT, "방식…"),
     keyless(CAP, AGENT, "토큰 상한…"),
     key(CITE, AGENT, "노트 붙이기…", "l"),
+    shifted(ORGANIZE, AGENT, "정리 맡기기…", "l"),
     key(SEND, AGENT, "지시 보내기", "\r"),
     key(HALT, AGENT, "멈추기", "."),
     key(SHOW_ASK, AGENT, "허용 요청 보기", "4"),
@@ -191,6 +193,7 @@ pub(super) struct Usable {
     pub(super) noted: bool,
     pub(super) near: bool,
     pub(super) confirm: bool,
+    pub(super) organize: bool,
 }
 
 pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
@@ -204,6 +207,7 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             NEW_NOTE | TODAY | SWITCH_NOTE | FIND_TAG | SEARCH_NOTES | SHOW_TASKS
             | SHOW_ORGANIZED | RESTORE => usable.vault,
             CONFIRM => usable.confirm,
+            ORGANIZE => usable.organize,
             RENAME => usable.name,
             RELOCATE | DISCARD => usable.entry,
             Binding::OPEN_PROJECT | Binding::CLONE_INTO | ADD_PLAIN => usable.link,

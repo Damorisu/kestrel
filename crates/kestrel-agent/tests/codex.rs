@@ -1992,6 +1992,27 @@ fn codex_note_server_contract() {
         hear(&mut c, GREETED);
         unfit(&mut c, &configured(&bad));
     }
+    let whole = |more: &str| {
+        let server = r#""command":"/앱","args":["mcp"],"default_tools_approval_mode":"approve","startup_timeout_sec":20.0,"tool_timeout_sec":2400.0"#;
+        let servers = format!(r#""config":{{"mcp_servers":{{"kestrel":{{{server}{more}}}}}"#);
+        configured(layer).replacen(r#""config":{"#, &servers, 1)
+    };
+    for (more, ours) in [
+        ("", true),
+        (r#","enabled":true,"environment_id":"local""#, true),
+        (r#","enabled":false"#, false),
+        (r#","environment_id":"remote""#, false),
+        (r#","env":{"A":"1"}"#, false),
+    ] {
+        let mut c = Codex::new(7, Some(&o));
+        hear(&mut c, GREETED);
+        let line = whole(more);
+        if ours {
+            hear(&mut c, &line);
+        } else {
+            unfit(&mut c, &line);
+        }
+    }
     let mut c = Codex::new(7, Some(&o));
     for status in ["ready", "failed"] {
         let notice = notice(

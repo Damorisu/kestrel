@@ -1,3 +1,4 @@
+use crate::material::is_form;
 use crate::{Read, Refusal, is_path, number, object, read_id, read_number, read_text, text};
 use kestrel_base::id::Id;
 use kestrel_json::{Object, Value};
@@ -67,8 +68,7 @@ impl Organized {
         });
         let vault = read_text(value, "vault")?;
         let form = read_text(value, "form")?;
-        let plain = |c: u8| c.is_ascii_lowercase();
-        if !is_path(vault) || !(1..=20).contains(&form.len()) || !form.bytes().all(plain) {
+        if !is_path(vault) || !is_form(form) {
             return Err(Refusal::Invalid);
         }
         Ok(Self {

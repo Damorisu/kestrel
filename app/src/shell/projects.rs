@@ -516,6 +516,19 @@ impl Shell {
     fn answered(&mut self, call: Call, result: Result<Reply, Refusal>) -> kestrel_ui::Result<()> {
         self.projects.finish(&call);
         let told = match (call, result) {
+            (Call::Run { setup, .. }, result) if setup.organizing.is_some() => {
+                let refused = match result {
+                    Ok(Reply::Added(key)) => return self.organizer_began(key),
+                    Ok(_) => return Ok(()),
+                    Err(refused) => refused,
+                };
+                self.warn(match refused {
+                    Refusal::Missing => "정리할 글이 없습니다",
+                    Refusal::Unusable => "그 볼트의 폴더를 열 수 없습니다",
+                    refused => reason(refused),
+                });
+                return Ok(());
+            }
             (
                 call @ (Call::Run { .. }
                 | Call::Say { .. }

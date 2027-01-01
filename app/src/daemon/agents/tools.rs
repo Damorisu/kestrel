@@ -1,4 +1,4 @@
-use super::{Act, Agents, Ask, Deed, Event, Id, Judge, Value, mask_text};
+use super::{Act, Agents, Ask, Deed, Event, Id, Judge, Order, Value, mask_text};
 use crate::{
     daemon::{
         audit, now,
@@ -13,7 +13,7 @@ use crate::{
 };
 use kestrel_json::rpc;
 use kestrel_mcp::{Action, check};
-use kestrel_proto::{Access, Refusal, Reply};
+use kestrel_proto::{Access, Material, Refusal, Reply};
 use kestrel_vault::Vault;
 use std::{
     collections::BTreeMap,
@@ -23,6 +23,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(in crate::daemon) type Asker = (u64, rpc::Id);
+
 pub(in crate::daemon) struct Client {
     pub(in crate::daemon) owner: (Id, u64),
     pub(in crate::daemon) pid: i32,
@@ -30,13 +32,20 @@ pub(in crate::daemon) struct Client {
     pub(in crate::daemon) key: rpc::Id,
 }
 
+enum Work {
+    Tool {
+        origin: Option<Origin>,
+        folder: String,
+        name: String,
+        args: Value,
+    },
+    Gather(Material),
+}
+
 struct Job {
-    origin: Option<Origin>,
     ticket: u64,
-    folder: String,
-    name: String,
-    args: Value,
     until: Instant,
+    work: Work,
 }
 
 struct Worker {
@@ -51,11 +60,12 @@ pub(in crate::daemon) struct Tools {
     serial: u64,
     workers: BTreeMap<String, Worker>,
     pending: BTreeMap<u64, (Client, Option<Instant>)>,
+    gathering: BTreeMap<u64, (Asker, Order)>,
     pub(super) approvals: BTreeMap<u64, (Vault, String, String)>,
-    pub(in crate::daemon) finished: Vec<(u64, rpc::Id, Reply)>,
+    pub(in crate::daemon) finished: Vec<(u64, rpc::Id, Result<Reply, Refusal>)>,
 }
 
-fn work(root: &str, jobs: Receiver<Job>, tell: SyncSender<Event>) {
+fn serve(root: &str, jobs: Receiver<Job>, tell: SyncSender<Event>) {
     let mut notes: Option<Notes> = None;
     loop {
         if let Some(notes) = &mut notes {
@@ -70,9 +80,13 @@ fn work(root: &str, jobs: Receiver<Job>, tell: SyncSender<Event>) {
             if Instant::now() >= job.until {
                 return Err(INDEXING);
             }
-            if let Some(origin) = &job.origin
-                && let Action::Save { form, title, body } =
-                    check(&job.name, &job.args, Access::Saves)?
+            if let Work::Tool {
+                origin: Some(origin),
+                name,
+                args,
+                ..
+            } = &job.work
+                && let Action::Save { form, title, body } = check(name, args, Access::Saves)?
             {
                 return write(origin, (form, title, body));
             }
@@ -87,8 +101,12 @@ fn work(root: &str, jobs: Receiver<Job>, tell: SyncSender<Event>) {
                 notes.watch(Instant::now(), true).map_err(|_| MISSING)?;
                 thread::sleep(Duration::from_millis(8));
             }
-            let action = check(&job.name, &job.args, Access::Adds)?;
-            notes.tool(&job.folder, action, job.until)
+            match &job.work {
+                Work::Gather(from) => Ok(Outcome::Gathered(notes.material(from))),
+                Work::Tool {
+                    folder, name, args, ..
+                } => notes.tool(folder, check(name, args, Access::Adds)?, job.until),
+            }
         };
         if tell.send(Event::Note(job.ticket, run())).is_err() {
             break;
@@ -105,7 +123,81 @@ fn reply(result: Result<String, &str>) -> Reply {
     }
 }
 
+impl Tools {
+    fn ticket(&mut self) -> u64 {
+        self.serial += 1;
+        u64::MAX - self.serial
+    }
+
+    fn hand(
+        &mut self,
+        tell: &SyncSender<Event>,
+        root: String,
+        ticket: u64,
+        work: Work,
+    ) -> Option<Instant> {
+        let tell = tell.clone();
+        let worker = self.workers.entry(root.clone()).or_insert_with(|| {
+            let (send, jobs) = sync_channel(32);
+            let thread = thread::Builder::new().name("notes".into());
+            let _ = thread.spawn(move || serve(&root, jobs, tell));
+            Worker { send, last: now() }
+        });
+        worker.last = now();
+        let until = Instant::now() + Duration::from_secs(15);
+        let job = Job {
+            ticket,
+            until,
+            work,
+        };
+        worker.send.try_send(job).is_ok().then_some(until)
+    }
+}
+
 impl Agents {
+    pub(in crate::daemon) fn gather(
+        &mut self,
+        asker: Asker,
+        order: Order,
+        folder: &str,
+        at: u64,
+    ) -> Result<Option<Reply>, Refusal> {
+        let organizing = order.setup.organizing.as_ref().ok_or(Refusal::Invalid)?;
+        let vault = order.setup.notes.as_ref().ok_or(Refusal::Invalid)?;
+        let vault = vault.vault.clone();
+        if !self.organized.is_open() {
+            return Err(Refusal::Unsaved);
+        }
+        if let Material::Agent(id) = organizing.from {
+            let (excerpt, source) = self.talked(id, &vault, folder)?;
+            let id = self.organize(order, vec![excerpt], source.into_iter().collect(), at)?;
+            return Ok(Some(Reply::Added(id)));
+        }
+        let (ticket, from) = (self.tools.ticket(), organizing.from.clone());
+        let handed = self
+            .tools
+            .hand(&self.tell, vault, ticket, Work::Gather(from));
+        handed.ok_or(Refusal::Full)?;
+        self.tools.gathering.insert(ticket, (asker, order));
+        Ok(None)
+    }
+
+    fn gathered(
+        &mut self,
+        order: Order,
+        outcome: Result<Outcome, &str>,
+        at: u64,
+    ) -> Result<Reply, Refusal> {
+        let Ok(Outcome::Gathered(all)) = outcome else {
+            return Err(Refusal::Unusable);
+        };
+        if all.is_empty() {
+            return Err(Refusal::Missing);
+        }
+        let sources = all.iter().map(|one| one.name.clone()).collect();
+        self.organize(order, all, sources, at).map(Reply::Added)
+    }
+
     pub(in crate::daemon) fn owner(&self, pid: i32) -> Option<((Id, u64), Access)> {
         let running = self
             .live
@@ -157,8 +249,7 @@ impl Agents {
                 return failed(why);
             }
         };
-        self.tools.serial += 1;
-        let ticket = u64::MAX - self.tools.serial;
+        let ticket = self.tools.ticket();
         let agent = self.agent(id)?;
         let scope = agent.setup.notes.clone().ok_or(Refusal::Denied)?;
         let mut origin = None;
@@ -217,29 +308,16 @@ impl Agents {
                 return Ok(Some(reply(Ok(result))));
             }
         };
-        let root = scope.vault;
-        let tell = self.tell.clone();
-        let worker = self.tools.workers.entry(root.clone()).or_insert_with(|| {
-            let (send, jobs) = sync_channel(32);
-            let _ = thread::Builder::new()
-                .name("notes".into())
-                .spawn(move || work(&root, jobs, tell));
-            Worker { send, last: now() }
-        });
-        worker.last = now();
-        let until = Instant::now() + Duration::from_secs(15);
         let what = what.to_owned();
-        let job = Job {
+        let work = Work::Tool {
             origin,
-            ticket,
             folder: scope.folder,
             name,
             args,
-            until,
         };
-        if worker.send.try_send(job).is_err() {
+        let Some(until) = self.tools.hand(&self.tell, scope.vault, ticket, work) else {
             return failed("볼트가 바쁩니다");
-        }
+        };
         self.tools.pending.insert(ticket, (client, Some(until)));
         self.note(
             id,
@@ -259,6 +337,11 @@ impl Agents {
         result: Result<Outcome, &'static str>,
         at: u64,
     ) {
+        if let Some(((from, key), order)) = self.tools.gathering.remove(&ticket) {
+            let begun = self.gathered(order, result, at);
+            self.tools.finished.push((from, key, begun));
+            return;
+        }
         let Some((client, deadline)) = self.tools.pending.get_mut(&ticket) else {
             return;
         };
@@ -293,6 +376,7 @@ impl Agents {
                 return;
             }
             Ok(Outcome::Text(text)) => Ok(text),
+            Ok(Outcome::Gathered(_)) => Err(MISSING),
             Ok(Outcome::Refused(why)) => {
                 self.finish_tool(ticket, Err(&why));
                 return;
@@ -334,7 +418,7 @@ impl Agents {
             );
             self.tools
                 .finished
-                .push((client.from, client.key, reply(result)));
+                .push((client.from, client.key, Ok(reply(result))));
         }
     }
 

@@ -11,7 +11,7 @@ fn name(vault: &str) -> String {
 }
 
 impl Shell {
-    fn open_vault_path(&self) -> Option<&str> {
+    pub(super) fn open_vault_path(&self) -> Option<&str> {
         self.vault.as_ref()?.to_str()
     }
 

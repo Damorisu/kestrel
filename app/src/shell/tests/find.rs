@@ -31,7 +31,7 @@ fn searching(folder: &Folder) -> Shell {
     shell
 }
 
-fn find(shell: &mut Shell, query: &str) -> String {
+pub(super) fn find(shell: &mut Shell, query: &str) -> String {
     send(shell, Event::Edit(Edit::SelectAll));
     typed(shell, query);
     answered(shell);

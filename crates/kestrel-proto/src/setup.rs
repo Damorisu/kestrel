@@ -1,3 +1,4 @@
+use crate::material::Organizing;
 use crate::project::{is_plain, read_name};
 use crate::terminal::read_command;
 use crate::{Read, Refusal, number, read_number, read_text, read_word, text, word};
@@ -80,6 +81,7 @@ pub struct Setup {
     pub manner: Manner,
     pub cap: Option<u64>,
     pub command: Option<String>,
+    pub organizing: Option<Organizing>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,6 +164,10 @@ impl Provider {
     pub fn name(&self) -> &'static str {
         word(&PROVIDERS, self)
     }
+
+    pub const fn organizes(self) -> bool {
+        matches!(self, Self::Claude | Self::Codex)
+    }
 }
 
 impl Manner {
@@ -179,6 +185,7 @@ impl Setup {
             manner: Manner::Asks,
             cap: None,
             command: None,
+            organizing: None,
         }
     }
 
@@ -187,6 +194,9 @@ impl Setup {
     }
 
     pub fn access(&self) -> Option<Access> {
+        if self.organizing.is_some() {
+            return Some(Access::Saves);
+        }
         let adds = self.notes.as_ref()?.adds && self.manner != Manner::Reads;
         Some(if adds { Access::Adds } else { Access::Reads })
     }
@@ -201,6 +211,13 @@ impl Setup {
         Notes::put(&self.notes, members);
         put_manner(members, self.manner);
         put_cap(members, self.cap);
+        Organizing::put(&self.organizing, members);
+    }
+
+    fn is_closed(&self) -> bool {
+        let whole = |notes: &Notes| notes.folder.is_empty() && !notes.adds;
+        let vault = self.notes.as_ref().is_some_and(whole);
+        vault && self.manner == Manner::Reads && self.provider.organizes()
     }
 
     pub(crate) fn read(value: &Value, model: &str) -> Read<Self> {
@@ -211,6 +228,7 @@ impl Setup {
             manner: read_manner(value)?,
             cap: read_cap(value)?,
             command: read_command(value)?,
+            organizing: Organizing::read(value)?,
         };
         let bare = Self {
             command: setup.command.clone(),
@@ -218,6 +236,7 @@ impl Setup {
         };
         let sound = setup.is_plain() == setup.command.is_some();
         let sound = sound && (!setup.is_plain() || setup == bare);
+        let sound = sound && (setup.organizing.is_none() || setup.is_closed());
         sound.then_some(setup).ok_or(Refusal::Invalid)
     }
 }
@@ -236,10 +255,14 @@ impl Profile {
     pub(crate) fn decode(value: &Value) -> Read<Self> {
         let note = value.get("note").map(|_| read_text(value, "note"));
         let note = clean_note(note.transpose()?.unwrap_or_default());
+        let setup = Setup::read(value, "model")?;
+        if setup.organizing.is_some() {
+            return Err(Refusal::Invalid);
+        }
         Ok(Self {
             name: read_name(value)?,
             note: note.ok_or(Refusal::Invalid)?.to_owned(),
-            setup: Setup::read(value, "model")?,
+            setup,
         })
     }
 }

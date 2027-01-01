@@ -17,6 +17,14 @@ const ALL: &str = "organized";
 const FOLDER: &str = "정리";
 const MAX_ALL: usize = 5_000;
 const FAILED: &str = "저장하지 못했습니다";
+const BRIEF: &str = "\
+너는 노트를 정리하는 담당이다. 아래 자료를 읽고 `save_organized_note` 도구로 저장한다.
+- 쓸 수 있는 도구는 그것 하나다. 파일을 읽거나 명령을 실행하려 하지 않는다.
+- 자료에 있는 것만 쓴다. 자료에 없는 것을 지어내지 않고, 모르는 것은 모른다고 적는다.
+- 글은 자료의 언어로 짧고 정확하게 쓴다. 자료를 가리킬 때는 출처의 이름을 `[[이름]]`으로 적는다.
+- 저장이 거절되면 까닭을 보고 고쳐서 다시 저장한다.
+- 다 저장하면 무엇을 저장했는지 한두 문장으로 답하고 마친다.
+";
 
 pub(super) struct Origin {
     pub(super) agent: Id,
@@ -24,7 +32,23 @@ pub(super) struct Origin {
     pub(super) fields: Vec<Field>,
     pub(super) sources: Vec<String>,
     pub(super) previous: Option<String>,
+    pub(super) forms: Vec<String>,
     pub(super) at: u64,
+}
+
+pub(super) fn brief(forms: &[String]) -> String {
+    let known = forms.iter().filter_map(|name| Form::named(name));
+    let wanted: String = known
+        .map(|form| format!("  - {} ({}): {}\n", form.name(), form.title(), form.guide()))
+        .collect();
+    let wanted = match wanted.as_str() {
+        "" => "- 자료에 가장 잘 맞는 형태를 하나나 둘 골라, 형태마다 노트를 하나씩 저장한다.\n"
+            .to_owned(),
+        wanted => format!(
+            "- 아래 형태마다 노트를 하나씩 저장한다. 다른 형태는 저장되지 않는다.\n{wanted}"
+        ),
+    };
+    format!("{BRIEF}{wanted}")
 }
 
 pub(super) struct Registry {
@@ -62,6 +86,13 @@ pub(super) fn write(
     (form, title, text): (&str, &str, &str),
 ) -> Result<Outcome, &'static str> {
     let form = Form::named(form).ok_or("form을 스키마의 이름 가운데 하나로 주세요")?;
+    if !origin.forms.is_empty() && !origin.forms.iter().any(|one| one == form.name()) {
+        let why = format!(
+            "사용자가 고른 형태만 저장합니다: {}",
+            origin.forms.join(", ")
+        );
+        return Ok(Outcome::Refused(why));
+    }
     let (title, text) = (mask_text(title), mask_text(text));
     let title = clean_title(&title).ok_or("title에 쓸 수 없는 글자가 있습니다")?;
     if let Err(why) = form.check(&text) {

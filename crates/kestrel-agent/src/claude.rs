@@ -6,7 +6,9 @@ use crate::{
     shown, unknown, unshown,
 };
 use kestrel_json::{Value, to_string, to_string_pretty};
-use kestrel_proto::{Act, Deed, End, MAX_MODELS, Manner, Model, clean_name, is_call, is_model};
+use kestrel_proto::{
+    Access, Act, Deed, End, MAX_MODELS, Manner, Model, clean_name, is_call, is_model,
+};
 use std::collections::VecDeque;
 use std::ffi::OsString;
 
@@ -269,10 +271,11 @@ fn patch(result: &Value) -> (u64, u64, String) {
     (added, removed, patch)
 }
 
-const fn tools(manner: Manner) -> &'static [&'static str] {
-    match manner {
-        Manner::Asks => &TOOLS,
-        Manner::Reads => &READING,
+fn tools(opening: Option<&Opening>) -> &'static [&'static str] {
+    match opening {
+        Some(opening) if opening.access == Access::Saves => &[],
+        Some(opening) if opening.manner == Manner::Reads => &READING,
+        _ => &TOOLS,
     }
 }
 
@@ -280,11 +283,10 @@ impl Claude {
     pub const ENVIRONMENT: [(&str, &str); 1] = [("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")];
 
     pub fn new(first_ask: u64, opening: Option<&Opening>) -> Self {
-        let manner = opening.map(|opening| opening.manner);
         let session = opening.and_then(|opening| opening.session);
         Self {
             server: crate::Server::new(opening),
-            tools: tools(manner.unwrap_or_default()),
+            tools: tools(opening),
             session: session.map(str::to_owned),
             ready: false,
             stopping: false,
@@ -300,9 +302,7 @@ impl Claude {
 
     pub fn arguments(opening: Option<&Opening>) -> Vec<OsString> {
         let mut arguments: Vec<OsString> = FIXED.iter().map(OsString::from).collect();
-        let manner = opening.map(|opening| opening.manner);
-        let tools = tools(manner.unwrap_or_default());
-        arguments.extend(["--tools".into(), tools.join(",").into()]);
+        arguments.extend(["--tools".into(), tools(opening).join(",").into()]);
         let Some(opening) = opening else {
             return arguments;
         };
@@ -398,7 +398,7 @@ impl Claude {
             deed,
             what: &what,
             place: member(asked, "cwd"),
-            own: false,
+            own: self.note_tool(tool),
         };
         let mut notice = String::new();
         if self.server.command.is_none() || !tool.starts_with("mcp__") {

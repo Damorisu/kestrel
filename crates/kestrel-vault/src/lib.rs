@@ -93,6 +93,12 @@ pub struct Stamp {
     modified: (i64, u32),
 }
 
+impl Stamp {
+    pub const fn modified(&self) -> i64 {
+        self.modified.0
+    }
+}
+
 #[derive(Debug)]
 pub struct Vault {
     dir: Dir,

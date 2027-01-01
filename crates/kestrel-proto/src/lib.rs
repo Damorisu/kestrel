@@ -1,6 +1,7 @@
 mod agent;
 mod excerpt;
 mod label;
+mod material;
 mod organized;
 mod project;
 mod schedule;
@@ -17,6 +18,7 @@ pub use agent::{
 };
 pub use excerpt::{Excerpt, MAX_ATTACHED, MAX_EXCERPT, MAX_EXCERPTS};
 pub use label::{join_title, split_title};
+pub use material::{Material, Organizing};
 pub use organized::{Organized, decode_organized, encode_organized};
 pub use project::{
     MAX_FAMILY, MAX_PROJECTS, MAX_SPACES, Project, Space, clean_name, decode_projects,

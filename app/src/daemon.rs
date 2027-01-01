@@ -314,7 +314,10 @@ impl Daemon {
             self.agents.tend_notes(now());
             self.agents.journal(&self.store);
             for (from, key, reply) in std::mem::take(&mut self.agents.tools.finished) {
-                self.send(from, answer(Some(key), &Ok(reply)).into());
+                if let Ok(Reply::Added(_)) = reply {
+                    self.cry(Cry::Ready);
+                }
+                self.send(from, answer(Some(key), &reply).into());
             }
             if automatic && self.schedules.rest(now()).is_zero() {
                 self.tick_schedules(now());
@@ -757,6 +760,10 @@ impl Daemon {
                     text,
                     attached,
                 };
+                if order.setup.organizing.is_some() {
+                    let asker = (from, key.clone());
+                    return self.agents.gather(asker, order, &folder, now());
+                }
                 let id = self.agents.run(order, &folder, now())?;
                 self.cry(Cry::Ready);
                 Reply::Added(id)
@@ -795,7 +802,10 @@ impl Daemon {
                 if agent.setup.is_plain() && role != Role::App {
                     return Err(Refusal::Denied);
                 }
-                let folder = self.place(agent.space)?;
+                let folder = match agent.setup.organizing {
+                    Some(_) => self.agents.desk()?,
+                    None => self.place(agent.space)?,
+                };
                 let words = Words::new(text, &attached)?;
                 self.agents.say(id, &folder, words, now())?;
                 Reply::Done

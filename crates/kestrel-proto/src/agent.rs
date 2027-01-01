@@ -426,6 +426,11 @@ impl Act {
 }
 
 impl Agent {
+    pub fn takes_notes(&self) -> bool {
+        let open = !self.setup.is_plain() && self.setup.organizing.is_none();
+        open && !self.condition.is_busy()
+    }
+
     pub fn is_spent(&self) -> bool {
         self.setup.cap.is_some_and(|cap| self.tokens >= cap)
     }

@@ -13,6 +13,7 @@ mod gather;
 mod journal;
 mod near;
 mod notes;
+mod organize;
 mod paint;
 mod places;
 mod profiles;
@@ -30,9 +31,9 @@ use crate::talk::Talk;
 use commands::{
     ADD_PLAIN, ARCHIVE_SPACE, CAP, CHOOSE, CITE, CONFIRM, DROP_PROJECT, ERASE, FIND_TAG,
     FORGET_PROFILE, GO_BODY, GO_TOOLBAR, HALT, JOURNAL, KEEP_PROFILE, MAKE_SPACE, MANNER,
-    NEAR_NOTES, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES,
-    SEND, SESSION_NOTE, SHELVE, SHOW_ASK, SHOW_FLOW, SHOW_ORGANIZED, SHOW_TASKS, SHOW_TERMINAL,
-    SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
+    NEAR_NOTES, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL, ORGANIZE, RESTORE_SPACE, RUN_COMMAND,
+    SEARCH_NOTES, SEND, SESSION_NOTE, SHELVE, SHOW_ASK, SHOW_FLOW, SHOW_ORGANIZED, SHOW_TASKS,
+    SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
 };
 use context::{Context, Goal};
 use find::Finder;
@@ -368,8 +369,7 @@ impl Shell {
         let foot = Foot {
             choice: fresh,
             manner: asks,
-            scope: self.vault.is_some()
-                && (asks || agent.is_some_and(|a| !a.setup.is_plain() && !a.condition.is_busy())),
+            scope: self.vault.is_some() && (asks || agent.is_some_and(Agent::takes_notes)),
             cap: asks || agent.is_some_and(Agent::is_spent),
             halt: agent.is_some_and(|agent| agent.condition.is_busy()),
             cited: self.talk().is_some_and(|talk| !talk.cited.is_empty()),
@@ -557,6 +557,7 @@ impl Shell {
             SHOW_TASKS if self.notes.is_some() => self.open_finder(TASKS_TAB, measure)?,
             SHOW_ORGANIZED if self.notes.is_some() => self.open_finder(ORGANIZED_TAB, measure)?,
             CONFIRM => self.ask_confirm(measure)?,
+            ORGANIZE => self.ask_source(measure)?,
             _ => self.note_command(command, measure)?,
         }
         Ok(())

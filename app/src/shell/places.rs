@@ -1,5 +1,6 @@
 use super::choice::{Choice, cap_at, manner_at};
 use super::notes::{Outcome, reason};
+use super::organize::Plan;
 use super::profiles::Draft;
 use super::schedules::Prompt;
 use super::{Palette, Shell, regions::Area, spaces, terminals};
@@ -42,6 +43,8 @@ pub(super) enum Purpose {
     Part(Id, Vec<String>),
     Journal(Vec<Option<String>>),
     Confirm(Call),
+    Source(Vec<Plan>),
+    Forms(Plan),
 }
 
 pub(super) enum Place {
@@ -68,6 +71,8 @@ pub(super) enum Place {
     Part(Id, String),
     Journal(Option<String>),
     Confirm(Call),
+    Source(Plan),
+    Form(Plan, Id),
 }
 
 pub(super) fn row(id: Id, title: impl Into<String>, enabled: bool) -> Row {
@@ -153,6 +158,12 @@ impl Palette {
                 vault.map(|(vault, _)| Place::Journal(vault))
             }
             Purpose::Confirm(call) => (chosen == NEW).then_some(Place::Confirm(call)),
+            Purpose::Source(plans) => {
+                let mut plans = plans.into_iter().zip(FIRST..);
+                let plan = plans.find(|(_, id)| Id(*id) == chosen);
+                plan.map(|(plan, _)| Place::Source(plan))
+            }
+            Purpose::Forms(plan) => Some(Place::Form(plan, chosen)),
         }
     }
 }
@@ -233,6 +244,8 @@ impl Shell {
             | Purpose::Part(..)
             | Purpose::Journal(_)
             | Purpose::Confirm(_)
+            | Purpose::Source(_)
+            | Purpose::Forms(_)
             | Purpose::Forget(_) => {}
             Purpose::Choice(_) => {
                 let unusable = palette.all.iter().filter(|row| !row.enabled);
@@ -397,6 +410,8 @@ impl Shell {
                 self.confirm(call);
                 return Ok(());
             }
+            Place::Source(plan) => return self.ask_forms(plan, measure),
+            Place::Form(plan, chosen) => return self.choose_form(plan, chosen, measure),
         };
         self.tell(outcome)
     }

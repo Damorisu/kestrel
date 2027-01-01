@@ -4,6 +4,7 @@ mod find;
 pub(crate) mod form;
 mod images;
 mod lookout;
+mod material;
 pub(crate) use images::{Image, Images, is_picture};
 mod mention;
 mod organize;
@@ -14,6 +15,7 @@ pub(crate) mod tools;
 
 pub(crate) use cite::Cited;
 pub(crate) use find::{Answer, MAX_PLACES};
+pub(crate) use form::Form;
 pub(crate) use organize::{Gathered, Standing, demo as demo_organized, digest};
 pub(crate) use reader::{Pick, column};
 pub(crate) use relate::Room;

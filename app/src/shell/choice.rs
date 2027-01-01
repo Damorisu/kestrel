@@ -115,9 +115,10 @@ impl Projects {
     }
 
     pub(super) fn choice(&self) -> Setup {
-        let setups = self.agents.iter().filter(|agent| !agent.setup.is_plain());
-        let newest = setups.max_by_key(|agent| agent.opened);
-        let newest = newest.map(|agent| &agent.setup);
+        let setups = self.agents.iter().map(|agent| (agent.opened, &agent.setup));
+        let setups = setups.filter(|(_, one)| !one.is_plain() && one.organizing.is_none());
+        let newest = setups.max_by_key(|(opened, _)| *opened);
+        let newest = newest.map(|(_, setup)| setup);
         self.picked.clone().unwrap_or_else(|| Setup {
             notes: None,
             ..newest.cloned().unwrap_or(Setup::usual(Provider::Claude))
@@ -219,6 +220,7 @@ impl Projects {
                 model: None,
                 command: None,
                 notes: now.notes.clone(),
+                organizing: None,
                 ..now
             };
             match self.checkup(provider) {
@@ -239,6 +241,7 @@ impl Projects {
                             model: Some(model.id.clone()),
                             command: None,
                             notes: now.notes.clone(),
+                            organizing: None,
                             ..now
                         };
                         (Source::Model(provider, model.id.clone()), choice)
