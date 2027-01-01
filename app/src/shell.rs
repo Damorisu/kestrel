@@ -21,6 +21,7 @@ mod profiles;
 mod projects;
 mod recipes;
 mod regions;
+mod reopen;
 mod schedules;
 mod spaces;
 mod terminals;
@@ -31,11 +32,11 @@ use crate::args::View;
 use crate::note::Notes;
 use crate::talk::Talk;
 use commands::{
-    ADD_PLAIN, ADVISE, ARCHIVE_SPACE, CAP, CHOOSE, CITE, COMMITTEE, CONFIRM, DROP_PROJECT, ERASE,
-    FIND_TAG, FORGET_PROFILE, GO_BODY, GO_TOOLBAR, HALT, HAND_OVER, HELPERS, JOURNAL, KEEP_PROFILE,
-    MAKE_SPACE, MANNER, NEAR_NOTES, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL, ORGANIZE,
-    RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SESSION_NOTE, SHELVE, SHOW_ASK, SHOW_FLOW,
-    SHOW_ORGANIZED, SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TAKE_ANSWER, TOGGLE_CONTEXT,
+    ADD_PLAIN, ADOPT, ADVISE, ARCHIVE_SPACE, CAP, CHOOSE, CITE, COMMITTEE, CONFIRM, DROP_PROJECT,
+    ERASE, FIND_TAG, FORGET_PROFILE, GO_BODY, GO_TOOLBAR, HALT, HAND_OVER, HELPERS, JOURNAL,
+    KEEP_PROFILE, MAKE_SPACE, MANNER, NEAR_NOTES, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL, ORGANIZE,
+    REOPEN, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SESSION_NOTE, SHELVE, SHOW_ASK,
+    SHOW_FLOW, SHOW_ORGANIZED, SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TAKE_ANSWER, TOGGLE_CONTEXT,
     TOGGLE_SIDEBAR, UNSHELVE,
 };
 use context::{Context, Goal};
@@ -533,6 +534,8 @@ impl Shell {
             COMMITTEE => self.ask_recipe(Bond::Member, measure)?,
             HAND_OVER => self.ask_recipe(Bond::Heir, measure)?,
             TAKE_ANSWER => self.take_counsel(measure)?,
+            REOPEN => self.ask_reopen(measure)?,
+            ADOPT => self.ask_sessions(measure)?,
             CAP => self.ask_cap(measure)?,
             commands::SCHEDULE => self.start_schedule(false, measure)?,
             commands::HEARTBEAT => self.start_schedule(true, measure)?,

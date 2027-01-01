@@ -105,6 +105,7 @@ pub struct Claude {
     server: crate::Server,
     tools: &'static [&'static str],
     session: Option<String>,
+    copied: bool,
     ready: bool,
     stopping: bool,
     active: bool,
@@ -288,6 +289,7 @@ impl Claude {
             server: crate::Server::new(opening),
             tools: tools(opening),
             session: session.map(str::to_owned),
+            copied: opening.is_some_and(|opening| opening.copied),
             ready: false,
             stopping: false,
             active: false,
@@ -325,6 +327,7 @@ impl Claude {
         }
         if let Some(session) = opening.session {
             arguments.extend(["--resume".into(), session.into()]);
+            arguments.extend(opening.copied.then(|| "--fork-session".into()));
         }
         arguments
     }
@@ -733,7 +736,8 @@ impl Adapter for Claude {
                 if !is_session(id) {
                     return Err(UNREADY);
                 }
-                if self.session.take().is_some_and(|known| known != id) {
+                let is_same = |known: String| (known == id) == self.copied;
+                if self.session.take().is_some_and(is_same) {
                     return Err(LOST);
                 }
                 self.active = true;

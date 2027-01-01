@@ -139,6 +139,25 @@ impl Terminals {
         !self.pending.is_empty() || all.any(|terminal| terminal.stage() == Stage::Opening)
     }
 
+    fn away(&self) -> impl Iterator<Item = (Id, &Kept)> {
+        let all = self.kept.iter();
+        let all = all.filter(|one| matches!(one.shown.stage(), Stage::Opening | Stage::Running));
+        all.filter_map(|one| Some((one.shown.agent?, one)))
+    }
+
+    pub(super) fn agents(&self) -> HashSet<Id> {
+        self.away().map(|(agent, _)| agent).collect()
+    }
+
+    pub(super) fn helpers(&self) -> Vec<(i32, (i64, i32))> {
+        let processes = self.away().filter_map(|(_, one)| one.process);
+        processes.map(|one| (one.pid, one.start)).collect()
+    }
+
+    pub(super) fn agent(&mut self, id: Id) -> Result<Option<Id>, Refusal> {
+        Ok(self.find(id)?.shown.agent)
+    }
+
     pub(super) fn is_live(&self) -> bool {
         self.all().any(|terminal| !terminal.closed)
     }
@@ -153,7 +172,7 @@ impl Terminals {
         &mut self,
         space: &Space,
         family: &[Space],
-        command: Option<String>,
+        (command, agent): (Option<String>, Option<Id>),
         now: u64,
     ) -> Result<(Id, Job), Refusal> {
         if self.kept.len() >= MAX_TERMINALS {
@@ -175,6 +194,7 @@ impl Terminals {
             space: space.id,
             number: numbers.max().unwrap_or(0).saturating_add(1),
             command: command.as_deref().map(mask),
+            agent,
             opened: now,
             began: None,
             ended: None,

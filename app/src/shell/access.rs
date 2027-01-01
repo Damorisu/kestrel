@@ -114,7 +114,7 @@ impl Shell {
             | Purpose::Schedule(_)
             | Purpose::Doomed => true,
             Purpose::Confirm(_) | Purpose::Forms(_) => id == places::NEW,
-            Purpose::Erase(_) => id == places::NEW,
+            Purpose::Erase(_) | Purpose::Reopen(_) => id == places::NEW,
             Purpose::Choice(choices) => {
                 let at =
                     id.0.checked_sub(places::FIRST)

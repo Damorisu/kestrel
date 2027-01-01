@@ -7,7 +7,7 @@ use super::schedules::Prompt;
 use super::{Palette, Shell, helpers, regions::Area, spaces, terminals};
 use crate::note::{Notes, is_entry, shorten};
 use kestrel_base::id::Id as Key;
-use kestrel_proto::{Bond, Call, Manner, Setup, Source, clean_name, clean_repository};
+use kestrel_proto::{Bond, Call, Manner, Session, Setup, Source, clean_name, clean_repository};
 use kestrel_ui::{Edit, EditState, Field, Id, Measure, Result, Role, Row};
 use kestrel_vault::{Entry, Error, Kind, Moved, clean_title, join, split};
 use std::time::Duration;
@@ -38,6 +38,8 @@ pub(super) enum Purpose {
     Helpers(Option<Key>),
     Consult(Key, Bond, Vec<Option<Setup>>),
     Question(Question),
+    Reopen(Key),
+    Adopt(Key, Vec<Session>),
     Scope(Option<Key>, Vec<Option<kestrel_proto::Notes>>),
     Cap(Option<Key>),
     Schedule(Prompt),
@@ -69,6 +71,8 @@ pub(super) enum Place {
     Helpers(Option<Key>, bool),
     Consult(Key, Bond, Setup),
     Question(Question, String),
+    Reopen(Key),
+    Adopt(Key, String),
     Scoped(Option<Key>, Option<kestrel_proto::Notes>),
     Capped(Option<Key>, Option<u64>),
     Scheduled(Prompt, Id, String),
@@ -169,6 +173,12 @@ impl Palette {
                 recipes::at(setups, chosen).map(|setup| Place::Consult(of, bond, setup))
             }
             Purpose::Question(question) => Some(Place::Question(question, written)),
+            Purpose::Reopen(id) => (chosen == NEW).then_some(Place::Reopen(id)),
+            Purpose::Adopt(space, sessions) => {
+                let mut sessions = sessions.into_iter().zip(FIRST..);
+                let session = sessions.find(|(_, id)| Id(*id) == chosen);
+                session.map(|(session, _)| Place::Adopt(space, session.id))
+            }
             Purpose::Helpers(agent) => {
                 let allowed = helpers::is_allowing(chosen);
                 allowed.map(|allowed| Place::Helpers(agent, allowed))
@@ -263,9 +273,10 @@ impl Shell {
             | Purpose::Source(_)
             | Purpose::Helpers(_)
             | Purpose::Consult(..)
+            | Purpose::Reopen(_)
             | Purpose::Forms(_)
             | Purpose::Forget(_) => {}
-            Purpose::Choice(_) => {
+            Purpose::Choice(_) | Purpose::Adopt(..) => {
                 let unusable = palette.all.iter().filter(|row| !row.enabled);
                 rows.extend(unusable.cloned());
             }
@@ -430,6 +441,14 @@ impl Shell {
             }
             Place::Consult(of, bond, setup) => {
                 return self.ask_question(of, bond, vec![setup], measure);
+            }
+            Place::Reopen(id) => {
+                self.reopen(id);
+                return Ok(());
+            }
+            Place::Adopt(space, session) => {
+                self.projects.ask(Call::Adopt { space, session });
+                return Ok(());
             }
             Place::Question(question, written) => {
                 self.consult(question, &written);

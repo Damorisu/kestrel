@@ -61,7 +61,7 @@ fn until(wire: &mut Wire, done: impl Fn(&[Terminal]) -> bool) -> Vec<Terminal> {
     }
 }
 
-fn shell(place: &Place) -> PathBuf {
+pub(super) fn shell(place: &Place) -> PathBuf {
     let path = place.0.join("shell");
     let script = "#!/bin/sh\nprintf '%s\\n' \"$@\" > args\nprintf '%s' \"${KESTREL_TERMINAL-}${KESTREL_BIN-}\" > env\nexit 3\n";
     fs::write(&path, script).unwrap();
@@ -256,7 +256,9 @@ fn another_process_cannot_stand_in_for_the_helper() {
     let dir = || Dir::open(&place.0).unwrap();
     let mut list = Terminals::open(dir());
     let (space, own) = (space(), std::process::id().cast_signed());
-    let (id, _) = list.plan(&space, &[], Some("make".into()), 0).unwrap();
+    let (id, _) = list
+        .plan(&space, &[], (Some("make".into()), None), 0)
+        .unwrap();
     list.begin(id, own, 1).unwrap();
     let other = std::os::unix::process::parent_id().cast_signed();
     assert_eq!(list.finish(id, other, 0, 2), Err(Refusal::Missing));
@@ -286,7 +288,7 @@ fn space() -> Space {
 }
 
 fn plan(terminals: &mut Terminals, space: &Space, now: u64) -> Result<Id, Refusal> {
-    let planned = terminals.plan(space, std::slice::from_ref(space), None, now);
+    let planned = terminals.plan(space, std::slice::from_ref(space), (None, None), now);
     planned.map(|(id, _)| id)
 }
 
@@ -403,7 +405,9 @@ fn a_lost_helper_leaves_an_unknown_result() {
     let mut list = Terminals::open(dir());
     let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
     let space = space();
-    let (id, _) = list.plan(&space, &[], Some("make".into()), 0).unwrap();
+    let (id, _) = list
+        .plan(&space, &[], (Some("make".into()), None), 0)
+        .unwrap();
     list.begin(id, child.id().cast_signed(), 1).unwrap();
     child.kill().unwrap();
     child.wait().unwrap();

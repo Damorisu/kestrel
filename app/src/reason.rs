@@ -39,6 +39,9 @@ pub(crate) fn reason(refusal: Refusal) -> &'static str {
         Refusal::Unstarted => "에이전트에게 전하지 못했습니다. 다시 보내 보세요",
         Refusal::Spent => "토큰 상한에 닿았습니다. 상한을 올린 뒤 다시 보내세요",
         Refusal::Working => "일하는 중에는 바꿀 수 없습니다. 멈춘 뒤 다시 고르세요",
+        Refusal::Away => {
+            "Ghostty에서 이어 열려 있습니다. 그 탭에서 끝내면 여기서 이어 갈 수 있습니다"
+        }
         Refusal::Unknown | Refusal::Invalid => "데몬이 요청을 받지 않았습니다",
     }
 }

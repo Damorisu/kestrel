@@ -77,7 +77,8 @@ fn an_agent_saves_drafts_and_only_a_person_keeps_them() {
     )
     .unwrap();
     super::agents::say(&mut wire, id, "노트시험").unwrap();
-    eventually(|| desk.read("replies").contains("\"id\":3"));
+    let answered = |id: usize| desk.read("replies").contains(&format!("\"id\":{id}"));
+    eventually(|| (1..=3).all(answered));
     for (id, line) in (4..).zip(more) {
         let folder = Path::new(&desk.folder);
         fs::write(folder.join("next"), line + "\n").unwrap();

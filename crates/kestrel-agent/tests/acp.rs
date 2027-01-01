@@ -50,6 +50,7 @@ fn opening<'a>(session: Option<&'a str>, model: Option<&'a str>) -> Opening<'a> 
         grant: Access::Reads.into(),
         folder: "/일감",
         session,
+        copied: false,
         model,
         manner: Manner::Asks,
         instructions: None,

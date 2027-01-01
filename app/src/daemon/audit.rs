@@ -16,6 +16,7 @@ pub(super) enum Decision<'a> {
     Erased,
     Helpers(bool),
     Spawned(&'a str, u64),
+    Reopened,
 }
 
 fn text(text: &str) -> Value {
@@ -81,6 +82,7 @@ pub(super) fn record(dir: &Dir, agent: &Agent, decision: &Decision, at: u64) -> 
             line
         }
         Decision::Erased => begin("erased", at),
+        Decision::Reopened => begin("reopened", at),
         Decision::Helpers(allowed) => {
             let mut line = begin("helpers", at);
             line.insert("allowed".into(), Value::Bool(*allowed));

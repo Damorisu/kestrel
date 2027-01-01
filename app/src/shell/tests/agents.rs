@@ -34,6 +34,7 @@ pub(super) fn agent(project: &Project, title: &str) -> Agent {
         trail: Vec::new(),
         past: Past::default(),
         archived: false,
+        away: false,
         note: None,
         kin: None,
     }

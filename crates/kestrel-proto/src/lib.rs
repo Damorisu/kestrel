@@ -5,6 +5,7 @@ mod material;
 mod organized;
 mod project;
 mod schedule;
+mod session;
 pub use schedule::*;
 mod setup;
 mod source;
@@ -24,6 +25,7 @@ pub use project::{
     MAX_FAMILY, MAX_PROJECTS, MAX_SPACES, Project, Space, clean_name, decode_projects,
     encode_projects, is_branch, is_path,
 };
+pub use session::{MAX_SESSIONS, Session, is_session};
 pub use setup::{
     Access, Grant, MAX_NOTE, MAX_PROFILES, Manner, Notes, Profile, Provider, Setup, clean_note,
     decode_profiles, encode_profiles, is_model,
@@ -195,6 +197,16 @@ pub enum Call {
     Answer {
         id: Id,
     },
+    Reopen {
+        id: Id,
+    },
+    Sessions {
+        space: Id,
+    },
+    Adopt {
+        space: Id,
+        session: String,
+    },
     Organized {
         vault: String,
     },
@@ -242,10 +254,12 @@ pub enum Reply {
     Begun {
         folder: String,
         command: Option<String>,
+        program: Vec<String>,
     },
     Timeline(Timeline),
     Organized(Vec<Organized>),
     Answer(String),
+    Sessions(Vec<Session>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,6 +296,7 @@ pub enum Refusal {
     Unstarted,
     Spent,
     Working,
+    Away,
     Unknown,
     Invalid,
 }
@@ -296,7 +311,7 @@ const ROLES: [(Role, &str); 3] = [
     (Role::Client, "client"),
     (Role::Tool, "tool"),
 ];
-const PLAIN_REFUSALS: [Refusal; 26] = [
+const PLAIN_REFUSALS: [Refusal; 27] = [
     Refusal::Denied,
     Refusal::Missing,
     Refusal::Unusable,
@@ -321,6 +336,7 @@ const PLAIN_REFUSALS: [Refusal; 26] = [
     Refusal::Unstarted,
     Refusal::Spent,
     Refusal::Working,
+    Refusal::Away,
     Refusal::Unknown,
     Refusal::Invalid,
 ];
@@ -433,6 +449,9 @@ impl Call {
             Self::Helpers { .. } => "agent.helpers",
             Self::Recipe { .. } => "agent.recipe",
             Self::Answer { .. } => "agent.answer",
+            Self::Reopen { .. } => "agent.reopen",
+            Self::Sessions { .. } => "session.list",
+            Self::Adopt { .. } => "session.adopt",
             Self::Organized { .. } => "organized.list",
             Self::Confirm { .. } => "organized.keep",
         }
@@ -456,6 +475,9 @@ impl Call {
             | Self::Journal { .. }
             | Self::Helpers { .. }
             | Self::Recipe { .. }
+            | Self::Reopen { .. }
+            | Self::Sessions { .. }
+            | Self::Adopt { .. }
             | Self::Organized { .. }
             | Self::Confirm { .. } => role == Role::App,
             Self::Run { setup, .. } if setup.is_plain() || !setup.grant().is_empty() => {
@@ -600,7 +622,12 @@ impl Call {
                 members.insert("text".into(), text(said));
                 Value::Object(members)
             }
-            Self::Answer { id } => object([("id", text(id.to_string()))]),
+            Self::Answer { id } | Self::Reopen { id } => object([("id", text(id.to_string()))]),
+            Self::Sessions { space } => object([("space", text(space.to_string()))]),
+            Self::Adopt { space, session } => object([
+                ("space", text(space.to_string())),
+                ("session", text(session)),
+            ]),
             Self::Helpers { id, allowed } => object([
                 ("id", text(id.to_string())),
                 ("allowed", Value::Bool(*allowed)),
@@ -763,6 +790,16 @@ impl Call {
             "agent.answer" => Self::Answer {
                 id: read_id(params, "id")?,
             },
+            "agent.reopen" => Self::Reopen {
+                id: read_id(params, "id")?,
+            },
+            "session.list" => Self::Sessions {
+                space: read_id(params, "space")?,
+            },
+            "session.adopt" => Self::Adopt {
+                space: read_id(params, "space")?,
+                session: session::read_session(params)?,
+            },
             "agent.helpers" => Self::Helpers {
                 id: read_id(params, "id")?,
                 allowed: read_flag(params, "allowed")?.ok_or(Refusal::Invalid)?,
@@ -852,12 +889,24 @@ impl Reply {
             Self::Overview(overview) => overview.encode(),
             Self::Added(id) => object([("id", text(id.to_string()))]),
             Self::Branches(branches) => object([("branches", source::encode_branches(branches))]),
-            Self::Begun { folder, command } => {
-                with_command("path", folder.clone(), command.as_ref())
+            Self::Begun {
+                folder,
+                command,
+                program,
+            } => {
+                let mut begun = with_command("path", folder.clone(), command.as_ref());
+                if let Value::Object(members) = &mut begun
+                    && !program.is_empty()
+                {
+                    let program = program.iter().map(text).collect();
+                    members.insert("program".into(), Value::Array(program));
+                }
+                begun
             }
             Self::Timeline(timeline) => object(timeline.encode()),
             Self::Organized(all) => organized::encode_reply(all),
             Self::Answer(said) => object([("text", text(said))]),
+            Self::Sessions(all) => session::encode_reply(all),
         }
     }
 
@@ -883,14 +932,18 @@ impl Reply {
             | Call::Make { .. }
             | Call::Open { .. }
             | Call::Recipe { .. }
+            | Call::Reopen { .. }
+            | Call::Adopt { .. }
             | Call::Run { .. } => Self::Added(read_id(value, "id")?),
             Call::Follow { .. } => Self::Timeline(Timeline::decode(value)?),
             Call::Organized { .. } => Self::Organized(organized::decode_reply(value)?),
             Call::Answer { .. } => Self::Answer(read_text(value, "text")?.to_owned()),
+            Call::Sessions { .. } => Self::Sessions(session::decode_reply(value)?),
             Call::Branches { .. } => Self::Branches(source::read_branches(value)?),
             Call::Begin { .. } => Self::Begun {
                 folder: project::read_path(value)?,
                 command: terminal::read_command(value)?,
+                program: terminal::read_program(value)?,
             },
             Call::ScheduleSet { .. }
             | Call::ScheduleDelete { .. }
@@ -949,6 +1002,7 @@ impl Refusal {
             Self::Unguarded => 23,
             Self::Spent => 24,
             Self::Working => 25,
+            Self::Away => 26,
             Self::Unknown => rpc::METHOD_NOT_FOUND,
             Self::Invalid => rpc::INVALID_PARAMS,
         }
@@ -1006,6 +1060,7 @@ impl fmt::Display for Refusal {
             Self::Unstarted => "the agent could not be started",
             Self::Spent => "the agent has reached its token cap",
             Self::Working => "the agent is working",
+            Self::Away => "the agent is open in Ghostty",
             Self::Unknown => "unknown request",
             Self::Invalid => "invalid request",
         })

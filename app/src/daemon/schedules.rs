@@ -337,7 +337,7 @@ impl Daemon {
                 }
                 Target::Agent { agent } => {
                     let a = self.agents.agent(*agent)?;
-                    if a.condition != Condition::Resting || !a.asks.is_empty() {
+                    if a.condition != Condition::Resting || a.away || !a.asks.is_empty() {
                         return Ok(None);
                     }
                     let folder = &self.store.space(a.space).ok_or(Refusal::Missing)?.0.path;

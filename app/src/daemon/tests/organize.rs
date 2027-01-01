@@ -63,7 +63,8 @@ fn an_organizer_sits_in_an_empty_folder_and_saves_only_the_forms_asked_for() {
     let Ok(Reply::Added(id)) = wire.ask(run(picked, &["checklist"], "자료 노트시험")) else {
         panic!()
     };
-    eventually(|| desk.read("replies").contains("\"id\":5"));
+    let answered = |id: usize| desk.read("replies").contains(&format!("\"id\":{id}"));
+    eventually(|| (1..=5).all(answered));
     let empty = desk.place.0.join(".kestrel/desk");
     assert_eq!(desk.read("where"), empty.to_str().unwrap());
     assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);

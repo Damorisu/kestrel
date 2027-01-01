@@ -140,6 +140,7 @@ impl Shell {
             helpers: self.can_allow_helpers(),
             consult: self.can_consult(),
             counsel: self.counsel().is_some(),
+            reopen: self.can_reopen(),
         }
     }
 

@@ -53,10 +53,10 @@ fn find<'a>(seen: &'a Overview, ending: &str) -> Result<&'a Agent, Error> {
 }
 
 fn condition(agent: &Agent) -> &'static str {
-    if agent.asks.is_empty() {
-        agent.condition.name()
-    } else {
-        "asking"
+    match agent.condition {
+        _ if !agent.asks.is_empty() => "asking",
+        _ if agent.away => "away",
+        condition => condition.name(),
     }
 }
 
@@ -413,6 +413,7 @@ mod tests {
             trail: Vec::new(),
             past: Past::default(),
             archived: false,
+            away: false,
             note: None,
             kin: None,
         }

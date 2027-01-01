@@ -1,6 +1,7 @@
 mod helpers;
 pub(super) mod tools;
 use super::Event;
+use super::adopt::recall;
 use super::agent::{Runner, Task, Told, check, forget, instruct, locate, sign_in, stand_by};
 use super::audit::{Decision, confirmed, record};
 use super::excerpt::Words;
@@ -17,15 +18,15 @@ use crate::reason::reason;
 use crate::state::ROOT;
 use kestrel_agent::{
     Adapter, Answer, Heard, Look, MAX_CALLS, Opening, Verdict, adapter, arguments, bounded, errand,
-    forgetting, is_session, signing_in, watch,
+    forgetting, is_session, reopening, signing_in, watch,
 };
 use kestrel_base::id::Id;
 use kestrel_guard::{mask_command, mask_next, mask_text};
 use kestrel_json::{Limits, Number, Value, parse_with, to_string};
 use kestrel_proto::{
     Act, Agent, Ask, Checkup, Condition, Deed, End, Excerpt, Judge, Kin, MAX_AGENTS, MAX_ASKED,
-    MAX_ASKS, MAX_EXCERPT, MAX_MOMENTS, Moment, Noted, Past, Provider, Refusal, Setup, Timeline,
-    join_title,
+    MAX_ASKS, MAX_EXCERPT, MAX_MOMENTS, Moment, Noted, Past, Provider, Refusal, Session, Setup,
+    Timeline, join_title,
 };
 use kestrel_sys::{
     fs::Dir,
@@ -63,6 +64,8 @@ struct Kept {
     named: bool,
     shown: Agent,
     session: Option<String>,
+    copied: bool,
+    left: Option<u64>,
     count: Option<u64>,
     running: HashSet<String>,
     unended: Unended,
@@ -135,7 +138,7 @@ struct Live {
 
 pub(super) struct Agents {
     pub(super) tools: tools::Tools,
-    home: PathBuf,
+    pub(super) home: PathBuf,
     dir: Dir,
     pub(super) audit: Dir,
     git: Git,
@@ -329,6 +332,8 @@ impl Kept {
             named: false,
             shown,
             session: None,
+            copied: false,
+            left: None,
             count: Some(0),
             running: HashSet::new(),
             unended: Unended::default(),
@@ -348,9 +353,9 @@ impl Kept {
         let session = saved.get("session").and_then(Value::as_str);
         let session = session.filter(|session| is_session(session));
         shown.asks.clear();
-        let noted = match saved.get("noted") {
-            Some(Value::Number(noted)) => noted.as_u64().unwrap_or_default(),
-            _ => 0,
+        let number = |key: &str| match saved.get(key) {
+            Some(Value::Number(number)) => number.as_u64(),
+            _ => None,
         };
         let is_on = |key: &str| saved.get(key).and_then(Value::as_bool) == Some(true);
         let sources = saved.get("sources").and_then(Value::as_array);
@@ -359,9 +364,11 @@ impl Kept {
         let mut kept = Self {
             named: is_on("named"),
             session: session.map(str::to_owned),
+            copied: is_on("copied"),
+            left: number("left"),
             count: None,
             changed: false,
-            noted,
+            noted: number("noted").unwrap_or_default(),
             unnoted: is_on("unnoted"),
             sources: sources.collect(),
             ..Self::new(shown)
@@ -378,10 +385,13 @@ impl Kept {
             ..self.shown.clone()
         };
         let session = self.session.clone().map_or(Value::Null, Value::String);
+        let left = self.left.map(Number::from_u64);
         let sources = self.sources.iter().cloned().map(Value::String);
         let members = [
             ("agent", agent.encode()),
             ("session", session),
+            ("copied", Value::Bool(self.copied)),
+            ("left", left.map_or(Value::Null, Value::Number)),
             ("named", Value::Bool(self.named)),
             ("noted", Value::Number(Number::from_u64(self.noted))),
             ("unnoted", Value::Bool(self.unnoted)),
@@ -810,29 +820,30 @@ impl Agents {
         self.fresh.push(Fresh { id, timeline, size });
     }
 
-    pub(super) fn run(&mut self, order: Order, folder: &str, now: u64) -> Result<Id, Refusal> {
-        self.program(&order.setup, folder)?;
-        let title = title(&order.text);
-        let mut words = Words::new(order.text, &order.attached)?;
-        if let Some(organizing) = &order.setup.organizing {
-            words.sent = format!("{}\n{}", brief_of(&organizing.forms), words.sent);
+    fn oldest(&self) -> Result<Option<Id>, Refusal> {
+        if self.kept.len() < MAX_AGENTS {
+            return Ok(None);
         }
-        helpers::first_words(order.kin, &mut words);
-        let full = self.kept.len() >= MAX_AGENTS;
-        let old = full.then(|| {
-            let old = self.kept.iter().filter(|kept| kept.shown.archived);
-            let old = old.min_by_key(|kept| kept.shown.changed);
-            old.map(|kept| kept.shown.id).ok_or(Refusal::Full)
-        });
-        let old = old.transpose()?;
+        let old = self.kept.iter().filter(|kept| kept.shown.archived);
+        let old = old.min_by_key(|kept| kept.shown.changed);
+        old.map(|kept| Some(kept.shown.id)).ok_or(Refusal::Full)
+    }
+
+    fn admit(
+        &mut self,
+        space: Id,
+        setup: Setup,
+        title: String,
+        kin: Option<Kin>,
+        now: u64,
+    ) -> Result<Id, Refusal> {
         let id = Id::new().map_err(|_| Refusal::Unstarted)?;
-        let name = id.to_string();
-        let name = Path::new(&name);
-        self.dir.create_dir(name).map_err(|_| Refusal::Unsaved)?;
-        let shown = Agent {
+        let made = self.dir.create_dir(Path::new(&id.to_string()));
+        made.map_err(|_| Refusal::Unsaved)?;
+        self.kept.push(Kept::new(Agent {
             id,
-            space: order.space,
-            setup: order.setup,
+            space,
+            setup,
             title,
             labels: Vec::new(),
             condition: Condition::Starting,
@@ -844,19 +855,128 @@ impl Agents {
             trail: Vec::new(),
             past: Past::default(),
             archived: false,
+            away: false,
             note: None,
-            kin: order.kin,
-        };
-        self.kept.push(Kept::new(shown));
+            kin,
+        }));
+        Ok(id)
+    }
+
+    pub(super) fn run(&mut self, order: Order, folder: &str, now: u64) -> Result<Id, Refusal> {
+        self.program(&order.setup, folder)?;
+        let title = title(&order.text);
+        let mut words = Words::new(order.text, &order.attached)?;
+        if let Some(organizing) = &order.setup.organizing {
+            words.sent = format!("{}\n{}", brief_of(&organizing.forms), words.sent);
+        }
+        helpers::first_words(order.kin, &mut words);
+        let old = self.oldest()?;
+        let id = self.admit(order.space, order.setup, title, order.kin, now)?;
         let entered = self.enter(id, folder, vec![words.sent], now);
         if let Err(refusal) = entered {
             self.kept.pop();
-            let _ = self.dir.remove_dir(name);
+            let _ = self.dir.remove_dir(Path::new(&id.to_string()));
             return Err(refusal);
         }
         self.kept.retain(|kept| Some(kept.shown.id) != old);
         self.note(id, Act::Told(words.told), now);
         Ok(id)
+    }
+
+    pub(super) fn strangers(&self, found: Vec<Session>) -> Vec<Session> {
+        let own = |one: &Session| {
+            let mut kept = self.kept.iter();
+            kept.any(|kept| kept.session.as_ref() == Some(&one.id))
+        };
+        let found = found.into_iter().filter(|one| !own(one));
+        let found = found.map(|one| Session {
+            title: title(&one.title),
+            ..one
+        });
+        found.collect()
+    }
+
+    pub(super) fn adopt(
+        &mut self,
+        space: Id,
+        session: Session,
+        folder: &str,
+        now: u64,
+    ) -> Result<Id, Refusal> {
+        let setup = Setup::usual(Provider::Claude);
+        self.program(&setup, folder)?;
+        let old = self.oldest()?;
+        let id = self.admit(space, setup, session.title, None, now)?;
+        self.kept.retain(|kept| Some(kept.shown.id) != old);
+        let kept = self.kept(id)?;
+        kept.shown.condition = Condition::Resting;
+        kept.session = Some(session.id);
+        kept.copied = true;
+        self.catch_up(id, folder, 0);
+        Ok(id)
+    }
+
+    fn catch_up(&mut self, id: Id, folder: &str, since: u64) {
+        let Ok(kept) = self.kept(id) else {
+            return;
+        };
+        let (session, provider) = (kept.session.clone(), kept.shown.setup.provider);
+        let session = session.filter(|_| provider == Provider::Claude);
+        let moments = session.map(|session| recall(&self.home, folder, &session, since));
+        for Moment { at, act } in moments.into_iter().flatten() {
+            self.note(id, act, at);
+        }
+    }
+
+    pub(super) fn reopen(&mut self, id: Id, folder: &str, now: u64) -> Result<(), Refusal> {
+        let agent = self.agent(id)?;
+        if agent.condition.is_busy() || agent.away {
+            return Err(Refusal::Working);
+        }
+        if let Some(live) = self.live.get_mut(&id) {
+            live.leave(now);
+        }
+        let kept = self.kept.iter().find(|kept| kept.shown.id == id);
+        let kept = kept.ok_or(Refusal::Missing)?;
+        self.opening(kept, folder)?;
+        record(&self.audit, &kept.shown, &Decision::Reopened, now).ok_or(Refusal::Unsaved)
+    }
+
+    fn opening(&self, kept: &Kept, folder: &str) -> Result<Vec<String>, Refusal> {
+        let setup = &kept.shown.setup;
+        let flag = reopening(setup.provider).ok_or(Refusal::Invalid)?;
+        let session = kept.session.as_ref().filter(|_| !kept.copied);
+        let session = session.ok_or(Refusal::Missing)?;
+        let program = self.program(setup, folder)?;
+        let program = program.to_str().ok_or(Refusal::Unusable)?;
+        Ok([program, flag, session].map(str::to_owned).to_vec())
+    }
+
+    pub(super) fn handed(&self, id: Id, folder: &str) -> Result<Vec<String>, Refusal> {
+        if self.live.contains_key(&id) {
+            return Err(Refusal::Working);
+        }
+        let kept = self.kept.iter().find(|kept| kept.shown.id == id);
+        self.opening(kept.ok_or(Refusal::Missing)?, folder)
+    }
+
+    pub(super) fn part(&mut self, away: &HashSet<Id>, store: &Store, now: u64) {
+        let mut back = Vec::new();
+        for kept in &mut self.kept {
+            let id = kept.shown.id;
+            let was = kept.left;
+            kept.shown.away = away.contains(&id);
+            kept.left = kept.shown.away.then(|| was.unwrap_or(now));
+            kept.changed |= kept.left != was;
+            let space = store
+                .space(kept.shown.space)
+                .filter(|_| kept.left.is_none());
+            let folder = space.map(|(space, _)| space.path.clone());
+            back.extend(was.zip(folder).map(|(since, folder)| (id, folder, since)));
+        }
+        for (id, folder, since) in back {
+            self.catch_up(id, &folder, since);
+        }
     }
 
     pub(super) fn desk(&self) -> Result<String, Refusal> {
@@ -983,6 +1103,7 @@ impl Agents {
     ) -> Result<(), Refusal> {
         let kept = self.kept(id)?;
         let (session, shown) = (kept.session.clone(), kept.shown.clone());
+        let copied = kept.copied;
         let setup = &shown.setup;
         let provider = setup.provider;
         let program = self.program(setup, folder)?;
@@ -1026,6 +1147,7 @@ impl Agents {
             home: self.home.to_str().ok_or(Refusal::Unusable)?,
             folder,
             session: session.as_deref(),
+            copied,
             model: setup.model.as_deref(),
             manner: setup.manner,
             instructions: instructions.as_deref(),
@@ -1155,6 +1277,9 @@ impl Agents {
         let provider = shown.setup.provider;
         if shown.is_spent() {
             return Err(Refusal::Spent);
+        }
+        if shown.away {
+            return Err(Refusal::Away);
         }
         let mut queue = self.queue.iter_mut();
         if let Some(queued) = queue.find(|queued| queued.id == id) {
@@ -1600,7 +1725,7 @@ impl Agents {
                 if let Ok(kept) = self.kept(id)
                     && (kept.session.as_ref() != Some(&session) || kept.shown.model != model)
                 {
-                    kept.session = Some(session);
+                    (kept.session, kept.copied) = (Some(session), false);
                     kept.shown.model = model;
                     kept.changed = true;
                 }
@@ -1957,6 +2082,7 @@ mod tests {
                 trail: Vec::new(),
                 past: Past::default(),
                 archived: false,
+                away: false,
                 note: None,
                 kin: None,
             };
