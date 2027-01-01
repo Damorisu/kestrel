@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 const ID: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Y";
 const OTHER: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Z";
-const CALLS: [&str; 58] = [
+const CALLS: [&str; 64] = [
     r#""hello","params":{"mode":"window"}"#,
     r#""status""#,
     r#""stop""#,
@@ -66,6 +66,12 @@ const CALLS: [&str; 58] = [
     r#""ledger.list","params":{"vault":"/볼트"}"#,
     r#""ledger.judge","params":{"vault":"/볼트","path":"원장.md","item":"K1","digest":"0000000000000000000000000000000000000000000000000000000000000000"}"#,
     r#""ledger.dismiss","params":{"ids":["01KD7Y3V2M8Q4R6S0T1V2W3X4Y"]}"#,
+    r#""script.list","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""script.trust","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","digest":"0000000000000000000000000000000000000000000000000000000000000000"}"#,
+    r#""script.run","params":{"space":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","name":"웹","digest":"0000000000000000000000000000000000000000000000000000000000000000"}"#,
+    r#""terminal.again","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""terminal.pulse","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","healthy":true}"#,
+    r#""terminal.end","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
 ];
 const DIGEST: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -116,6 +122,7 @@ fn terminal(command: Option<&str>) -> Terminal {
         began: None,
         ended: None,
         agent: None,
+        service: None,
         closed: false,
     }
 }
@@ -477,10 +484,32 @@ fn every_result_survives_the_wire() {
         command: None,
     };
     let begin = Call::Begin { id: id(ID) };
+    let watch = Watch {
+        variable: Some("PORT".into()),
+        port: Some(5_173),
+        health: Some("/health".into()),
+        restart: Restart::OnFailure,
+    };
+    let script = Script {
+        part: Part::Server,
+        name: "웹".into(),
+        program: "/a b/npm".into(),
+        command: vec!["npm".into(), "a\nb".into()],
+        watch: watch.clone(),
+    };
+    let scripts = Scripts {
+        space: id(ID),
+        digest: "0".repeat(64),
+        trusted: true,
+        all: vec![script; MAX_SERVERS + 2],
+    };
+    let [listed, trust, launch, again, pulse, end] =
+        [58, 59, 60, 61, 62, 63].map(|n| read_call(CALLS[n]).unwrap());
     let begun = |command: Option<&str>, program: &[&str]| Reply::Begun {
         folder: "/작업/a \"b\"".into(),
         command: command.map(str::to_owned),
         program: program.iter().map(|word| (*word).to_owned()).collect(),
+        watch: program.get(1).map(|_| watch.clone()),
     };
     let reopen = Call::Reopen { id: id(ID) };
     let sessions = Call::Sessions { space: id(ID) };
@@ -539,6 +568,13 @@ fn every_result_survives_the_wire() {
         (&list, Reply::Ledger(Ledger::default())),
         (&judge, Reply::Done),
         (&dismiss, Reply::Done),
+        (&listed, Reply::Scripts(Some(scripts))),
+        (&listed, Reply::Scripts(None)),
+        (&trust, Reply::Done),
+        (&launch, Reply::Added(id(OTHER))),
+        (&again, Reply::Done),
+        (&pulse, Reply::Done),
+        (&end, Reply::Done),
         (&Call::Show { id: id(ID) }, Reply::Done),
         (&hello, Reply::Welcome(Role::App)),
         (&hello, Reply::Welcome(Role::Client)),
@@ -632,6 +668,7 @@ fn every_refusal_and_notice_survives_the_wire() {
         Refusal::Unguarded,
         Refusal::Spent,
         Refusal::Away,
+        Refusal::Untrusted,
         Refusal::Unknown,
         Refusal::Invalid,
     ] {
@@ -645,7 +682,7 @@ fn every_refusal_and_notice_survives_the_wire() {
     assert!(told.iter().all(|text| !text.is_empty()));
     told.sort_unstable();
     told.dedup();
-    assert_eq!(told.len(), 27);
+    assert_eq!(told.len(), 28);
     for news in [
         News::Overview(overview()),
         News::Moments(id(ID), timeline()),
@@ -783,6 +820,9 @@ fn only_the_window_settles_and_a_tool_only_looks() {
                 | "ledger.list"
                 | "ledger.judge"
                 | "ledger.dismiss"
+                | "script.list"
+                | "script.trust"
+                | "script.run"
                 | "organized.keep"
                 | "schedule.add"
                 | "schedule.set"

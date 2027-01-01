@@ -184,6 +184,11 @@ impl Store {
         })
     }
 
+    pub(super) fn project_of(&self, space: Id) -> Option<Id> {
+        let holds = |project: &&Project| project.spaces.iter().any(|one| one.id == space);
+        self.projects().iter().find(holds).map(|project| project.id)
+    }
+
     fn change(&mut self, change: impl FnOnce(&mut Vec<Project>)) -> Result<(), Refusal> {
         let mut next = self.projects.clone().ok_or(Refusal::Unsaved)?;
         change(&mut next);

@@ -13,6 +13,7 @@ mod profiles;
 mod providers;
 mod recipes;
 mod schedules;
+mod scripts;
 mod secret;
 mod spaces;
 mod terminals;

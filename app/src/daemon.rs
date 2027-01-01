@@ -15,6 +15,7 @@ mod organized;
 mod profiles;
 mod role;
 mod schedules;
+mod scripts;
 mod secret;
 mod session;
 pub(crate) use secret::is_secret;
@@ -28,12 +29,12 @@ use crate::turn::Turn;
 use agents::{Agents, Order, masked_ask};
 use excerpt::Words;
 use ghostty::{Job, Spot};
-use git::{Found, Git, Work};
+use git::{Found, Git, Then, Work};
 use kestrel_base::id::Id as Key;
 use kestrel_json::rpc::Id;
 use kestrel_proto::{
     Agent, Ask, Call, Checkup, Condition, Judge as Judged, Mode, News, Overview, Refusal, Reply,
-    Role, Session, Status, answer, notice,
+    Role, Scripts, Service, Session, Status, Watch, answer, notice,
 };
 use kestrel_sys::{
     apple::{ask_for_notices, notify},
@@ -60,7 +61,7 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use store::Store;
-use terminals::Terminals;
+use terminals::{Begun, Task, Terminals};
 
 pub(crate) use agent::locate;
 pub(crate) use log::file as log_file;
@@ -131,6 +132,7 @@ struct Daemon {
     profiles: Profiles,
     schedules: schedules::Schedules,
     terminals: Terminals,
+    trusts: scripts::Trusts,
     agents: Agents,
     occupied: Occupied,
     errands: SyncSender<Errand>,
@@ -256,6 +258,7 @@ fn serve(
         schedules: schedules::Schedules::open(folder("state")?, now()),
         profiles: Profiles::open(home, root),
         terminals: Terminals::open(own),
+        trusts: scripts::Trusts::open(folder("state")?),
         agents,
         occupied,
         errands,
@@ -479,6 +482,14 @@ impl Daemon {
 
     fn worked(&mut self, from: u64, key: Id, result: Result<Found, Refusal>) {
         self.working -= 1;
+        if let Ok(Found::Scripts(space, found, then)) = result {
+            let result = self.scripted((from, &key), space, found, then);
+            self.publish();
+            if let Some(result) = result.transpose() {
+                self.send(from, answer(Some(key), &result).into());
+            }
+            return;
+        }
         let result = result.and_then(|found| match found {
             Found::Branches(project, branches) => {
                 let unopened = self.store.unopened(project, branches)?;
@@ -490,6 +501,7 @@ impl Daemon {
                 path,
             } => self.store.join(project, &name, &path).map(Reply::Added),
             Found::Project(path) => self.store.add(&path).map(Reply::Added),
+            Found::Scripts(..) => Err(Refusal::Invalid),
             Found::Sessions(space, found) => {
                 let found = self.agents.strangers(found);
                 self.found = Some((space, found.clone()));
@@ -501,6 +513,96 @@ impl Daemon {
         }
         self.publish();
         self.send(from, answer(Some(key), &result).into());
+    }
+
+    fn script(
+        &mut self,
+        from: u64,
+        key: &Id,
+        space: Key,
+        then: Then,
+    ) -> Result<Option<Reply>, Refusal> {
+        let (home, folder) = (self.agents.home.clone(), self.place(space)?);
+        let read = move || {
+            let found = scripts::read(&home, Path::new(&folder))?;
+            Ok(Found::Scripts(space, found, then))
+        };
+        self.aside(from, key, read).map(|()| None)
+    }
+
+    fn scripted(
+        &mut self,
+        (from, key): (u64, &Id),
+        space: Key,
+        found: scripts::Found,
+        then: Then,
+    ) -> Result<Option<Reply>, Refusal> {
+        let project = self.store.project_of(space).ok_or(Refusal::Missing)?;
+        let Some((all, digest)) = found else {
+            return match then {
+                Then::List => Ok(Some(Reply::Scripts(None))),
+                _ => Err(Refusal::Missing),
+            };
+        };
+        let trusted = self.trusts.has(project, &digest);
+        let (name, seen) = match then {
+            Then::List => {
+                return Ok(Some(Reply::Scripts(Some(Scripts {
+                    space,
+                    digest,
+                    trusted,
+                    all,
+                }))));
+            }
+            Then::Trust(seen) => {
+                (seen == digest).then_some(()).ok_or(Refusal::Untrusted)?;
+                let written = audit::trusted(&self.agents.audit, project, &digest, now());
+                written.ok_or(Refusal::Unsaved)?;
+                self.trusts.add(project, &digest)?;
+                return Ok(Some(Reply::Done));
+            }
+            Then::Again(id) => {
+                trusted.then_some(()).ok_or(Refusal::Untrusted)?;
+                self.terminals.again(id)?;
+                return Ok(Some(Reply::Done));
+            }
+            Then::Launch(name, seen) => (name, seen),
+        };
+        let trusted = trusted && seen == digest;
+        trusted.then_some(()).ok_or(Refusal::Untrusted)?;
+        if let Some(id) = self.terminals.serving(space, &name) {
+            return Err(Refusal::Taken(id));
+        }
+        let script = all.into_iter().find(|one| one.name == name);
+        let script = script.ok_or(Refusal::Missing)?;
+        let taken = self.terminals.ports();
+        let wants = script.watch.variable.is_some();
+        let port = wants.then(|| scripts::free_port(&taken).ok_or(Refusal::Unopened));
+        let port = port.transpose()?;
+        let service = Service {
+            part: script.part,
+            name,
+            port,
+            healthy: None,
+            restarts: 0,
+        };
+        let words = script.command.into_iter().skip(1);
+        let program = [script.program].into_iter().chain(words).collect();
+        let watch = Watch {
+            port,
+            ..script.watch
+        };
+        let task = Task {
+            script: Some((service, program, watch)),
+            ..Task::default()
+        };
+        let (space, family) = self.store.space(space).ok_or(Refusal::Missing)?;
+        let (id, job) = self.terminals.plan(space, family, task, now())?;
+        let sent = self.errand(from, key, id, job);
+        if sent.is_err() {
+            self.terminals.drop_unopened(id);
+        }
+        sent.map(|()| None)
     }
 
     fn close(&mut self, events: &Receiver<Event>) {
@@ -742,7 +844,10 @@ impl Daemon {
             Call::Open { space, command } => {
                 let (space, family) = self.store.space(space).ok_or(Refusal::Missing)?;
                 Dir::open(Path::new(&space.path)).map_err(|_| Refusal::Unusable)?;
-                let task = (command, None);
+                let task = Task {
+                    command,
+                    ..Task::default()
+                };
                 let (id, job) = self.terminals.plan(space, family, task, now())?;
                 let sent = self.errand(from, key, id, job);
                 if sent.is_err() {
@@ -755,22 +860,54 @@ impl Daemon {
                 return self.errand(from, key, id, job).map(|()| None);
             }
             Call::Begin { id } => {
-                let program = match self.terminals.agent(id)? {
-                    None => Vec::new(),
+                let handed = match self.terminals.agent(id)? {
+                    None => None,
                     Some(agent) => {
                         let folder = self.place(self.agents.agent(agent)?.space)?;
-                        self.agents.handed(agent, &folder)?
+                        Some(self.agents.handed(agent, &folder)?)
                     }
                 };
-                let (space, command) = self.terminals.begin(id, pid, now())?;
+                let Begun {
+                    space,
+                    command,
+                    program,
+                    watch,
+                } = self.terminals.begin(id, pid, now())?;
                 Reply::Begun {
                     folder: self.place(space)?,
                     command,
-                    program,
+                    program: handed.unwrap_or(program),
+                    watch,
                 }
             }
             Call::Finish { id, code } => {
+                let cleaned = self.terminals.cleaned(id).filter(|_| code == 0);
                 self.terminals.finish(id, pid, code, now())?;
+                if let Some(space) = cleaned {
+                    self.store.archive(space, true)?;
+                    self.agents.shelve_within(space, now());
+                }
+                Reply::Done
+            }
+            Call::Scripts { space } => return self.script(from, key, space, Then::List),
+            Call::Trust { space, digest } => {
+                return self.script(from, key, space, Then::Trust(digest));
+            }
+            Call::Launch {
+                space,
+                name,
+                digest,
+            } => return self.script(from, key, space, Then::Launch(name, digest)),
+            Call::Again { id } => {
+                let space = self.terminals.served(id, pid)?;
+                return self.script(from, key, space, Then::Again(id));
+            }
+            Call::Pulse { id, healthy } => {
+                self.terminals.pulse(id, pid, healthy)?;
+                Reply::Done
+            }
+            Call::End { id } => {
+                self.terminals.end(id)?;
                 Reply::Done
             }
             Call::Check => {
@@ -913,7 +1050,10 @@ impl Daemon {
                 let space = self.agents.agent(id)?.space;
                 let (space, family) = self.store.space(space).ok_or(Refusal::Missing)?;
                 self.agents.reopen(id, &space.path, now())?;
-                let task = (None, Some(id));
+                let task = Task {
+                    agent: Some(id),
+                    ..Task::default()
+                };
                 let (terminal, job) = self.terminals.plan(space, family, task, now())?;
                 let sent = self.errand(from, key, terminal, job);
                 if sent.is_err() {

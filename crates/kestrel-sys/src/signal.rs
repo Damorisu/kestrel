@@ -16,9 +16,10 @@ unsafe extern "C" {
 static WRITER: AtomicI32 = AtomicI32::new(-1);
 static PENDING: AtomicU32 = AtomicU32::new(0);
 static READER: OnceLock<PipeReader> = OnceLock::new();
-const ALLOWED: [Signal; 6] = [
+const ALLOWED: [Signal; 7] = [
     Signal::Chld,
     Signal::Int,
+    Signal::Quit,
     Signal::Term,
     Signal::Hup,
     Signal::Usr1,

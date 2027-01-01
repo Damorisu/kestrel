@@ -116,7 +116,7 @@ impl Shell {
 
     pub(super) fn archive_space(&mut self) {
         if let Some(id) = self.extra_space() {
-            self.projects.ask(Call::Archive { id, archived: true });
+            self.leave_space(id);
         }
     }
 

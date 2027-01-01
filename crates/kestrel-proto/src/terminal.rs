@@ -1,13 +1,13 @@
 use crate::material::read_texts;
 use crate::project::is_plain;
-use crate::{Read, Refusal, number, read_id, read_number, text};
+use crate::{Read, Refusal, Service, number, read_id, read_number, text};
 use kestrel_base::id::Id;
 use kestrel_json::{Object, Value};
 use std::collections::HashSet;
 
 pub const MAX_TERMINALS: usize = 200;
 pub const MAX_COMMAND: usize = 1_000;
-const MAX_PROGRAM: usize = 3;
+const MAX_PROGRAM: usize = 65;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -30,6 +30,7 @@ pub struct Terminal {
     pub number: u64,
     pub command: Option<String>,
     pub agent: Option<Id>,
+    pub service: Option<Service>,
     pub opened: u64,
     pub began: Option<u64>,
     pub ended: Option<Ending>,
@@ -68,7 +69,7 @@ fn read_some<T>(value: &Value, key: &str, read: impl FnOnce(&Value) -> Read<T>) 
 
 impl Terminal {
     pub fn stage(&self) -> Stage {
-        let runs = self.command.is_some() || self.agent.is_some();
+        let runs = self.command.is_some() || self.agent.is_some() || self.service.is_some();
         match (self.began, self.ended) {
             _ if self.closed => Stage::Closed,
             (None, _) => Stage::Opening,
@@ -88,6 +89,9 @@ impl Terminal {
         }
         if let Some(agent) = &self.agent {
             members.insert("agent".into(), text(agent.to_string()));
+        }
+        if let Some(service) = &self.service {
+            members.insert("service".into(), service.encode());
         }
         if let Some(began) = self.began {
             members.insert("began".into(), number(began));
@@ -114,6 +118,7 @@ impl Terminal {
             number: read_number(value, "number")?,
             command: read_command(value)?,
             agent: read_some(value, "agent", |value| read_id(value, "agent"))?,
+            service: value.get("service").map(Service::decode).transpose()?,
             opened: read_number(value, "opened")?,
             began: read_some(value, "began", |value| read_number(value, "began"))?,
             ended: ended.map(|at| Ending { at, code }),

@@ -20,6 +20,7 @@ pub(super) fn terminal(project: &Project, number: u64, command: Option<&str>) ->
         began: Some(opened + 1_000),
         ended: None,
         agent: None,
+        service: None,
         closed: false,
     }
 }

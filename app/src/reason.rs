@@ -42,6 +42,7 @@ pub(crate) fn reason(refusal: Refusal) -> &'static str {
         Refusal::Away => {
             "Ghostty에서 이어 열려 있습니다. 그 탭에서 끝내면 여기서 이어 갈 수 있습니다"
         }
+        Refusal::Untrusted => "kestrel.json이나 그 프로그램이 바뀌었습니다. 읽고 다시 신뢰하세요",
         Refusal::Unknown | Refusal::Invalid => "데몬이 요청을 받지 않았습니다",
     }
 }

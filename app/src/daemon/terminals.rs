@@ -4,11 +4,13 @@ use kestrel_base::id::Id;
 use kestrel_guard::mask;
 use kestrel_json::{Number, Object, Value};
 use kestrel_proto::{
-    Ending, MAX_TERMINALS, Refusal, Space, Stage, Terminal, decode_terminals, encode_terminals,
+    Ending, MAX_TERMINALS, Part, Refusal, Service, Space, Stage, Terminal, Watch, decode_terminals,
+    encode_terminals,
 };
 use kestrel_sys::{
     fs::Dir,
     lineage::{proc_info, program},
+    process::terminate,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -24,9 +26,25 @@ struct Process {
     start: (i64, i32),
 }
 
+#[derive(Default)]
+pub(super) struct Task {
+    pub(super) command: Option<String>,
+    pub(super) agent: Option<Id>,
+    pub(super) script: Option<(Service, Vec<String>, Watch)>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Begun {
+    pub(super) space: Id,
+    pub(super) command: Option<String>,
+    pub(super) program: Vec<String>,
+    pub(super) watch: Option<Watch>,
+}
+
 struct Kept {
     shown: Terminal,
     command: Option<String>,
+    script: Option<(Vec<String>, Watch)>,
     placed: Option<u64>,
     spot: Option<Spot>,
     process: Option<Process>,
@@ -100,6 +118,7 @@ impl Terminals {
             let mut kept = Kept {
                 shown,
                 command: None,
+                script: None,
                 placed: None,
                 spot: None,
                 process: None,
@@ -172,9 +191,18 @@ impl Terminals {
         &mut self,
         space: &Space,
         family: &[Space],
-        (command, agent): (Option<String>, Option<Id>),
+        task: Task,
         now: u64,
     ) -> Result<(Id, Job), Refusal> {
+        let Task {
+            command,
+            agent,
+            script,
+        } = task;
+        let (service, script) = match script {
+            Some((service, program, watch)) => (Some(service), Some((program, watch))),
+            None => (None, None),
+        };
         if self.kept.len() >= MAX_TERMINALS {
             let oldest = self.kept.iter().position(|kept| kept.shown.closed);
             self.kept.remove(oldest.ok_or(Refusal::Full)?);
@@ -195,6 +223,7 @@ impl Terminals {
             number: numbers.max().unwrap_or(0).saturating_add(1),
             command: command.as_deref().map(mask),
             agent,
+            service,
             opened: now,
             began: None,
             ended: None,
@@ -204,6 +233,7 @@ impl Terminals {
         self.kept.push(Kept {
             shown,
             command,
+            script,
             placed: None,
             spot: None,
             process: None,
@@ -232,27 +262,83 @@ impl Terminals {
         spot.map(Job::Show).ok_or(Refusal::Missing)
     }
 
-    pub(super) fn begin(
-        &mut self,
-        id: Id,
-        pid: i32,
-        now: u64,
-    ) -> Result<(Id, Option<String>), Refusal> {
+    pub(super) fn begin(&mut self, id: Id, pid: i32, now: u64) -> Result<Begun, Refusal> {
         let kept = self.find(id)?;
         let process = process(pid).filter(|_| kept.shown.began.is_none());
         kept.process = Some(process.ok_or(Refusal::Missing)?);
         kept.shown.began = Some(now);
-        let begun = (kept.shown.space, kept.command.take());
+        let (program, watch) = kept.script.take().unzip();
+        let begun = Begun {
+            space: kept.shown.space,
+            command: kept.command.take(),
+            program: program.unwrap_or_default(),
+            watch,
+        };
         self.changed = true;
         Ok(begun)
     }
 
-    pub(super) fn finish(&mut self, id: Id, pid: i32, code: u8, now: u64) -> Result<(), Refusal> {
+    fn running(&mut self, id: Id, pid: i32) -> Result<&mut Kept, Refusal> {
         let kept = self.find(id)?;
         let own = kept.process.is_some() && kept.process == process(pid);
-        if !own || kept.shown.stage() != Stage::Running {
-            return Err(Refusal::Missing);
-        }
+        let runs = own && kept.shown.stage() == Stage::Running;
+        runs.then_some(kept).ok_or(Refusal::Missing)
+    }
+
+    pub(super) fn served(&mut self, id: Id, pid: i32) -> Result<Id, Refusal> {
+        let kept = self.running(id, pid)?;
+        let service = kept.shown.service.as_ref();
+        service.map(|_| kept.shown.space).ok_or(Refusal::Missing)
+    }
+
+    pub(super) fn again(&mut self, id: Id) -> Result<(), Refusal> {
+        let service = self.find(id)?.shown.service.as_mut();
+        let service = service.ok_or(Refusal::Missing)?;
+        (service.restarts, service.healthy) = (service.restarts + 1, None);
+        self.changed = true;
+        Ok(())
+    }
+
+    pub(super) fn pulse(&mut self, id: Id, pid: i32, healthy: bool) -> Result<(), Refusal> {
+        let service = self.running(id, pid)?.shown.service.as_mut();
+        service.ok_or(Refusal::Missing)?.healthy = Some(healthy);
+        self.changed = true;
+        Ok(())
+    }
+
+    pub(super) fn cleaned(&self, id: Id) -> Option<Id> {
+        let mut all = self.all().filter(|one| one.id == id);
+        let cleans = |one: &Service| one.part == Part::Archive;
+        let one = all.find(|one| one.service.as_ref().is_some_and(cleans))?;
+        Some(one.space)
+    }
+
+    pub(super) fn end(&mut self, id: Id) -> Result<(), Refusal> {
+        let kept = self.find(id)?;
+        let known = kept
+            .process
+            .filter(|known| process(known.pid) == Some(*known));
+        let runs = kept.shown.service.is_some() && kept.shown.stage() == Stage::Running;
+        let known = known.filter(|_| runs).ok_or(Refusal::Missing)?;
+        terminate(known.pid).map_err(|_| Refusal::Missing)
+    }
+
+    pub(super) fn ports(&self) -> Vec<u16> {
+        let live = self.all().filter(|one| !one.closed);
+        live.filter_map(|one| one.service.as_ref()?.port).collect()
+    }
+
+    pub(super) fn serving(&self, space: Id, name: &str) -> Option<Id> {
+        let mut all = self.all().filter(|one| one.space == space);
+        let same = |one: &&Terminal| {
+            let live = matches!(one.stage(), Stage::Opening | Stage::Running);
+            live && one.service.as_ref().is_some_and(|one| one.name == name)
+        };
+        all.find(same).map(|one| one.id)
+    }
+
+    pub(super) fn finish(&mut self, id: Id, pid: i32, code: u8, now: u64) -> Result<(), Refusal> {
+        let kept = self.running(id, pid)?;
         kept.shown.ended = Some(Ending {
             at: now,
             code: Some(code),

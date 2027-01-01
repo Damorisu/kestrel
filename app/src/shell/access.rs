@@ -1,5 +1,4 @@
 use super::agents::HINT as COMPOSER_HINT;
-use super::asks::doing;
 use super::choice::{self, rules};
 use super::commands::{
     ADD_PLAIN, CAP, CHOOSE, ERASE, FORGET_PROFILE, HALT, HELPERS, JOURNAL, KEEP_PROFILE, MANNER,
@@ -107,6 +106,7 @@ impl Shell {
             | Purpose::Helpers(_)
             | Purpose::Question(_)
             | Purpose::Judge(_)
+            | Purpose::Scripts(..)
             | Purpose::Scope(..)
             | Purpose::Cap(_)
             | Purpose::Draft(_)
@@ -641,24 +641,12 @@ impl Shell {
         let Some(card) = &self.card else {
             return Node::new(Key::area(Area::Ask.id()), AxRole::Group, "허용 요청", area);
         };
-        let count = self.projects.asks().len();
-        let heading = format!("허용 요청 {count}");
-        let agent = self.projects.agent_by(card.agent);
-        let who = agent.map_or("", |agent| agent.title.as_str());
-        let place = agent
-            .map(|agent| self.projects.place(agent.space))
-            .unwrap_or_default();
-        let title = if card.is_append() {
-            &card.ask.what
-        } else {
-            doing(card.ask.deed)
-        };
-        let what = format!("{title} · {place}");
+        let [heading, who, what] = self.ask_head(card);
         let mut children = vec![
             Node::new(
                 Key::new(Area::Ask.id(), 1),
                 AxRole::Text,
-                trim_label(&clean_text(who)),
+                trim_label(&clean_text(&who)),
                 area,
             ),
             Node::new(

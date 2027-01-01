@@ -58,6 +58,7 @@ pub(super) const TAKE_ANSWER: u16 = 54;
 pub(super) const REOPEN: u16 = 55;
 pub(super) const ADOPT: u16 = 56;
 pub(super) const JUDGE: u16 = 57;
+pub(super) const SCRIPTS: u16 = 58;
 
 pub(super) const SCHEDULE: u16 = 73;
 pub(super) const HEARTBEAT: u16 = 74;
@@ -104,7 +105,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 71] = [
+const BINDINGS: [Binding; 72] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -145,6 +146,7 @@ const BINDINGS: [Binding; 71] = [
     shifted(MAKE_SPACE, SPACE, "작업 공간 만들기…", "n"),
     keyless(ARCHIVE_SPACE, SPACE, "작업 공간 보관"),
     keyless(RESTORE_SPACE, SPACE, "보관한 작업 공간 되살리기…"),
+    keyless(SCRIPTS, SPACE, "스크립트…"),
     key(NEW_AGENT, AGENT, "새 에이전트", "t"),
     keyless(CHOOSE, AGENT, "도구와 모델 고르기…"),
     keyless(MANNER, AGENT, "방식…"),
@@ -234,7 +236,7 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             TAKE_ANSWER => usable.counsel,
             REOPEN => usable.reopen,
             JUDGE => usable.ledger,
-            ADOPT => usable.space && usable.link,
+            ADOPT | SCRIPTS => usable.space && usable.link,
             RENAME => usable.name,
             RELOCATE | DISCARD => usable.entry,
             Binding::OPEN_PROJECT | Binding::CLONE_INTO | ADD_PLAIN => usable.link,

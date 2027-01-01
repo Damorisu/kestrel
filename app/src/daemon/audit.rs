@@ -1,4 +1,5 @@
 use super::store::append;
+use kestrel_base::id::Id;
 use kestrel_json::{Number, Object, Value, to_string};
 use kestrel_proto::{Act, Agent, Ask, Judge, Judged, Manner, Moment, Organized};
 use kestrel_sys::fs::Dir;
@@ -122,7 +123,20 @@ pub(super) fn settled(dir: &Dir, judged: &Judged, at: u64) -> Option<()> {
     settle(dir, "judged", members, at)
 }
 
-fn settle(dir: &Dir, act: &str, members: [(&str, String); 4], at: u64) -> Option<()> {
+pub(super) fn trusted(dir: &Dir, project: Id, digest: &str, at: u64) -> Option<()> {
+    let members = [
+        ("project", project.to_string()),
+        ("digest", digest.to_owned()),
+    ];
+    settle(dir, "trusted", members, at)
+}
+
+fn settle<const N: usize>(
+    dir: &Dir,
+    act: &str,
+    members: [(&str, String); N],
+    at: u64,
+) -> Option<()> {
     let mut line = begin(act, at);
     for (key, value) in members {
         line.insert(key.into(), Value::String(value));
