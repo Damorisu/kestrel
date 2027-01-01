@@ -15,7 +15,7 @@ use calls::{Seen, share};
 use kestrel_json::{Number, Value, to_string};
 use kestrel_mcp::offers;
 use kestrel_proto::{
-    Access, Act, Ask, Deed, MAX_ASKED, MAX_MODELS, Manner, Model, Provider, clean_name, is_call,
+    Act, Ask, Deed, Grant, MAX_ASKED, MAX_MODELS, Manner, Model, Provider, clean_name, is_call,
     is_model,
 };
 use std::ffi::OsString;
@@ -92,7 +92,7 @@ pub trait Adapter: Send {
 #[derive(Debug, Clone, Copy)]
 pub struct Opening<'a> {
     pub tools: Option<&'a Path>,
-    pub access: Access,
+    pub grant: Grant,
     pub home: &'a str,
     pub folder: &'a str,
     pub session: Option<&'a str>,
@@ -106,23 +106,19 @@ pub struct Opening<'a> {
 #[derive(Default)]
 struct Server {
     command: Option<String>,
-    access: Option<Access>,
+    grant: Grant,
 }
 
 impl Server {
     fn new(opening: Option<&Opening>) -> Self {
         Self {
             command: opening.and_then(|o| o.tools?.to_str()).map(str::to_owned),
-            access: opening.map(|o| match o.access {
-                Access::Adds if o.manner == Manner::Reads => Access::Reads,
-                access => access,
-            }),
+            grant: opening.map(|o| o.grant).unwrap_or_default(),
         }
     }
 
     fn owns(&self, name: &str) -> bool {
-        let offered = self.access.is_some_and(|access| offers(access, name));
-        self.command.is_some() && offered
+        self.command.is_some() && offers(self.grant, name)
     }
 
     fn failed(reason: &str) -> Heard {

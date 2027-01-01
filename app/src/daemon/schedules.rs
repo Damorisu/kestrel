@@ -329,6 +329,7 @@ impl Daemon {
                         setup: setup.clone(),
                         text: s.text.clone(),
                         attached: Vec::new(),
+                        kin: None,
                     };
                     let id = self.agents.run(order, folder, at)?;
                     ready = true;

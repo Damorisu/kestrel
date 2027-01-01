@@ -63,7 +63,7 @@ fn asking<'a>(session: Option<&'a str>, manner: Manner, fence: &'a Fence) -> Ope
     Opening {
         home: "/홈",
         tools: None,
-        access: Access::Reads,
+        grant: Access::Reads.into(),
         folder: "/합성",
         session,
         model: Some("m-1"),
@@ -2026,7 +2026,7 @@ fn codex_note_server_contract() {
         );
     }
     for (server, name, adds, manner, ok) in NOTE_CASES {
-        o.access = if adds { Access::Adds } else { Access::Reads };
+        o.grant = granted(adds, manner);
         o.manner = manner;
         let mut c = Codex::new(7, Some(&o));
         let rules = if manner == Manner::Reads {

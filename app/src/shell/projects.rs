@@ -121,8 +121,10 @@ impl Projects {
         };
         let inside = |space: &Space, depth: usize| {
             let own = |agent: &&Agent| agent.space == space.id && !agent.archived;
-            let crew = self.agents.iter().filter(own);
-            let crew = crew.filter_map(|one| Some(agents::row(one, self.id(one.id)?, depth)));
+            let crew: Vec<_> = self.agents.iter().filter(own).collect();
+            let crew = self.family(&crew).into_iter();
+            let crew = crew
+                .filter_map(|(under, one)| Some(agents::row(one, self.id(one.id)?, depth + under)));
             let own = |terminal: &&Terminal| terminal.space == space.id && !terminal.closed;
             let live = self.terminals.iter().filter(own);
             let live = live.filter_map(|one| Some(terminals::row(one, self.id(one.id)?, depth)));
@@ -540,6 +542,7 @@ impl Shell {
                 | Call::Cap { .. }
                 | Call::Manner { .. }
                 | Call::Notes { .. }
+                | Call::Helpers { .. }
                 | Call::Settle { .. }),
                 result,
             ) => return self.agent_answered(&call, result),

@@ -2,9 +2,9 @@ use super::agents::HINT as COMPOSER_HINT;
 use super::asks::doing;
 use super::choice::{self, rules};
 use super::commands::{
-    ADD_PLAIN, CAP, CHOOSE, ERASE, FORGET_PROFILE, HALT, JOURNAL, KEEP_PROFILE, MANNER, NEW_AGENT,
-    NEW_NOTE, OPEN_PALETTE, OPEN_TERMINAL, SEARCH_NOTES, SEND, SWITCH_NOTE, TODAY, TOGGLE_CONTEXT,
-    TOGGLE_SIDEBAR, hint,
+    ADD_PLAIN, CAP, CHOOSE, ERASE, FORGET_PROFILE, HALT, HELPERS, JOURNAL, KEEP_PROFILE, MANNER,
+    NEW_AGENT, NEW_NOTE, OPEN_PALETTE, OPEN_TERMINAL, SEARCH_NOTES, SEND, SWITCH_NOTE, TODAY,
+    TOGGLE_CONTEXT, TOGGLE_SIDEBAR, hint,
 };
 use super::places::{self, Purpose};
 use super::regions::{Area, Regions};
@@ -79,7 +79,7 @@ impl Shell {
     fn send_is_guarded(&self) -> bool {
         let agent = self.talking_to().map(|agent| agent.setup.clone());
         let setup = agent.unwrap_or_else(|| self.projects.choice());
-        setup.is_plain() || setup.notes.is_some()
+        setup.is_plain() || !setup.grant().is_empty()
     }
 
     fn is_area_guarded(&self, area: Area) -> bool {
@@ -96,13 +96,15 @@ impl Shell {
         };
         match &palette.purpose {
             Purpose::Open => match u16::try_from(id.0) {
-                Ok(MANNER | CAP | KEEP_PROFILE | ADD_PLAIN | FORGET_PROFILE | JOURNAL | ERASE) => {
-                    true
-                }
+                Ok(
+                    MANNER | CAP | HELPERS | KEEP_PROFILE | ADD_PLAIN | FORGET_PROFILE | JOURNAL
+                    | ERASE,
+                ) => true,
                 Ok(SEND) => self.send_is_guarded(),
                 _ => false,
             },
             Purpose::Manner(_)
+            | Purpose::Helpers(_)
             | Purpose::Scope(..)
             | Purpose::Cap(_)
             | Purpose::Draft(_)

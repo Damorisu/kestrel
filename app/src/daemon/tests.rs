@@ -3,6 +3,7 @@ mod codex;
 mod commands;
 mod crew;
 mod errands;
+mod helpers;
 mod journal;
 mod organize;
 mod organized;

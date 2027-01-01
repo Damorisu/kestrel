@@ -416,6 +416,7 @@ mod tests {
             past: Past::default(),
             archived: false,
             note: None,
+            kin: None,
         }
     }
 

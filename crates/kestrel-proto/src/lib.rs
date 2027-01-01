@@ -12,9 +12,9 @@ mod terminal;
 mod wire;
 
 pub use agent::{
-    Act, Agent, Ask, Checkup, Condition, Deed, End, Judge, MAX_AGENTS, MAX_ASKED, MAX_ASKS,
-    MAX_BRIEF, MAX_DETAIL, MAX_INSTRUCTION, MAX_MODELS, MAX_MOMENTS, MAX_TRAIL, MAX_WRITING, Model,
-    Moment, Noted, Past, Timeline, clean_instruction, is_call,
+    Act, Agent, Ask, Bond, Checkup, Condition, Deed, End, Judge, Kin, MAX_AGENTS, MAX_ASKED,
+    MAX_ASKS, MAX_BRIEF, MAX_DETAIL, MAX_INSTRUCTION, MAX_MODELS, MAX_MOMENTS, MAX_TRAIL,
+    MAX_WRITING, Model, Moment, Noted, Past, Timeline, clean_instruction, is_call,
 };
 pub use excerpt::{Excerpt, MAX_ATTACHED, MAX_EXCERPT, MAX_EXCERPTS};
 pub use label::{join_title, split_title};
@@ -25,7 +25,7 @@ pub use project::{
     encode_projects, is_branch, is_path,
 };
 pub use setup::{
-    Access, MAX_NOTE, MAX_PROFILES, Manner, Notes, Profile, Provider, Setup, clean_note,
+    Access, Grant, MAX_NOTE, MAX_PROFILES, Manner, Notes, Profile, Provider, Setup, clean_note,
     decode_profiles, encode_profiles, is_model,
 };
 pub use source::{MAX_BRANCHES, Source, clean_branch, clean_repository, repository_name};
@@ -182,6 +182,10 @@ pub enum Call {
     Journal {
         vault: Option<String>,
     },
+    Helpers {
+        id: Id,
+        allowed: bool,
+    },
     Organized {
         vault: String,
     },
@@ -217,7 +221,7 @@ pub struct Overview {
 pub enum Reply {
     Done,
     Welcome(Role),
-    Tools(Access),
+    Tools(Grant),
     Tool {
         text: String,
         failed: bool,
@@ -416,6 +420,7 @@ impl Call {
             Self::Keep { .. } => "profile.keep",
             Self::Forget { .. } => "profile.forget",
             Self::Journal { .. } => "journal.set",
+            Self::Helpers { .. } => "agent.helpers",
             Self::Organized { .. } => "organized.list",
             Self::Confirm { .. } => "organized.keep",
         }
@@ -437,9 +442,10 @@ impl Call {
             | Self::Keep { .. }
             | Self::Forget { .. }
             | Self::Journal { .. }
+            | Self::Helpers { .. }
             | Self::Organized { .. }
             | Self::Confirm { .. } => role == Role::App,
-            Self::Run { setup, .. } if setup.is_plain() || setup.notes.is_some() => {
+            Self::Run { setup, .. } if setup.is_plain() || !setup.grant().is_empty() => {
                 role == Role::App
             }
             Self::Run { attached, .. } | Self::Say { attached, .. } if !attached.is_empty() => {
@@ -568,6 +574,10 @@ impl Call {
                 }
                 Value::Object(members)
             }
+            Self::Helpers { id, allowed } => object([
+                ("id", text(id.to_string())),
+                ("allowed", Value::Bool(*allowed)),
+            ]),
             Self::Organized { vault } => object([("vault", text(vault))]),
             Self::Confirm { id, path, digest } => object([
                 ("id", text(id.to_string())),
@@ -705,6 +715,10 @@ impl Call {
             "journal.set" => Self::Journal {
                 vault: read_vault(params, "vault")?,
             },
+            "agent.helpers" => Self::Helpers {
+                id: read_id(params, "id")?,
+                allowed: read_flag(params, "allowed")?.ok_or(Refusal::Invalid)?,
+            },
             "organized.list" => Self::Organized {
                 vault: read_vault(params, "vault")?.ok_or(Refusal::Invalid)?,
             },
@@ -775,7 +789,7 @@ impl Reply {
     fn encode(&self) -> Value {
         match self {
             Self::Done => object([]),
-            Self::Tools(access) => object([("access", text(access.name()))]),
+            Self::Tools(grant) => grant.encode(),
             Self::Tool { text: t, failed } => {
                 object([("text", text(t)), ("failed", Value::Bool(*failed))])
             }
@@ -800,9 +814,7 @@ impl Reply {
 
     pub fn decode(call: &Call, value: &Value) -> Read<Self> {
         Ok(match call {
-            Call::Hello { mode: Mode::Tools } => {
-                Self::Tools(read_word(value, "access", &setup::ACCESSES)?)
-            }
+            Call::Hello { mode: Mode::Tools } => Self::Tools(Grant::decode(value)?),
             Call::Tool { .. } => Self::Tool {
                 text: read_text(value, "text")?.into(),
                 failed: read_flag(value, "failed")?.ok_or(Refusal::Invalid)?,
@@ -846,6 +858,7 @@ impl Reply {
             | Call::Say { .. }
             | Call::Journal { .. }
             | Call::Confirm { .. }
+            | Call::Helpers { .. }
             | Call::Halt { .. }
             | Call::Shelve { .. }
             | Call::Describe { .. }

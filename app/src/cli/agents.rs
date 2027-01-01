@@ -312,6 +312,7 @@ fn order(seen: &Overview, order: Order, space: Id) -> Result<Call, Error> {
         cap: order.cap.unwrap_or(base.cap),
         command: base.command.filter(|_| same),
         organizing: None,
+        helpers: base.helpers && same,
     };
     let text = order.text;
     let setup = asks(setup)?;
@@ -413,6 +414,7 @@ mod tests {
             past: Past::default(),
             archived: false,
             note: None,
+            kin: None,
         }
     }
 

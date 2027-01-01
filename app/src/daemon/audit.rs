@@ -14,6 +14,8 @@ pub(super) enum Decision<'a> {
     Expelled(&'a str),
     Notes(Option<kestrel_proto::Notes>),
     Erased,
+    Helpers(bool),
+    Spawned(&'a str, u64),
 }
 
 fn text(text: &str) -> Value {
@@ -79,6 +81,17 @@ pub(super) fn record(dir: &Dir, agent: &Agent, decision: &Decision, at: u64) -> 
             line
         }
         Decision::Erased => begin("erased", at),
+        Decision::Helpers(allowed) => {
+            let mut line = begin("helpers", at);
+            line.insert("allowed".into(), Value::Bool(*allowed));
+            line
+        }
+        Decision::Spawned(tool, cap) => {
+            let mut line = begin("spawned", at);
+            line.insert("tool".into(), text(tool));
+            line.insert("cap".into(), number(*cap));
+            line
+        }
     };
     line.insert("agent".into(), text(&agent.id.to_string()));
     line.insert("space".into(), text(&agent.space.to_string()));

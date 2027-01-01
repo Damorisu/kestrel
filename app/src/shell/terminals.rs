@@ -134,15 +134,26 @@ pub(super) fn log(
         };
         Some((terminal.space, part))
     });
+    let parent = |agent: &Agent| {
+        let of = agent.kin?.of;
+        let mut crew = crew.iter();
+        let same = |one: &&&Agent| one.id == of && one.space == agent.space;
+        id(crew.find(same)?.id)
+    };
     let agents = crew.iter().filter_map(|agent| {
-        let part = agents::part(agent, id(agent.id)?);
+        let part = agents::part(agent, id(agent.id)?, parent(agent).is_some());
         Some((agent.space, part))
     });
+    let last = if crew.iter().any(|agent| parent(agent).is_some()) {
+        3
+    } else {
+        2
+    };
     let mut within: Vec<_> = agents.chain(parts).collect();
     within.sort_by_cached_key(|(space, _)| rank(*space));
     let within = within.into_iter().map(|(_, part)| part);
     let shells = crew.iter();
-    let shells = shells.filter_map(|agent| agents::shell(agent, id(agent.id)?));
+    let shells = shells.filter_map(|agent| agents::shell(agent, id(agent.id)?, last));
     let shells = (1_usize..).zip(shells).map(|(number, shell)| Part {
         title: format!("셸 {number}"),
         ..shell
@@ -151,7 +162,8 @@ pub(super) fn log(
     let told = terminals.iter();
     let told = told.filter_map(|one| Some(records(one, ends(one.space, one.id)?)));
     let asked = crew.iter();
-    let asked = asked.filter_map(|one| Some(agents::records(one, ends(one.space, one.id)?)));
+    let asked =
+        asked.filter_map(|one| Some(agents::records(one, ends(one.space, one.id)?, parent(one))));
     let mut told: Vec<_> = told.flatten().chain(asked.flatten()).collect();
     told.sort_by_key(|(at, _)| *at);
     Log {

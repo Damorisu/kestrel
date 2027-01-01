@@ -185,7 +185,7 @@ impl Notes {
                 }
                 Ok(Outcome::Text(out.join("\n")))
             }
-            Action::Agents | Action::Save { .. } => Err(MISSING),
+            _ => Err(MISSING),
         }
     }
 }

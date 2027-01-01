@@ -1,6 +1,6 @@
 use kestrel_agent::{Answer, Heard};
 use kestrel_json::{Value, parse, to_string};
-use kestrel_proto::{Act, Ask, Deed, End, Manner};
+use kestrel_proto::{Access, Act, Ask, Deed, End, Grant, Manner};
 
 pub const NOTE_CASES: [(&str, &str, bool, Manner, bool); 9] = [
     ("kestrel", "read_note", false, Manner::Reads, true),
@@ -253,4 +253,9 @@ pub fn shuffled<A: kestrel_agent::Adapter>(
             assert_eq!(gone, expected);
         }
     }
+}
+
+pub fn granted(adds: bool, manner: Manner) -> Grant {
+    let adds = adds && manner != Manner::Reads;
+    Grant::from(if adds { Access::Adds } else { Access::Reads })
 }
