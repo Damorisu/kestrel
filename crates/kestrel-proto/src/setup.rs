@@ -23,6 +23,13 @@ pub enum Manner {
     Reads,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Reads,
+    Adds,
+    Saves,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notes {
     pub vault: String,
@@ -89,6 +96,11 @@ pub(crate) const PROVIDERS: [(Provider, &str); 4] = [
     (Provider::Plain, "command"),
 ];
 const MANNERS: [(Manner, &str); 2] = [(Manner::Asks, "ask"), (Manner::Reads, "read")];
+pub(crate) const ACCESSES: [(Access, &str); 3] = [
+    (Access::Reads, "reads"),
+    (Access::Adds, "adds"),
+    (Access::Saves, "saves"),
+];
 
 pub fn is_model(id: &str) -> bool {
     let known = |c: u8| c.is_ascii_alphanumeric() || b"-_.:/[]".contains(&c);
@@ -138,6 +150,12 @@ pub(crate) fn put_manner(members: &mut Object, manner: Manner) {
     }
 }
 
+impl Access {
+    pub fn name(&self) -> &'static str {
+        word(&ACCESSES, self)
+    }
+}
+
 impl Provider {
     pub const ALL: [Self; 3] = [Self::Claude, Self::Agy, Self::Codex];
 
@@ -166,6 +184,11 @@ impl Setup {
 
     pub fn is_plain(&self) -> bool {
         self.provider == Provider::Plain
+    }
+
+    pub fn access(&self) -> Option<Access> {
+        let adds = self.notes.as_ref()?.adds && self.manner != Manner::Reads;
+        Some(if adds { Access::Adds } else { Access::Reads })
     }
 
     pub(crate) fn put(&self, members: &mut Object, model: &str) {

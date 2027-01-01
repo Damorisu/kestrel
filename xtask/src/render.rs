@@ -4,8 +4,15 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const VIEWS: [&str; 7] = [
-    "shell", "palette", "note", "edit", "search", "tasks", "agent",
+const VIEWS: [&str; 8] = [
+    "shell",
+    "palette",
+    "note",
+    "edit",
+    "search",
+    "tasks",
+    "organized",
+    "agent",
 ];
 const THEMES: [&str; 2] = ["light", "dark"];
 const SIZES: [(u32, u32); 3] = [(960, 600), (1440, 900), (2560, 1440)];

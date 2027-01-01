@@ -29,6 +29,7 @@ version = "0.0.0"
 dependencies = [
  "kestrel-base",
  "kestrel-json",
+ "kestrel-mcp",
  "kestrel-proto",
 ]
 
@@ -90,6 +91,7 @@ version = "0.0.0"
 dependencies = [
  "kestrel-base",
  "kestrel-json",
+ "kestrel-proto",
 ]
 
 [[package]]

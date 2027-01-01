@@ -13,8 +13,10 @@ pub use plain::{Errand, Plain, SHORTENED, Screen, errand};
 
 use calls::{Seen, share};
 use kestrel_json::{Number, Value, to_string};
+use kestrel_mcp::offers;
 use kestrel_proto::{
-    Act, Ask, Deed, MAX_ASKED, MAX_MODELS, Manner, Model, Provider, clean_name, is_call, is_model,
+    Access, Act, Ask, Deed, MAX_ASKED, MAX_MODELS, Manner, Model, Provider, clean_name, is_call,
+    is_model,
 };
 use std::ffi::OsString;
 use std::path::Path;
@@ -90,7 +92,7 @@ pub trait Adapter: Send {
 #[derive(Debug, Clone, Copy)]
 pub struct Opening<'a> {
     pub tools: Option<&'a Path>,
-    pub adds: bool,
+    pub access: Access,
     pub home: &'a str,
     pub folder: &'a str,
     pub session: Option<&'a str>,
@@ -104,23 +106,23 @@ pub struct Opening<'a> {
 #[derive(Default)]
 struct Server {
     command: Option<String>,
-    adds: bool,
+    access: Option<Access>,
 }
 
 impl Server {
     fn new(opening: Option<&Opening>) -> Self {
         Self {
             command: opening.and_then(|o| o.tools?.to_str()).map(str::to_owned),
-            adds: opening.is_some_and(|o| o.adds && o.manner != Manner::Reads),
+            access: opening.map(|o| match o.access {
+                Access::Adds if o.manner == Manner::Reads => Access::Reads,
+                access => access,
+            }),
         }
     }
 
     fn owns(&self, name: &str) -> bool {
-        self.command.is_some()
-            && (matches!(
-                name,
-                "list_agents" | "list_notes" | "read_note" | "search_notes"
-            ) || self.adds && name == "append_to_note")
+        let offered = self.access.is_some_and(|access| offers(access, name));
+        self.command.is_some() && offered
     }
 
     fn failed(reason: &str) -> Heard {

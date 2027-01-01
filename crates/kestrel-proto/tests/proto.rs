@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 const ID: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Y";
 const OTHER: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Z";
-const CALLS: [&str; 43] = [
+const CALLS: [&str; 45] = [
     r#""hello","params":{"mode":"window"}"#,
     r#""status""#,
     r#""stop""#,
@@ -51,7 +51,10 @@ const CALLS: [&str; 43] = [
     r#""agent.sign_in","params":{"provider":"codex"}"#,
     r#""journal.set","params":{"vault":"/노트"}"#,
     r#""journal.set","params":{}"#,
+    r#""organized.list","params":{"vault":"/노트"}"#,
+    r#""organized.keep","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","path":"정리/표.md","digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}"#,
 ];
+const DIGEST: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
 fn id(text: &str) -> Id {
     Id::parse(text).unwrap()
@@ -331,7 +334,28 @@ fn overview() -> Overview {
         checkups: checkups(),
         profiles: profiles(),
         journal: Some("/노트".into()),
+        organized: 3,
     }
+}
+
+fn organized() -> Vec<Organized> {
+    let first = Organized {
+        id: id(ID),
+        vault: "/노트".into(),
+        path: "정리/표.md".into(),
+        form: "decision".into(),
+        agent: id(OTHER),
+        sources: vec!["세션/표 고치기".into()],
+        created: 1_800_000_000_000,
+        kept: Some(DIGEST.into()),
+    };
+    let second = Organized {
+        id: id(OTHER),
+        sources: Vec::new(),
+        kept: None,
+        ..first.clone()
+    };
+    vec![first, second]
 }
 
 fn read_call(rest: &str) -> Result<Call, Refusal> {
@@ -383,6 +407,7 @@ fn every_result_survives_the_wire() {
     let agents = [19, 22, 24, 26, 27, 28, 31, 33, 36].map(|n| read_call(CALLS[n]).unwrap());
     let [run, cap, say, shelve, follow, settle, manner, keep, forget] = agents;
     let [describe, erase, enter] = [37, 39, 40].map(|n| read_call(CALLS[n]).unwrap());
+    let [gather, confirm] = [43, 44].map(|n| read_call(CALLS[n]).unwrap());
     let many = (0..MAX_BRANCHES).map(|n| format!("feat/{n}")).collect();
     for (call, reply) in [
         (&branches, Reply::Branches(Vec::new())),
@@ -418,6 +443,9 @@ fn every_result_survives_the_wire() {
         (&erase, Reply::Done),
         (&follow, Reply::Timeline(timeline())),
         (&follow, Reply::Timeline(Timeline::default())),
+        (&gather, Reply::Organized(organized())),
+        (&gather, Reply::Organized(Vec::new())),
+        (&confirm, Reply::Done),
     ] {
         let line = answer(Some(key(9)), &Ok(reply.clone()));
         let Some(Incoming::Answer(back, value)) = read_incoming(line.as_bytes()) else {
@@ -598,6 +626,8 @@ fn only_the_window_settles_and_a_tool_only_looks() {
                 | "profile.keep"
                 | "profile.forget"
                 | "journal.set"
+                | "organized.list"
+                | "organized.keep"
         );
         let unasked = matches!(&call, Call::Run { setup, .. } if setup.is_plain());
         let window = decides || unasked;
@@ -649,6 +679,40 @@ fn a_list_that_breaks_a_limit_is_refused() {
     assert_eq!(grown(MAX_SPACES / MAX_FAMILY, MAX_FAMILY), Some(5));
     assert_eq!(grown(MAX_SPACES / MAX_FAMILY + 1, MAX_FAMILY), None);
     assert_eq!(grown(1, MAX_FAMILY + 1), None);
+}
+
+#[test]
+fn a_record_of_organized_notes_that_breaks_a_limit_is_refused() {
+    let whole = organized();
+    assert_eq!(decode_organized(&encode_organized(&whole)), Some(whole));
+    for change in [
+        |one: &mut Organized| one.vault = "노트".into(),
+        |one: &mut Organized| one.path = String::new(),
+        |one: &mut Organized| one.path = "정리/../../밖.md".into(),
+        |one: &mut Organized| one.form = String::new(),
+        |one: &mut Organized| one.form = "Decision".into(),
+        |one: &mut Organized| one.form = "d".repeat(21),
+        |one: &mut Organized| one.sources = vec!["가\n나".into()],
+        |one: &mut Organized| one.sources = vec!["가".into(); 201],
+        |one: &mut Organized| one.kept = Some(DIGEST.to_uppercase()),
+        |one: &mut Organized| one.kept = Some("ab".into()),
+    ] {
+        let mut all = organized();
+        change(&mut all[0]);
+        assert_eq!(decode_organized(&encode_organized(&all)), None, "{all:?}");
+    }
+    let many = vec![organized().remove(1); 5_001];
+    assert_eq!(decode_organized(&encode_organized(&many)), None);
+    let keep = CALLS[44];
+    for (from, to) in [
+        (DIGEST, "ba78"),
+        ("정리/표.md", "../표.md"),
+        ("정리/표.md", ""),
+        (ID, "01"),
+    ] {
+        let broken = read_call(&keep.replace(from, to));
+        assert_eq!(broken, Err(Refusal::Invalid), "{to}");
+    }
 }
 
 #[test]
@@ -1216,6 +1280,7 @@ fn the_longest_list_fits_in_one_line() {
             })
             .collect(),
         journal: Some(format!("/{}", "\"".repeat(1_023))),
+        organized: u64::MAX,
     });
     let line = notice(&news);
     assert!(line.len() <= MAX_REPLY, "{}", line.len());
@@ -1414,7 +1479,10 @@ fn notes_are_optional_and_tools_have_no_agent_argument() {
     assert!(!change.allows(Role::Client));
     for (call, reply) in [
         (change, Reply::Done),
-        (Call::Hello { mode: Mode::Tools }, Reply::Tools(true)),
+        (
+            Call::Hello { mode: Mode::Tools },
+            Reply::Tools(Access::Adds),
+        ),
         (
             Call::Tool {
                 name: "list_agents".into(),

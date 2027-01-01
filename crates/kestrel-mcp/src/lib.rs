@@ -3,11 +3,25 @@ use kestrel_json::{
     rpc::{self, Id, Message, Mode, RpcError},
     to_string,
 };
+use kestrel_proto::Access;
 use std::collections::HashMap;
 
 pub const MAX_LINE: usize = 1 << 20;
+pub const MAX_BODY: usize = 256 << 10;
+pub const MAX_TITLE: usize = 120;
+pub const FORMS: [&str; 8] = [
+    "summary",
+    "decision",
+    "comparison",
+    "checklist",
+    "flowchart",
+    "sequence",
+    "mindmap",
+    "timeline",
+];
 const CURRENT: &str = "2025-11-25";
 const APPEND: &str = "append_to_note";
+const SAVE: &str = "save_organized_note";
 
 fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
     let mut o = Object::new();
@@ -56,7 +70,29 @@ const TOOLS: &[Tool] = &[
         description: "같은 프로젝트의 에이전트 이름과 도구, 상태를 나열한다.",
         fields: &[],
     },
+    Tool {
+        name: SAVE,
+        description: "정리한 글을 볼트의 정리 폴더에 새 초안으로 저장한다. 사용자가 보고 확정한다. \
+            body는 마크다운이고 form마다 있어야 하는 것이 있다. \
+            summary: `## 요점` 아래 목록 1~30개. \
+            decision: `## 맥락`, `## 결정`, `## 근거`, `## 대안` 제목과 그 아래 글. \
+            comparison: 열 2개, 본문 2행 이상인 표. \
+            checklist: `- [ ]` 항목. \
+            flowchart, sequence, mindmap, timeline: 그 종류의 mermaid 코드 블록. \
+            속성(---)은 쓰지 않는다. 출처와 상태는 앱이 적는다.",
+        fields: &["form", "title", "body"],
+    },
 ];
+
+pub fn offers(access: Access, name: &str) -> bool {
+    let known = TOOLS.iter().any(|tool| tool.name == name);
+    known
+        && match access {
+            Access::Reads => !matches!(name, APPEND | SAVE),
+            Access::Adds => true,
+            Access::Saves => name == SAVE,
+        }
+}
 
 fn range(key: &str) -> Option<(u64, u64)> {
     match key {
@@ -94,6 +130,15 @@ impl Tool {
                         ("minLength", num(1)),
                         ("maxLength", num(16384)),
                     ]),
+                    "form" => obj([
+                        ("type", text("string")),
+                        ("enum", Value::Array(FORMS.map(text).into())),
+                    ]),
+                    "title" => obj([
+                        ("type", text("string")),
+                        ("minLength", num(1)),
+                        ("maxLength", num(MAX_TITLE as u64)),
+                    ]),
                     _ => obj([("type", text("string"))]),
                 }
             };
@@ -106,7 +151,10 @@ impl Tool {
             ("additionalProperties", Value::Bool(false)),
         ]);
         let hints = obj([
-            ("readOnlyHint", Value::Bool(self.name != APPEND)),
+            (
+                "readOnlyHint",
+                Value::Bool(offers(Access::Reads, self.name)),
+            ),
             ("destructiveHint", Value::Bool(false)),
             ("openWorldHint", Value::Bool(false)),
         ]);
@@ -129,13 +177,18 @@ pub enum Action<'a> {
     List(Option<&'a str>),
     Read(&'a str, usize, usize),
     Append(&'a str, &'a str),
+    Save {
+        form: &'a str,
+        title: &'a str,
+        body: &'a str,
+    },
     Agents,
 }
 
-pub fn check<'a>(name: &str, args: &'a Value, adds: bool) -> Result<Action<'a>, &'static str> {
+pub fn check<'a>(name: &str, args: &'a Value, access: Access) -> Result<Action<'a>, &'static str> {
     let tool = TOOLS
         .iter()
-        .find(|t| t.name == name && (adds || name != APPEND))
+        .find(|tool| tool.name == name && offers(access, name))
         .ok_or("tools/list에 있는 도구를 고르세요")?;
     let o = args.as_object().ok_or("arguments에 객체를 주세요")?;
     if o.iter().any(|(k, _)| !tool.fields.contains(&k)) {
@@ -174,6 +227,19 @@ pub fn check<'a>(name: &str, args: &'a Value, adds: bool) -> Result<Action<'a>, 
             }
             Action::Append(string("path")?, t)
         }
+        SAVE => {
+            let (form, title, body) = (string("form")?, string("title")?, string("body")?);
+            if !FORMS.contains(&form) {
+                return Err("form을 스키마의 이름 가운데 하나로 주세요");
+            }
+            if !(1..=MAX_TITLE).contains(&title.trim().chars().count()) {
+                return Err("title을 1~120자로 주세요");
+            }
+            if body.trim().is_empty() || body.len() > MAX_BODY {
+                return Err("body를 256 KiB까지 주세요");
+            }
+            Action::Save { form, title, body }
+        }
         _ => Action::Agents,
     })
 }
@@ -193,7 +259,7 @@ pub enum Step {
 
 pub struct Server {
     version: String,
-    tools: Result<bool, String>,
+    tools: Result<Access, String>,
     ready: bool,
     pending: HashMap<Id, (Option<Value>, u64)>,
 }
@@ -225,7 +291,7 @@ fn result(id: Id, s: &str, failed: bool) -> String {
 }
 
 impl Server {
-    pub fn new(version: &str, tools: Result<bool, String>) -> Self {
+    pub fn new(version: &str, tools: Result<Access, String>) -> Self {
         Self {
             version: version.into(),
             tools,
@@ -292,7 +358,7 @@ impl Server {
             "tools/list" => {
                 let tools = TOOLS
                     .iter()
-                    .filter(|t| self.tools.as_ref().is_ok_and(|a| *a || t.name != APPEND))
+                    .filter(|t| self.tools.as_ref().is_ok_and(|a| offers(*a, t.name)))
                     .map(Tool::schema)
                     .collect();
                 obj([("tools", Value::Array(tools))])
@@ -374,7 +440,7 @@ mod tests {
 
     #[test]
     fn negotiation_and_discovery() {
-        let mut s = Server::new("test", Ok(true));
+        let mut s = Server::new("test", Ok(Access::Adds));
         assert!(sent(&mut s, b"[]").contains("-32600"));
         assert!(sent(&mut s, b"{").contains("-32700"));
         assert!(sent(&mut s, CALL.as_bytes()).contains("-32002"));
@@ -405,7 +471,12 @@ mod tests {
 
     #[test]
     fn advertised_access_and_schemas() {
-        for (access, n) in [(Ok(true), 5), (Ok(false), 4), (Err("denied".into()), 0)] {
+        for (access, n) in [
+            (Ok(Access::Adds), 6),
+            (Ok(Access::Reads), 4),
+            (Ok(Access::Saves), 1),
+            (Err("denied".into()), 0),
+        ] {
             let mut s = Server::new("test", access);
             s.take(INIT);
             let list = sent(&mut s, br#"{"jsonrpc":"2.0","id":0,"method":"tools/list"}"#);
@@ -420,8 +491,9 @@ mod tests {
             assert_eq!(tools.len(), n);
             for tool in tools {
                 assert!(to_string(tool).unwrap().len() < 5000);
-                let write = tool.get("name") == Some(&text(APPEND));
-                assert!(!write || n == 5);
+                let name = tool.get("name").and_then(Value::as_str).unwrap();
+                let write = matches!(name, APPEND | SAVE);
+                assert!(!write || n == 6 || name == SAVE && n == 1);
                 assert_eq!(
                     tool.get("annotations").unwrap().get("readOnlyHint"),
                     Some(&Value::Bool(!write))
@@ -439,7 +511,7 @@ mod tests {
 
     #[test]
     fn limits_cancel_and_reuse() {
-        let mut s = Server::new("test", Ok(true));
+        let mut s = Server::new("test", Ok(Access::Adds));
         s.take(INIT);
         for i in 0..16 {
             assert!(matches!(
@@ -470,7 +542,7 @@ mod tests {
 
     #[test]
     fn wrong_arguments_are_results() {
-        let mut s = Server::new("test", Ok(true));
+        let mut s = Server::new("test", Ok(Access::Adds));
         s.take(INIT);
         assert!(
             sent(&mut s, CALL.replace("list_agents", "read_note").as_bytes())
@@ -497,25 +569,29 @@ mod tests {
                 obj([("path", text("a")), ("text", text(&"한".repeat(5462)))]),
             ),
         ] {
-            assert!(check(name, &args, true).is_err())
+            assert!(check(name, &args, Access::Adds).is_err())
         }
         assert!(
             check(
                 "append_to_note",
                 &obj([("path", text("a")), ("text", text(&"x".repeat(16385)))]),
-                true
+                Access::Adds
             )
             .is_err()
         );
         let a = obj([("path", text("a")), ("text", text(&"x".repeat(16384)))]);
-        assert!(check(APPEND, &a, true).is_ok());
-        assert!(check(APPEND, &a, false).is_err());
+        assert!(check(APPEND, &a, Access::Adds).is_ok());
+        assert!(check(APPEND, &a, Access::Reads).is_err());
         assert!(matches!(
-            check("search_notes", &obj([("query", text("a"))]), false),
+            check("search_notes", &obj([("query", text("a"))]), Access::Reads),
             Ok(Action::Search(_, 20))
         ));
         assert!(matches!(
-            check("read_note", &obj([("path", text("a"))]), false),
+            check("read_note", &obj([("path", text("a"))]), Access::Saves).or(check(
+                "read_note",
+                &obj([("path", text("a"))]),
+                Access::Reads
+            )),
             Ok(Action::Read(_, 1, 1000))
         ));
     }
@@ -527,7 +603,7 @@ mod tests {
             "mcp",
             &[INIT, CALL.as_bytes(), CANCEL.as_bytes()],
             |bytes| {
-                let mut s = Server::new("test", Ok(true));
+                let mut s = Server::new("test", Ok(Access::Adds));
                 s.take(INIT);
                 let mut pending = std::collections::HashSet::new();
                 let mut take = |line: &[u8]| {

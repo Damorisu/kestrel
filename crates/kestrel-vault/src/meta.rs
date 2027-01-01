@@ -1,5 +1,6 @@
 use crate::address::local;
 use crate::path::stem;
+use kestrel_base::sha256;
 use kestrel_md::{Block, Document, Item, Kind, Part, Property, Span, Value, parse, plain};
 use kestrel_text::hangul::to_nfc;
 use std::collections::HashSet;
@@ -38,6 +39,7 @@ pub struct Meta {
     pub tasks: Vec<Task>,
     pub tags: Vec<String>,
     pub properties: Vec<Property>,
+    pub digest: Option<[u8; 32]>,
 }
 
 pub fn fold(name: &str) -> String {
@@ -215,7 +217,25 @@ fn short(property: Property) -> Property {
     }
 }
 
+fn after_front<'a>(text: &'a str, document: &Document) -> &'a str {
+    let Some(front) = &document.front else {
+        return text;
+    };
+    let rest = text.get(front.end..).unwrap_or_default();
+    rest.split_once('\n').map_or("", |(_, rest)| rest)
+}
+
+pub fn body(text: &str) -> &str {
+    parse(text).map_or(text, |document| after_front(text, &document))
+}
+
 impl Meta {
+    fn is_organized(&self) -> bool {
+        let mut known = self.properties.iter();
+        let kind = known.find(|property| property.name == "type");
+        kind.is_some_and(|kind| kind.value.to_string() == "organized")
+    }
+
     pub fn read(path: &str, text: &str) -> Self {
         parse(text).map_or_else(
             |_| Self::default(),
@@ -235,6 +255,10 @@ impl Meta {
         reader.front(document);
         reader.inlines(document, 0, true);
         reader.meta.tasks.sort_unstable_by_key(|task| task.at);
+        if reader.meta.is_organized() {
+            let body = after_front(text, document);
+            reader.meta.digest = Some(sha256::digest(body.as_bytes()));
+        }
         reader.meta
     }
 

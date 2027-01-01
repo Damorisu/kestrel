@@ -15,6 +15,8 @@ pub(crate) const INDEXING: &str = "색인하는 중입니다. 잠시 뒤 다시 
 const SIZE: usize = 32 << 10;
 pub(crate) enum Outcome {
     Text(String),
+    Refused(String),
+    Saved(Box<kestrel_proto::Organized>),
     Ask(Vault, String, String),
 }
 type Answer = Result<Outcome, &'static str>;
@@ -182,7 +184,7 @@ impl Notes {
                 }
                 Ok(Outcome::Text(out.join("\n")))
             }
-            Action::Agents => Err(MISSING),
+            Action::Agents | Action::Save { .. } => Err(MISSING),
         }
     }
 }

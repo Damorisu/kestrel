@@ -1,5 +1,6 @@
 use crate::excerpt::is_writing;
 use crate::label::{put_labels, read_labels};
+use crate::organized::read_note_path;
 use crate::project::{clean_name, is_path};
 use crate::setup::{PROVIDERS, Provider, Setup, read_model};
 use crate::{Read, Refusal, number, read_flag, read_id, read_number, read_text, read_word};
@@ -357,13 +358,11 @@ impl Ask {
 
 impl Noted {
     fn read(value: &Value) -> Read<Self> {
-        let (vault, path) = (read_text(value, "vault")?, read_text(value, "path")?);
-        let sound = is_path(vault) && is_path(&format!("/{path}"));
-        let note = || Self {
-            vault: vault.to_owned(),
-            path: path.to_owned(),
-        };
-        sound.then(note).ok_or(Refusal::Invalid)
+        let vault = Some(read_text(value, "vault")?).filter(|vault| is_path(vault));
+        Ok(Self {
+            vault: vault.ok_or(Refusal::Invalid)?.to_owned(),
+            path: read_note_path(value)?,
+        })
     }
 }
 

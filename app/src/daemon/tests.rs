@@ -4,6 +4,7 @@ mod commands;
 mod crew;
 mod errands;
 mod journal;
+mod organized;
 mod profiles;
 mod providers;
 mod secret;

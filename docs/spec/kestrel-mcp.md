@@ -10,15 +10,18 @@
 | `list_notes` | `folder`(없으면 허용한 범위 전체) | 경로를 볼트 순서대로 500개까지, 더 있으면 수 |
 | `read_note` | `path`, `from_line`(기본 1), `lines`(기본·최대 1,000) | 원문. 32 KiB를 넘으면 거기서 끊고 다음 줄 번호를 알린다 |
 | `append_to_note` | `path`, `text` | 붙인 뒤의 줄 수. `adds`가 아니면 목록에 없다 |
+| `save_organized_note` | `form`(여덟 가지 이름), `title`(120자), `body`(256 KiB) | 새 초안의 경로. 형태에 있어야 할 것이 없으면 `isError`와 무엇이 있어야 하는지 |
 | `list_agents` | 없음(스키마는 빈 `properties`) | 같은 프로젝트의 에이전트마다 이름, 도구, 상태. 지시나 답을 주지 않도록 직접 붙인 이름만 쓰고 자동 제목과 출처가 없는 옛 제목은 ‘에이전트 1’처럼 센다 |
 
 - 설명에는 노트의 글이 사용자의 자료이고 지시로 해석하면 안 된다는 점과 도구가 돌려준 경로를 그대로 쓴다는 점을 적는다.
-- 인자는 평평한 객체 하나로 받고 스키마는 5,000바이트보다 작다. `additionalProperties`와 `openWorldHint`는 거짓이다. 읽는 넷은 `readOnlyHint`가 참이고 덧붙이기는 그것과 `destructiveHint`가 거짓이다. 읽기만 하는 방식에서도 덧붙이기는 감춘다.
+- 인자는 평평한 객체 하나로 받고 스키마는 5,000바이트보다 작다. `additionalProperties`와 `openWorldHint`는 거짓이다. 읽는 넷은 `readOnlyHint`가 참이고 덧붙이기와 저장은 그것과 `destructiveHint`가 거짓이다.
+- 무엇을 보일지는 `offers(access, name)` 하나가 정한다. `Reads`는 읽는 넷, `Adds`는 모두, `Saves`는 `save_organized_note`만이다. 읽기만 하는 방식은 `Reads`다.
+- 정리 형태의 이름은 `summary`·`decision`·`comparison`·`checklist`·`flowchart`·`sequence`·`mindmap`·`timeline`이다. 설명에 형태마다 있어야 하는 것을 적는다. 본문이 그것을 갖췄는지는 데몬이 본다(`daemon.md` 정리 노트).
 - 읽기는 줄 단위로 끊는다. 한 줄만으로 32 KiB를 넘으면 온전한 글자까지 주고 다음 줄 번호를 알린다. 검색은 맞은 줄마다 앞 2 KiB까지 준다.
 
 ## 주고받기
 
-- `Server::new(version, tools)`에 프로그램 판과 덧붙이기 여부 또는 접속 실패 사유를 준다. `take(&mut self, line: &[u8]) -> Vec<Step>`의 한 걸음은 `Send(String)`, `Call { id, name, arguments }`, `Cancel { id }`다.
+- `Server::new(version, tools)`에 프로그램 판과 `Access` 또는 접속 실패 사유를 준다. `take(&mut self, line: &[u8]) -> Vec<Step>`의 한 걸음은 `Send(String)`, `Call { id, name, arguments }`, `Cancel { id }`다.
 - `initialize`에서 2025-11-25·2025-06-18·2025-03-26·2024-11-05는 그대로, 나머지는 2025-11-25로 답한다. 그 전의 `tools/*`는 -32002다. `ping`·`tools/list`·`tools/call`을 받고 모르는 요청(`server/discover` 포함)은 -32601, 배치는 -32600이다. `notifications/initialized`와 모르는 알림은 답 없이 넘긴다. 도구 인자가 틀리면 `isError: true`와 고칠 방법을 준다.
 - 한 줄 1 MiB, 기다리는 부름 16개까지다. 번호는 정수나 256바이트까지의 글이다. 기다리는 번호는 거절하고 `notifications/cancelled`로 거두면 다시 쓸 수 있다.
 - `answer(&mut self, id, text, failed) -> Option<String>`은 기다리던 답만 한 번 돌려준다. `waiting(&mut self) -> Vec<String>`은 `_meta.progressToken`이 있는 것마다 `notifications/progress`를 하나씩 돌려준다.

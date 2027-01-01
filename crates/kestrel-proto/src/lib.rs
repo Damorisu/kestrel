@@ -1,6 +1,7 @@
 mod agent;
 mod excerpt;
 mod label;
+mod organized;
 mod project;
 mod setup;
 mod source;
@@ -14,13 +15,14 @@ pub use agent::{
 };
 pub use excerpt::{Excerpt, MAX_ATTACHED, MAX_EXCERPT, MAX_EXCERPTS};
 pub use label::{join_title, split_title};
+pub use organized::{Organized, decode_organized, encode_organized};
 pub use project::{
     MAX_FAMILY, MAX_PROJECTS, MAX_SPACES, Project, Space, clean_name, decode_projects,
     encode_projects, is_branch, is_path,
 };
 pub use setup::{
-    MAX_NOTE, MAX_PROFILES, Manner, Notes, Profile, Provider, Setup, clean_note, decode_profiles,
-    encode_profiles, is_model,
+    Access, MAX_NOTE, MAX_PROFILES, Manner, Notes, Profile, Provider, Setup, clean_note,
+    decode_profiles, encode_profiles, is_model,
 };
 pub use source::{MAX_BRANCHES, Source, clean_branch, clean_repository, repository_name};
 pub use terminal::{
@@ -161,6 +163,14 @@ pub enum Call {
     Journal {
         vault: Option<String>,
     },
+    Organized {
+        vault: String,
+    },
+    Confirm {
+        id: Id,
+        path: String,
+        digest: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,13 +189,14 @@ pub struct Overview {
     pub checkups: Vec<Checkup>,
     pub profiles: Vec<Profile>,
     pub journal: Option<String>,
+    pub organized: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
     Done,
     Welcome(Role),
-    Tools(bool),
+    Tools(Access),
     Tool {
         text: String,
         failed: bool,
@@ -199,6 +210,7 @@ pub enum Reply {
         command: Option<String>,
     },
     Timeline(Timeline),
+    Organized(Vec<Organized>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -380,6 +392,8 @@ impl Call {
             Self::Keep { .. } => "profile.keep",
             Self::Forget { .. } => "profile.forget",
             Self::Journal { .. } => "journal.set",
+            Self::Organized { .. } => "organized.list",
+            Self::Confirm { .. } => "organized.keep",
         }
     }
 
@@ -395,7 +409,9 @@ impl Call {
             | Self::Erase { .. }
             | Self::Keep { .. }
             | Self::Forget { .. }
-            | Self::Journal { .. } => role == Role::App,
+            | Self::Journal { .. }
+            | Self::Organized { .. }
+            | Self::Confirm { .. } => role == Role::App,
             Self::Run { setup, .. } if setup.is_plain() || setup.notes.is_some() => {
                 role == Role::App
             }
@@ -505,6 +521,12 @@ impl Call {
                 }
                 Value::Object(members)
             }
+            Self::Organized { vault } => object([("vault", text(vault))]),
+            Self::Confirm { id, path, digest } => object([
+                ("id", text(id.to_string())),
+                ("path", text(path)),
+                ("digest", text(digest)),
+            ]),
         })
     }
 
@@ -628,6 +650,14 @@ impl Call {
             "journal.set" => Self::Journal {
                 vault: read_vault(params, "vault")?,
             },
+            "organized.list" => Self::Organized {
+                vault: read_vault(params, "vault")?.ok_or(Refusal::Invalid)?,
+            },
+            "organized.keep" => Self::Confirm {
+                id: read_id(params, "id")?,
+                path: organized::read_note_path(params)?,
+                digest: organized::read_digest(params, "digest")?,
+            },
             _ => return Err(Refusal::Unknown),
         })
     }
@@ -656,6 +686,9 @@ impl Overview {
         if let Some(journal) = &self.journal {
             members.insert("journal".into(), text(journal));
         }
+        if self.organized > 0 {
+            members.insert("organized".into(), number(self.organized));
+        }
         Value::Object(members)
     }
 
@@ -670,6 +703,10 @@ impl Overview {
             checkups: agent::decode_checkups(value.get("checkups").ok_or(Refusal::Invalid)?)?,
             profiles: profiles.ok_or(Refusal::Invalid)?,
             journal: read_vault(value, "journal")?,
+            organized: match value.get("organized") {
+                None => 0,
+                Some(_) => read_number(value, "organized")?,
+            },
         })
     }
 }
@@ -678,7 +715,7 @@ impl Reply {
     fn encode(&self) -> Value {
         match self {
             Self::Done => object([]),
-            Self::Tools(adds) => object([("adds", Value::Bool(*adds))]),
+            Self::Tools(access) => object([("access", text(access.name()))]),
             Self::Tool { text: t, failed } => {
                 object([("text", text(t)), ("failed", Value::Bool(*failed))])
             }
@@ -696,13 +733,14 @@ impl Reply {
                 with_command("path", folder.clone(), command.as_ref())
             }
             Self::Timeline(timeline) => object(timeline.encode()),
+            Self::Organized(all) => organized::encode_reply(all),
         }
     }
 
     pub fn decode(call: &Call, value: &Value) -> Read<Self> {
         Ok(match call {
             Call::Hello { mode: Mode::Tools } => {
-                Self::Tools(read_flag(value, "adds")?.ok_or(Refusal::Invalid)?)
+                Self::Tools(read_word(value, "access", &setup::ACCESSES)?)
             }
             Call::Tool { .. } => Self::Tool {
                 text: read_text(value, "text")?.into(),
@@ -722,6 +760,7 @@ impl Reply {
             | Call::Open { .. }
             | Call::Run { .. } => Self::Added(read_id(value, "id")?),
             Call::Follow { .. } => Self::Timeline(Timeline::decode(value)?),
+            Call::Organized { .. } => Self::Organized(organized::decode_reply(value)?),
             Call::Branches { .. } => Self::Branches(source::read_branches(value)?),
             Call::Begin { .. } => Self::Begun {
                 folder: project::read_path(value)?,
@@ -741,6 +780,7 @@ impl Reply {
             | Call::Manner { .. }
             | Call::Say { .. }
             | Call::Journal { .. }
+            | Call::Confirm { .. }
             | Call::Halt { .. }
             | Call::Shelve { .. }
             | Call::Describe { .. }

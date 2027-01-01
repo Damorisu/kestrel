@@ -1,6 +1,7 @@
 use super::context::{Fold, Goal, refold};
-use super::{SEARCH_TAB, START_TAB, Shell, TASKS_TAB, regions::Area};
-use crate::note::{Answer, MAX_PLACES, Notes};
+use super::{ORGANIZED_TAB, SEARCH_TAB, START_TAB, Shell, TASKS_TAB, regions::Area};
+use crate::note::{Answer, MAX_PLACES, Notes, Standing};
+use kestrel_proto::Organized;
 use kestrel_ui::{Edit, EditState, Event, Field, Id, Measure, Rect, Result, Row, Tree, Widget};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -10,6 +11,11 @@ const LINE_SHIFT: u32 = 23;
 const TODO: Id = Id(1);
 const DONE: Id = Id(2);
 const MAX_TASKS: usize = 5_000;
+const GROUPS: [(Id, &str, &[Standing]); 3] = [
+    (Id(1), "초안", &[Standing::Draft, Standing::Unknown]),
+    (Id(2), "바뀜", &[Standing::Edited, Standing::Altered]),
+    (Id(3), "확정함", &[Standing::Kept]),
+];
 const HELP: [(&str, &str); 5] = [
     ("낱말 여러 개", "모두 들어 있는 노트"),
     ("\"흐름 화면\"", "이어진 구절"),
@@ -22,7 +28,7 @@ pub(super) struct Finder {
     tab: Id,
     pub(super) field: Field,
     pub(super) tree: Tree,
-    folds: [Fold; 2],
+    folds: Vec<Fold>,
     spots: HashMap<Id, (Id, Option<usize>)>,
     texts: u64,
     asked: Instant,
@@ -36,6 +42,18 @@ fn told(id: usize, title: &str, detail: &str) -> Row {
         title: title.to_owned(),
         detail: detail.to_owned(),
         enabled: false,
+    }
+}
+
+fn group(id: Id, title: &str, count: usize, notes: &Notes) -> Row {
+    let detail = match count {
+        0 if !notes.indexed => "찾는 중".to_owned(),
+        0 => "없음".to_owned(),
+        count => count.to_string(),
+    };
+    Row {
+        enabled: count > 0,
+        ..told(id.0 as usize, title, &detail)
     }
 }
 
@@ -56,7 +74,10 @@ impl Finder {
             tab,
             field: field.with_hint(hint)?,
             tree: Tree::new(&help())?,
-            folds: [(TODO, false), (DONE, true)],
+            folds: match tab {
+                TASKS_TAB => vec![(TODO, false), (DONE, true)],
+                _ => GROUPS.iter().map(|(id, ..)| (*id, false)).collect(),
+            },
             spots: HashMap::new(),
             texts: 0,
             asked: Instant::now(),
@@ -111,18 +132,7 @@ impl Finder {
         for (section, title, done) in [(TODO, "할 일", false), (DONE, "끝낸 일", true)] {
             let tasks = found.iter().flat_map(|(_, tasks)| tasks);
             let count = tasks.filter(|task| task.done == done).count();
-            let detail = match count {
-                0 if !notes.indexed => "찾는 중".to_owned(),
-                0 => "없음".to_owned(),
-                count => count.to_string(),
-            };
-            rows.push(Row {
-                id: section,
-                depth: 0,
-                title: title.to_owned(),
-                detail,
-                enabled: count > 0,
-            });
+            rows.push(group(section, title, count, notes));
             let mut room = MAX_TASKS;
             for (row, tasks) in &found {
                 let note = row.id;
@@ -167,14 +177,44 @@ impl Finder {
                 });
             }
         }
+        self.show(&rows, 2)
+    }
+
+    fn list_gathered(&mut self, notes: &Notes, known: Option<&[Organized]>) -> Result<()> {
+        let found = notes.all_gathered(self.field.state().text(), known);
+        let mut rows = Vec::new();
+        self.spots.clear();
+        for (id, title, standings) in GROUPS {
+            let inside = found
+                .iter()
+                .filter(|(_, one)| standings.contains(&one.standing));
+            let inside: Vec<_> = inside.collect();
+            rows.push(group(id, title, inside.len(), notes));
+            for (row, one) in inside {
+                self.spots.insert(row.id, (row.id, None));
+                let detail = match one.standing {
+                    Standing::Draft | Standing::Kept => one.form.to_owned(),
+                    other => format!("{} · {}", one.form, other.title()),
+                };
+                rows.push(Row {
+                    depth: 1,
+                    detail,
+                    ..row.clone()
+                });
+            }
+        }
+        self.show(&rows, 1)
+    }
+
+    fn show(&mut self, rows: &[Row], depth: usize) -> Result<()> {
         let fresh = std::mem::take(&mut self.fresh) || self.tree.selected().is_none();
-        refold(&mut self.tree, &rows, fresh, &mut self.folds)?;
+        refold(&mut self.tree, rows, fresh, &mut self.folds)?;
         let mut open = false;
         let first = rows.iter().find(|row| {
             if row.depth == 0 {
                 open = self.tree.is_open(row.id) == Some(true);
             }
-            open && row.depth == 2
+            open && row.depth == depth
         });
         match first.filter(|_| fresh) {
             Some(first) => self.tree.show(first.id),
@@ -203,10 +243,10 @@ impl Shell {
     pub(super) fn open_finder(&mut self, tab: Id, measure: &dyn Measure) -> Result<()> {
         self.signal(false, measure)?;
         if !self.finders.iter().any(|finder| finder.tab == tab) {
-            let (title, hint) = if tab == TASKS_TAB {
-                ("할 일", "할 일 거르기")
-            } else {
-                ("검색", "노트 제목과 내용에서 찾기")
+            let (title, hint) = match tab {
+                TASKS_TAB => ("할 일", "할 일 거르기"),
+                ORGANIZED_TAB => ("정리", "제목이나 형태로 거르기"),
+                _ => ("검색", "노트 제목과 내용에서 찾기"),
             };
             self.finders.push(Finder::new(tab, hint)?);
             self.tabs.put(tab, title)?;
@@ -218,7 +258,7 @@ impl Shell {
         self.focus = Area::SearchField;
         self.signal(self.active, measure)?;
         self.fill_search(Edit::SelectAll, measure)?;
-        if tab == TASKS_TAB {
+        if tab != SEARCH_TAB {
             self.search(false)?;
         }
         Ok(())
@@ -251,6 +291,9 @@ impl Shell {
         if finder.tab == TASKS_TAB {
             return finder.list_tasks(notes);
         }
+        if finder.tab == ORGANIZED_TAB {
+            return finder.list_gathered(notes, self.projects.organized());
+        }
         let state = finder.field.state();
         notes.ask(state.text());
         if state.text().trim().is_empty() {
@@ -277,7 +320,7 @@ impl Shell {
         let texts = self.notes.as_ref().map(|notes| notes.texts);
         let stale = self.finder().is_some_and(|finder| {
             let blank = finder.field.state().text().trim().is_empty();
-            let asked = finder.tab == TASKS_TAB || !blank;
+            let asked = finder.tab != SEARCH_TAB || !blank;
             asked && Some(finder.texts) != texts && now >= finder.asked + REFRESH
         });
         if stale { self.search(false) } else { Ok(()) }

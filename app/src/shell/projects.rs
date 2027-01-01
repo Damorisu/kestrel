@@ -2,12 +2,12 @@ use super::crew::named;
 use super::flow::Log;
 use super::{Shell, agents, terminals};
 use crate::link::{Happening, Link, Step, Tie};
-use crate::note::shorten;
+use crate::note::{demo_organized, shorten};
 use crate::reason::reason;
 use kestrel_base::id::Id as Key;
 use kestrel_proto::{
-    Agent, Ask, Call, Checkup, Overview, Profile, Project, Refusal, Reply, Setup, Space, Terminal,
-    is_path,
+    Agent, Ask, Call, Checkup, Organized, Overview, Profile, Project, Refusal, Reply, Setup, Space,
+    Terminal, is_path,
 };
 use kestrel_ui::{Id, Role, Row};
 use kestrel_vault::fold;
@@ -30,6 +30,9 @@ pub(super) struct Projects {
     pub(super) checkups: Vec<Checkup>,
     pub(super) profiles: Vec<Profile>,
     journal: Option<String>,
+    serial: u64,
+    asked: Option<(String, u64)>,
+    organized: Option<Vec<Organized>>,
     pub(super) picked: Option<Setup>,
     seen: Vec<Key>,
     chosen: Option<Key>,
@@ -61,6 +64,13 @@ fn open_spaces(project: &Project) -> Vec<&Space> {
 }
 
 impl Projects {
+    pub(super) fn new(demo: bool) -> Self {
+        Self {
+            organized: demo.then(demo_organized),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn is_linked(&self) -> bool {
         self.link.is_some()
     }
@@ -293,6 +303,25 @@ impl Projects {
         self.journal.as_ref()
     }
 
+    pub(super) fn organized(&self) -> Option<&[Organized]> {
+        self.organized.as_deref()
+    }
+
+    fn ask_organized(&mut self, vault: Option<&str>) {
+        let wanted = vault.map(|vault| (vault.to_owned(), self.serial));
+        if self.asked == wanted {
+            return;
+        }
+        let same = |(old, _): &(String, u64)| Some(&**old) == vault;
+        if !self.asked.as_ref().is_some_and(same) {
+            self.organized = None;
+        }
+        self.asked = wanted;
+        if let Some(vault) = vault.map(str::to_owned) {
+            self.ask(Call::Organized { vault });
+        }
+    }
+
     pub(super) fn chosen(&self) -> Option<Key> {
         self.chosen
     }
@@ -317,8 +346,10 @@ impl Projects {
             checkups,
             profiles,
             journal,
+            organized,
         } = overview;
         self.journal = journal;
+        self.serial = organized;
         let inside = |project: &Project| {
             let spaces = project.spaces.iter().map(|space| space.id);
             [project.id].into_iter().chain(spaces).collect::<Vec<_>>()
@@ -405,6 +436,7 @@ impl Shell {
                 Happening::Tie(tie) => {
                     self.projects.tie = Some(tie);
                     if tie == Tie::Joined {
+                        self.projects.asked = None;
                         self.follow_again();
                     }
                 }
@@ -440,6 +472,10 @@ impl Shell {
         let rested = looked.is_none_or(|at| now.saturating_duration_since(at) >= LOOK);
         if joined && self.active && rested {
             self.projects.look(now);
+        }
+        if joined {
+            let vault = self.vault.as_ref().and_then(|vault| vault.to_str());
+            self.projects.ask_organized(vault);
         }
         Ok(changed)
     }
@@ -508,6 +544,14 @@ impl Shell {
             (Call::Remove { .. }, Ok(_)) => {
                 "프로젝트를 목록에서 뺐습니다. 폴더는 그대로입니다".to_owned()
             }
+            (Call::Organized { vault }, Ok(Reply::Organized(all))) => {
+                return self.hear_organized(&vault, all);
+            }
+            (Call::Confirm { .. }, Ok(_)) => "정리 노트를 확정했습니다".to_owned(),
+            (Call::Confirm { .. }, Err(Refusal::Invalid)) => {
+                self.warn("보던 글과 파일이 다릅니다. 저장된 글을 보고 다시 확정하세요");
+                return Ok(());
+            }
             (Call::Journal { vault: None }, Ok(_)) => {
                 "이제 세션 노트를 남기지 않습니다. 남긴 노트는 그대로입니다".to_owned()
             }
@@ -529,6 +573,24 @@ impl Shell {
         };
         self.notice = Some((Role::Focus, told));
         Ok(())
+    }
+
+    fn hear_organized(&mut self, vault: &str, all: Vec<Organized>) -> kestrel_ui::Result<()> {
+        let asked = self.projects.asked.as_ref();
+        if asked.is_none_or(|(asked, _)| asked != vault) {
+            return Ok(());
+        }
+        let old = self.projects.organized.replace(all);
+        let known = |one: &&Organized| {
+            let mut old = old.iter().flatten();
+            old.any(|old| old.id == one.id)
+        };
+        let mut all = self.projects.organized.iter().flatten();
+        if let Some(new) = all.rfind(|one| old.is_some() && !known(one)) {
+            let told = format!("정리 노트의 초안이 왔습니다: {}", shorten(&new.path));
+            self.notice = Some((Role::Focus, told));
+        }
+        self.search(false)
     }
 
     fn arrive_at(&mut self, key: Key, told: &str) -> kestrel_ui::Result<String> {

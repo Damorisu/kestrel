@@ -9,6 +9,7 @@ mod cite;
 mod crew;
 mod daily;
 mod find;
+mod gather;
 mod journal;
 mod near;
 mod notes;
@@ -226,7 +227,7 @@ fn a_window_that_opens_active_takes_text_at_once() {
     show(&shell, 960.0, 600.0);
     assert!(shell.editor().is_some());
     typed(&mut shell, "ㅁ");
-    assert_eq!(shell.palette.as_ref().unwrap().rows, 4);
+    assert_eq!(shell.palette.as_ref().unwrap().rows, 5);
     send(&mut shell, Event::Focus(false));
     assert!(shell.editor().is_none());
 }
@@ -307,8 +308,8 @@ fn shortcuts_are_unique_and_unfinished_commands_stay_off() {
         off.map(|b| b.key).collect()
     };
     let nothing_open = [
-        "o", "o", "", "", "s", "", "", "", "w", "z", "z", "a", "c", "x", "v", "", "e", "", "n", "",
-        "", "t", "", "", "", "l", "\r", ".", "4", "", "", "", "", "", "", "", "", "t", "r", "",
+        "o", "o", "", "", "s", "", "", "", "", "w", "z", "z", "a", "c", "x", "v", "", "e", "", "n",
+        "", "", "t", "", "", "", "l", "\r", ".", "4", "", "", "", "", "", "", "", "", "t", "r", "",
     ];
     assert_eq!(off(&shell), nothing_open);
     let mut shell = shell;
@@ -316,8 +317,8 @@ fn shortcuts_are_unique_and_unfinished_commands_stay_off() {
     assert_eq!(
         off(&shell),
         [
-            "o", "o", "", "", "z", "z", "", "n", "", "", "t", "", "", "", "l", "\r", ".", "4", "",
-            "", "", "", "", "", "", "", "t", "r", ""
+            "o", "o", "", "", "", "z", "z", "", "n", "", "", "t", "", "", "", "l", "\r", ".", "4",
+            "", "", "", "", "", "", "", "", "t", "r", ""
         ]
     );
     let empty = Shell::new(false).unwrap();

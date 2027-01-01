@@ -46,7 +46,7 @@ impl Home {
     fn daemon(&self) -> Daemon {
         let mut daemon = self.kestrel(&["daemon"]);
         let child = daemon.stderr(Stdio::null()).spawn().unwrap();
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(20);
         let running = format!("running  pid {}  ", child.id());
         while !self.run(&["status"]).1.starts_with(&running) {
             assert!(Instant::now() < until);

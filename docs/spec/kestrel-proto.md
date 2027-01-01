@@ -4,7 +4,7 @@
 
 ## 틀
 
-- 한 줄이 메시지 하나다. 요청은 64 KiB(`MAX_REQUEST`), `tool.call`은 16 KiB의 글이 이스케이프되어도 들어가게 128 KiB(`MAX_TOOL_REQUEST`), 노트를 붙인 `agent.run`과 `agent.say`는 384 KiB(`MAX_LONG_REQUEST`), 데몬이 보내는 줄은 16 MiB(`MAX_REPLY`)까지이고 깊이는 16이다. 넘거나 틀린 줄을 보낸 연결은 끊는다.
+- 한 줄이 메시지 하나다. 요청은 64 KiB(`MAX_REQUEST`), `tool.call`은 정리한 글 256 KiB가 이스케이프되어도 들어가게 640 KiB(`MAX_TOOL_REQUEST`), 노트를 붙인 `agent.run`과 `agent.say`는 384 KiB(`MAX_LONG_REQUEST`), 데몬이 보내는 줄은 16 MiB(`MAX_REPLY`)까지이고 깊이는 16이다. 넘거나 틀린 줄을 보낸 연결은 끊는다.
 - 첫 메시지는 `hello`다. 판 번호는 주고받지 않는다. 데몬이 같은 판의 프로그램인지를 코드 해시로 확인하기 때문이다(`daemon.md` 역할 판정).
 - 데몬이 먼저 보내는 것은 알림뿐이다. `overview`는 목록이 바뀔 때마다 전체를 보내고, `moments`는 따라가는 에이전트의 새 기록을 보내고, `stopping`은 데몬이 스스로 끝나기 직전에 한 번 보낸다.
 
@@ -49,6 +49,8 @@
 | `Keep` | `profile.keep` | name, note?, `Setup`의 멤버 | 없음. 같은 이름이 있으면 바꾼다 | **App만** |
 | `Forget` | `profile.forget` | name | 없음 | **App만** |
 | `Journal` | `journal.set` | 있으면 vault(절대 경로) | 없음 | **App만** |
+| `Organized` | `organized.list` | vault | 그 볼트의 `Organized` 목록 | **App만** |
+| `Confirm` | `organized.keep` | id, path, digest | 없음 | **App만** |
 
 - 역할이 할 수 없는 요청은 먼저 `Denied`로 답한다.
 
@@ -59,7 +61,7 @@
 - `Checkup { provider, path, version, models, trouble, signed_out }`: 도구 하나를 살펴본 결과다. `path`는 찾은 프로그램, `version`은 확인한 판, `models`는 고를 수 있는 `Model { id, name }`, `trouble`은 쓸 수 없는 까닭, `signed_out`은 창에서 로그인할 수 있는 도구에 로그인해야 하는지다. 도구마다 하나까지다.
 - `Setup { provider, model, manner, cap, command, notes }`: 에이전트를 어떻게 돌리는지다. `Provider`는 `Claude`·`Agy`·`Codex`·`Plain`(승인 없는 명령, 이름은 `command`), `model`은 고른 모델의 번호(없으면 도구의 기본), `Manner`는 `Asks`(`ask`, 묻고 하기)·`Reads`(`read`, 읽기만), `cap`은 토큰 상한(1 이상, 없으면 상한 없음)이다. `command`는 `Plain`에만 있고, `Plain`에는 다른 것을 정할 수 없다. 어긋나면 `Invalid`다. `Asks`는 쓰지 않는다. `Setup::usual(provider)`은 모두 기본값이다.
 - `notes: Option<Notes>`는 없으면 쓰지 않는다. 옛 에이전트와 프로필도 그대로 읽는다. `Notes { vault, folder, adds }`는 볼트의 절대 경로, 맨 위 폴더 이름(빈 글이면 전체), 덧붙이기 여부다. 경로는 1,024바이트, 폴더 이름은 1,023바이트까지다. 둘에 제어 글자나 방향 제어 문자, 이름에 `/`나 첫 글자 `.`이 있으면 거절한다.
-- `Tools`의 인사는 덧붙이기가 가능한지 알려 준다. 그 뒤에는 `tool.call`만 받는다. 인자에 신원을 받지 않는다. 인사와 부름, 설정과 프로필을 주고받아 원래 값이 나오고 잘못된 범위는 거절되는지 확인한다.
+- `Tools`의 인사는 무엇을 할 수 있는지(`Access`: `Reads`·`Adds`·`Saves`)를 알려 준다. `Setup::access()`는 노트 범위가 없으면 None, 방식이 읽기만이면 `Reads`다. 그 뒤에는 `tool.call`만 받는다. 인자에 신원을 받지 않는다. 인사와 부름, 설정과 프로필을 주고받아 원래 값이 나오고 잘못된 범위는 거절되는지 확인한다.
 - `Profile { name, note, setup }`: 이름을 붙여 둔 `Setup`이다. `note`는 언제 쓰는지 적은 한 줄로 200자까지이고 비면 쓰지 않는다. 목록은 50개까지이고 이름이 겹치면 받지 않는다. `overview`의 `profiles`로 알린다.
 - `Agent { id, space, setup, title, labels, condition, opened, changed, model, tokens, asks, trail, past, archived }`: 목록에 싣는 에이전트다. `setup`의 멤버는 풀어서 쓰고, 고른 모델은 `choice`로 적는다. `model`은 도구가 알려 준 모델 이름, `Condition`은 `Waiting`(자리나 메모리를 기다림)·`Starting`·`Working`·`Resting`(다음 지시를 기다림)·`Stopped`(사용자가 멈춤)·`Failed`다. `asks`가 비어 있지 않으면 허용을 기다리는 중이다. `labels`는 5개까지이고 하나에 20자까지다. 공백·`#`·제어 문자가 없고 서로 달라야 하며, 비었으면 쓰지 않는다.
 - `split_title(&str) -> Option<(String, Vec<String>)>`은 한 줄로 적은 글을 제목과 라벨로 나눈다. 끝에 이어진 `#낱말`들이 라벨이고 겹친 것은 하나로 친다. `#`만 있는 낱말과 가운데의 `#낱말`은 제목이다. 제목이 비거나 한도를 넘으면 None이다. `join_title(&str, &[String]) -> String`은 그 반대다.
@@ -68,6 +70,7 @@
 - `Moment { at, act }`: 기록 하나다. `Act`는 `Told`(지시)·`Said`(글)·`Thought`(생각)·`Called`(도구를 부름)·`Returned`(도구의 결과)·`Changed`(파일 변경)·`Asked`·`Settled`(허용·거부와 `Judge`: 사람 `Person`, 시간이 지남 `Time`, 묻지 않고 거부 `Rule`, 멈춤 `End`)·`Turned`(차례가 끝남: `End`와 토큰·걸린 시간)·`Trouble`(문제)이다. `Called`와 그 결과는 같은 `call`로 잇는다. 실패한 `Returned`의 글이 비었으면 거부하거나 멈춰서 끝까지 하지 않은 것이다.
 - `Excerpt { name, text }`: 지시에 붙인 노트다(`attached`). `Excerpt::new(name, text)`는 `text`의 앞뒤 공백과 줄바꿈·탭이 아닌 숨은 글자를 빼고 `name`의 숨은 글자를 빈칸으로 바꾼다. 이름은 1,024바이트, 글은 1바이트부터 64 KiB, 모두 합해 128 KiB, 16개까지다. 넘거나 숨은 글자가 있으면 `Invalid`다. 하나도 없으면 멤버를 쓰지 않는다.
 - `Noted { vault, path }`: 에이전트의 세션 노트가 있는 볼트의 절대 경로와 볼트 안의 경로다. `Agent`의 `note`이고 없으면 쓰지 않는다. `overview`의 `journal`은 세션 노트를 남기는 볼트의 절대 경로이고 남기지 않으면 없다.
+- `Organized { id, vault, path, form, agent, sources, created, kept }`: 데몬이 기억하는 정리 노트다. `path`는 저장할 때의 경로, `sources`는 원본 노트의 이름, `kept`는 확정한 본문의 SHA-256(소문자 16진 64자)이고 확정하지 않았으면 없다. `overview`의 `organized`는 목록이 바뀔 때마다 느는 수이고 0이면 쓰지 않는다. 창은 이것이 바뀌면 목록을 다시 받는다. 목록은 5,000개, 원본은 200개까지다.
 - `Timeline { first, moments }`: `first`는 첫 기록의 번호다. 번호는 에이전트마다 0부터 하나씩 는다. 기록을 보내는 쪽은 한 줄이 `MAX_REPLY` 안에 들도록 나눠 보낸다.
 - `Refusal`: `Denied`(1)·`Missing`(2)·`Taken(Id)`(3)·`Unusable`(4)·`Full`(5)·`Unsaved`(6)·`Stranger`(7)·`Absent`(8, Ghostty 없음)·`Barred`(9, 자동화 거절)·`Disabled`(10, 제어 꺼짐)·`Unopened`(11, 열기 실패)·`Exists`(12, 같은 이름의 브랜치나 폴더)·`Unversioned`(13, git 저장소의 맨 위가 아님)·`Unsafe`(14, 위험한 저장소 설정)·`Offline`(15)·`Unseen`(16, 없거나 권한 없음)·`Gitless`(17, git 없음)·`Failed`(18, 그 밖의 git 실패)·`Uninstalled`(19, 에이전트 프로그램 없음)·`Busy`(20, 다른 판의 데몬이 에이전트를 돌리는 중)·`Unstarted`(21, 띄우지 못함)·`Armed`(22, 작업 폴더에 도구가 묻지 않고 실행하는 파일이 있음)·`Unguarded`(23, 도구가 묻지 않게 설정됨)·`Spent`(24, 토큰 상한에 닿음)·`Working`(25, 에이전트가 일하는 중)·`Unknown`(−32601)·`Invalid`(−32602). 괄호 안은 JSON-RPC 오류 번호이고, 글은 고정된 영어 문장이다. `Taken`만 `data`에 이미 있는 번호를 담는다. 모르는 번호는 `Invalid`로 읽는다.
 - `request`·`answer`·`notice`가 줄을 만들고 `read_request`·`read_incoming`이 읽는다. 만든 것을 읽으면 같다. 모르는 멤버는 무시하고, 빠졌거나 형이 다르거나 한도를 넘는 멤버는 `Invalid`다.
@@ -77,5 +80,5 @@
 
 1. 모든 요청·결과·알림·거절의 왕복이 같다. 요청 이름은 겹치지 않는다.
 2. 멤버가 빠짐, 형이 다름, 한도 초과, 모르는 이름과 번호를 거부하고 모르는 멤버는 무시한다.
-3. `Tools` 접속을 빼면 `Tool`은 `hello`와 `status`만 할 수 있다. `agent.sign_in`·`agent.settle`·`agent.cap`·`agent.manner`·`agent.notes`·`agent.delete`·`profile.keep`·`profile.forget`·`journal.set`과 승인 없는 명령이나 노트를 지정하거나 붙인 `agent.run`·`agent.say`는 `App`만 할 수 있다.
+3. `Tools` 접속을 빼면 `Tool`은 `hello`와 `status`만 할 수 있다. `agent.sign_in`·`agent.settle`·`agent.cap`·`agent.manner`·`agent.notes`·`agent.delete`·`profile.keep`·`profile.forget`·`journal.set`·`organized.list`·`organized.keep`과 승인 없는 명령이나 노트를 지정하거나 붙인 `agent.run`·`agent.say`는 `App`만 할 수 있다.
 4. 퍼즈 대상: 임의의 줄을 요청과 결과로 풀어도 패닉이 없고, 풀린 것은 다시 만들었다 풀어도 같다.

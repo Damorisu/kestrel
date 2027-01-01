@@ -135,6 +135,7 @@ impl Shell {
             ask: self.card.is_some(),
             noted: self.session_note().is_some(),
             near: self.has_near(),
+            confirm: self.confirming().is_some(),
         }
     }
 
@@ -155,13 +156,17 @@ impl Shell {
             "저장됨"
         };
         let mode = if note.reading { "읽기" } else { "편집" };
+        let gathered = self
+            .gathered()
+            .map(|one| format!("정리 · {} · {}", one.form, one.standing.title()));
+        let told = [
+            format!("{mode} · {state}"),
+            format!("글자 {}자", note.study.letters),
+        ];
         Some(Summary {
             title: shorten(&note.title),
             note: shorten(&note.path),
-            relations: vec![
-                format!("{mode} · {state}"),
-                format!("글자 {}자", note.study.letters),
-            ],
+            relations: told.into_iter().chain(gathered).collect(),
             list: String::new(),
         })
     }

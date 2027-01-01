@@ -524,6 +524,33 @@ fn one_note_cannot_fill_the_index() {
 }
 
 #[test]
+fn only_an_organized_note_carries_the_digest_of_its_body() {
+    use kestrel_base::sha256::digest;
+    let read = |text: &str| {
+        let document = kestrel_md::parse(text).unwrap();
+        Meta::of("가.md", text, &document).digest
+    };
+    for (front, rest) in [
+        ("---\ntype: organized\n---\n", "\n# 글\n"),
+        ("---\r\ntype: organized\r\n---\r\n", "글\r\n"),
+        ("---\nstatus: kept\ntype: organized\n---\n", "\n# 글\n"),
+        ("---\ntype: organized\n---", ""),
+    ] {
+        let text = format!("{front}{rest}");
+        assert_eq!(read(&text), Some(digest(rest.as_bytes())), "{text:?}");
+        assert_eq!(kestrel_vault::body(&text), rest);
+    }
+    for text in [
+        "# 글\n",
+        "---\ntype: session\n---\n글\n",
+        "---\ntype: [organized, 가]\n---\n",
+    ] {
+        assert_eq!(read(text), None, "{text:?}");
+    }
+    assert_eq!(kestrel_vault::body("# 글\n"), "# 글\n");
+}
+
+#[test]
 fn hostile_notes_are_read_in_time() {
     let one_line = "[[가]] ".repeat(200_000);
     let spaces = " ".repeat(1 << 20) + &"[[가]] ".repeat(100_000);

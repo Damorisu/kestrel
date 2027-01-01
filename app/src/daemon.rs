@@ -9,6 +9,7 @@ mod git;
 mod guard;
 mod journal;
 mod log;
+mod organized;
 mod profiles;
 mod role;
 mod secret;
@@ -228,7 +229,7 @@ fn serve(
     let folder = |name| private(home, name).map_err(|_| "cannot use ~/.kestrel privately");
     let (run, state, own) = (folder("run")?, folder("state")?, folder("state")?);
     let (agents, audit) = (folder(agents::FOLDER)?, folder(audit::FOLDER)?);
-    let journal = folder("state")?;
+    let states = [folder("state")?, folder("state")?];
     let root = Dir::open(&home.join(ROOT)).map_err(|_| "cannot use ~/.kestrel privately")?;
     let _lock = succeed(home, &run)?;
     let log = Log::open(home).ok_or("cannot write its log")?;
@@ -243,7 +244,7 @@ fn serve(
     let store = Store::open(home, state);
     let is_known = |space| store.space(space).is_some();
     let git = Git::new(home);
-    let folders = (agents, audit, journal);
+    let folders = (agents, audit, states);
     let agents = Agents::open(home, folders, git.clone(), tell.clone(), is_known);
     let mut daemon = Daemon {
         store,
@@ -330,7 +331,7 @@ impl Daemon {
             }
             Event::Joined(id, key, mut member) => {
                 if member.mode == Mode::Tools {
-                    let Some((_, adds)) = self.agents.owner(member.pid) else {
+                    let Some((_, access)) = self.agents.owner(member.pid) else {
                         self.agents.refused(member.pid);
                         let _ = member
                             .outbox
@@ -339,7 +340,7 @@ impl Daemon {
                     };
                     member.role = Role::Tool;
                     self.members.insert(id, member);
-                    self.send(id, answer(Some(key), &Ok(Reply::Tools(adds))).into());
+                    self.send(id, answer(Some(key), &Ok(Reply::Tools(access))).into());
                     return false;
                 }
                 let (mode, role) = (member.mode, member.role);
@@ -535,6 +536,7 @@ impl Daemon {
             || self.agents.checkups() != self.shown.checkups
             || self.profiles.all() != self.shown.profiles
             || self.agents.journal_vault() != self.shown.journal.as_ref()
+            || self.agents.organized().serial != self.shown.organized
     }
 
     fn publish(&mut self) {
@@ -555,6 +557,7 @@ impl Daemon {
                 checkups: self.agents.checkups().to_vec(),
                 profiles: self.profiles.all().to_vec(),
                 journal: self.agents.journal_vault().cloned(),
+                organized: self.agents.organized().serial,
             };
             for is_app in [true, false] {
                 let wants = |member: &Member| {
@@ -746,7 +749,7 @@ impl Daemon {
                 Reply::Done
             }
             Call::Tool { name, arguments } => {
-                let Some((owner, adds)) = self.agents.owner(pid) else {
+                let Some((owner, access)) = self.agents.owner(pid) else {
                     self.agents.refused(pid);
                     return Err(Refusal::Denied);
                 };
@@ -756,7 +759,9 @@ impl Daemon {
                     from,
                     key: key.clone(),
                 };
-                return self.agents.tool(client, &self.store, name, arguments, adds);
+                return self
+                    .agents
+                    .tool(client, &self.store, name, arguments, access);
             }
             Call::Manner { id, manner } => {
                 self.agents
@@ -813,6 +818,11 @@ impl Daemon {
             }
             Call::Journal { vault } => {
                 self.agents.keep_journal(vault)?;
+                Reply::Done
+            }
+            Call::Organized { vault } => Reply::Organized(self.agents.organized().of(&vault)),
+            Call::Confirm { id, path, digest } => {
+                self.agents.confirm(id, &path, &digest, now())?;
                 Reply::Done
             }
         }))
