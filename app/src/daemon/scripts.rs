@@ -170,9 +170,9 @@ pub(super) fn read(home: &Path, folder: &Path) -> Result<Found, Refusal> {
         for word in rest {
             let file = folder.join(word).canonicalize().ok();
             let file = file.filter(|file| file.starts_with(&folder) && file.is_file());
-            if let Some(print) = file.and_then(|file| print(&file)) {
-                hash.update(&print);
-            }
+            let print = file.and_then(|file| print(&file));
+            hash.update(&[u8::from(print.is_some())]);
+            hash.update(&print.unwrap_or_default());
         }
         all.push(Script {
             part,
@@ -252,6 +252,24 @@ mod tests {
                 .map(|one| (one.part, one.name))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn which_file_was_read_is_part_of_what_is_trusted() {
+        let folder = std::env::temp_dir().join(format!("kestrel-scripts-{}", Id::new().unwrap()));
+        std::fs::create_dir(&folder).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
+        write(CONFIG, r#"{"setup":["true","a","b"]}"#);
+        let digest = || read(&folder, &folder).unwrap().unwrap().1;
+        let none = digest();
+        write("a", "글");
+        let first = digest();
+        std::fs::rename(folder.join("a"), folder.join("b")).unwrap();
+        let second = digest();
+        assert!(none != first && none != second && first != second);
+        std::fs::rename(folder.join("b"), folder.join("a")).unwrap();
+        assert_eq!(digest(), first);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

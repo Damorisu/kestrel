@@ -643,10 +643,7 @@ impl<'a> Parser<'a> {
                 }
             }
             _ => {
-                if let Some(id) = s
-                    .split_once("@{")
-                    .map(|(id, _)| id)
-                    .or_else(|| s.strip_suffix('@'))
+                if let Some(id) = s.split_once("@{").map(|(id, _)| id)
                     && id.trim().starts_with('e')
                     && id
                         .trim()
@@ -665,9 +662,6 @@ impl<'a> Parser<'a> {
                         && id.chars().all(|c| c.is_alphanumeric() || c == '_')
                     {
                         rest = r.trim_start();
-                        if rest.is_empty() {
-                            break;
-                        }
                     }
                     let (stroke, span, text, r) = link(rest)?;
                     let (right, r) = self.list(r)?;
