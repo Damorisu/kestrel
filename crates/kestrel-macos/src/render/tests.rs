@@ -101,6 +101,10 @@ struct RecordingTarget {
 }
 
 impl DrawTarget<RecordedLine> for RecordingTarget {
+    fn picture(&mut self, _: SysRect, _: &kestrel_ui::Picture) -> Result<()> {
+        Ok(())
+    }
+
     fn polygon(&mut self, points: &[SysPoint], color: SysRgba) -> Result<()> {
         self.calls
             .push(RecordedCall::Polygon(points.to_vec(), color));
@@ -1108,4 +1112,35 @@ fn picture_pixel_limits_are_inclusive() {
     for (w, h) in [(10000., 4001.), (10001., 1.), (1., 10001.), (0., 1.)] {
         assert!(Renderer::picture_scale(size(w, h)).is_err());
     }
+}
+
+#[test]
+fn picture_keeps_top_and_bottom_in_both_render_paths() {
+    let _alone = draw_alone();
+    let mut renderer = Renderer::new().unwrap();
+    let source = renderer.png(&fixed_clip_scene(), 1).unwrap();
+    let image = kestrel_sys::apple::picture::thumbnail(&source, 240.).unwrap();
+    let mut b = Builder::new(size(240., 200.)).unwrap();
+    let rect = rect(0., 0., 240., 200.);
+    b.push(Command::Fill {
+        rect,
+        radius: 0.,
+        color: WHITE,
+    })
+    .unwrap();
+    b.push(Command::Picture {
+        rect,
+        picture: kestrel_ui::Picture(Rc::new(image)),
+    })
+    .unwrap();
+    let list = b.finish().unwrap();
+    let mut bitmap = Bitmap::new(240, 200, 1).unwrap();
+    renderer
+        .draw(&mut bitmap.canvas(), &list, 1., rect)
+        .unwrap();
+    let png = renderer.png(&list, 1).unwrap();
+    assert_eq!(bitmap.png().unwrap(), png);
+    let decoded = decode_png(&png).unwrap();
+    assert_rgba_near(decoded.pixel(15, 15).unwrap(), RED, "top");
+    assert_rgba_near(decoded.pixel(15, 185).unwrap(), BLUE, "bottom");
 }

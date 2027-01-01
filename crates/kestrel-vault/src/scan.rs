@@ -99,8 +99,23 @@ pub(crate) fn scan(
     let mut out = Vec::new();
     let mut visited = 0usize;
     let limits = (max_entries, max_visited, max_depth);
-    walk(dir, "", 0, limits, &mut visited, &mut out)?;
+    walk(dir, "", 0, limits, &mut visited, &mut out, &mut None)?;
     Ok(out)
+}
+
+pub(super) fn pictures(dir: &Dir) -> Result<Vec<String>> {
+    let mut paths = Vec::new();
+    walk(
+        dir,
+        "",
+        0,
+        (crate::MAX_ENTRIES, crate::MAX_VISITED, crate::MAX_DEPTH),
+        &mut 0,
+        &mut Vec::new(),
+        &mut Some(&mut paths),
+    )?;
+    paths.sort_unstable_by(|a, b| order(a, b));
+    Ok(paths)
 }
 
 fn walk(
@@ -110,6 +125,7 @@ fn walk(
     limits: (usize, usize, usize),
     visited: &mut usize,
     out: &mut Vec<Entry>,
+    pictures: &mut Option<&mut Vec<String>>,
 ) -> Result<()> {
     let raw_entries = match dir.entries() {
         Ok(list) => list,
@@ -132,6 +148,16 @@ fn walk(
         let (kind, stem) = match entry.kind {
             FsKind::Dir if depth < limits.2 => (Kind::Folder, raw.as_str()),
             FsKind::File if is_md(&raw) => (Kind::Note, stem(&raw)),
+            FsKind::File => {
+                if let Some(paths) = pictures
+                    && raw.rsplit_once('.').is_some_and(|(_, ext)| {
+                        matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg")
+                    })
+                {
+                    paths.push(join(prefix, &raw));
+                }
+                continue;
+            }
             _ => continue,
         };
         let title = to_nfc(stem).into_owned();
@@ -157,7 +183,7 @@ fn walk(
                 depth,
                 kind,
             });
-            walk(&sub, &path, depth + 1, limits, visited, out)?;
+            walk(&sub, &path, depth + 1, limits, visited, out, pictures)?;
             if out.len() == start + 1 {
                 out.pop();
             }

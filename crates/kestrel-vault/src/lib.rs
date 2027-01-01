@@ -17,6 +17,7 @@ pub const MAX_ENTRIES: usize = 50_000;
 pub const MAX_VISITED: usize = 1_000_000;
 pub const MAX_DEPTH: usize = 32;
 const MAX_SAME_NAMES: u16 = 999;
+const MAX_PICTURE: u64 = 20_000_000;
 
 pub use address::local;
 pub use daily::{day_folder, day_template, fill, templates};
@@ -164,6 +165,49 @@ impl Vault {
 
     pub fn scan(&self) -> Result<Vec<Entry>> {
         scan::scan(&self.dir, MAX_ENTRIES, MAX_VISITED, MAX_DEPTH)
+    }
+
+    pub fn pictures(&self) -> Result<Vec<String>> {
+        scan::pictures(&self.dir)
+    }
+
+    pub fn picture(
+        &self,
+        paths: &[String],
+        from: &str,
+        target: &str,
+        wiki: bool,
+    ) -> Result<Vec<u8>> {
+        const BAD: Error = Error::Invalid("picture");
+        let path = if wiki {
+            address::decoded(target).unwrap_or_else(|| target.to_owned())
+        } else {
+            let path = address::decoded(address::divide(target).0).ok_or(BAD)?;
+            let reached = address::Reached::from(from, &path).ok_or(BAD)?;
+            reached.inside().ok_or(BAD)?
+        };
+        if path.contains([':', '\\']) {
+            return Err(BAD);
+        }
+        path::check_entry(&path)?;
+        let key = fold(&path);
+        let same = paths.iter().find(|one| fold(one) == key);
+        let open = |path: &str| self.dir.open_file(Path::new(path)).map_err(read_sys);
+        let file = match open(same.unwrap_or(&path)) {
+            Err(Error::Missing) if wiki => {
+                let name = split(&key).1;
+                let mut named = paths.iter().filter(|one| fold(split(one).1) == name);
+                open(named.next().ok_or(Error::Missing)?)?
+            }
+            file => file?,
+        };
+        let mut bytes = Vec::new();
+        let mut file = file.take(MAX_PICTURE + 1);
+        file.read_to_end(&mut bytes).map_err(io_err)?;
+        if bytes.len() as u64 > MAX_PICTURE {
+            return Err(Error::Limit("picture"));
+        }
+        Ok(bytes)
     }
 
     pub fn read(&self, path: &str) -> Result<String> {

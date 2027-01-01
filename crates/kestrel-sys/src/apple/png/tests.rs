@@ -5,7 +5,6 @@ use crate::apple::{
 };
 use std::{
     cell::{Cell, RefCell},
-    ffi::c_void,
     rc::Rc,
     sync::{
         OnceLock,
@@ -47,14 +46,7 @@ const YELLOW: Rgba = Rgba {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
-    static kCFTypeArrayCallBacks: u8;
     fn CFDataCreate(alloc: CfRaw, bytes: *const u8, length: CFIndex) -> CfRaw;
-    fn CFArrayCreate(
-        alloc: CfRaw,
-        values: *const CfRaw,
-        num_values: CFIndex,
-        callbacks: CfRaw,
-    ) -> CfRaw;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -66,7 +58,7 @@ unsafe extern "C" {
 
 #[link(name = "ImageIO", kind = "framework")]
 unsafe extern "C" {
-    fn CGImageSourceSetAllowableTypes(allowable_types: CfNonNull) -> OsStatus;
+
     fn CGImageSourceCreateWithData(data: CfNonNull, options: CfRaw) -> CfRaw;
     fn CGImageSourceGetType(source: CfNonNull) -> CfRaw;
     fn CGImageSourceGetCount(source: CfNonNull) -> usize;
@@ -75,9 +67,6 @@ unsafe extern "C" {
 
 enum CfDataTag {}
 impl CfType for CfDataTag {}
-
-enum CfArrayTag {}
-impl CfType for CfArrayTag {}
 
 enum CgImageSourceTag {}
 impl CfType for CgImageSourceTag {}
@@ -106,15 +95,8 @@ fn check_allowable_status(status: OsStatus) -> std::result::Result<(), &'static 
 }
 
 fn set_allowable_png_type() -> std::result::Result<(), &'static str> {
-    let uti = CfString::new("public.png").map_err(|_| "CFStringCreateWithBytes")?;
-    let values = [uti.as_ptr().as_ptr().cast_const()];
-    let callbacks = ptr::addr_of!(kCFTypeArrayCallBacks).cast::<c_void>();
-    let raw_array = unsafe { CFArrayCreate(ptr::null(), values.as_ptr(), 1, callbacks) };
-    let array = unsafe { Cf::<CfArrayTag>::from_create(raw_array, "CFArrayCreate") }
-        .map_err(|_| "CFArrayCreate")?;
     ALLOWABLE_CALLS.fetch_add(1, Ordering::Relaxed);
-    let status = unsafe { CGImageSourceSetAllowableTypes(array.as_ptr()) };
-    check_allowable_status(status)
+    crate::apple::picture::allow()
 }
 
 static ALLOWABLE_PNG: AllowableGate = AllowableGate::new();

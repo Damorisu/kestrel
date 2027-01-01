@@ -6,8 +6,21 @@ pub const MAX_CLIP_DEPTH: usize = 64;
 pub const MAX_TEXT_BYTES: usize = 65_536;
 pub const MAX_TOTAL_TEXT_BYTES: usize = 4_194_304;
 
+#[derive(Debug, Clone)]
+pub struct Picture(pub std::rc::Rc<dyn std::any::Any>);
+
+impl PartialEq for Picture {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    Picture {
+        rect: Rect,
+        picture: Picture,
+    },
     Polygon {
         points: Vec<Point>,
         color: Rgba,
@@ -83,6 +96,7 @@ impl Builder {
             return Err(Error::Limit("commands"));
         }
         match command {
+            Command::Picture { .. } => self.commands.push(command),
             Command::Polygon { ref points, .. } => {
                 if !(3..=16).contains(&points.len()) {
                     return Err(Error::Invalid("polygon points"));
@@ -215,6 +229,11 @@ impl DisplayList {
                     push_number(&mut out, *radius);
                     out.push(' ');
                     push_color(&mut out, *color);
+                    out.push('\n');
+                }
+                Command::Picture { rect, .. } => {
+                    out.push_str("picture ");
+                    push_rect(&mut out, *rect);
                     out.push('\n');
                 }
                 Command::Polygon { points, color } => {

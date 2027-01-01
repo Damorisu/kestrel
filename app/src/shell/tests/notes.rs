@@ -786,7 +786,7 @@ fn faint(shell: &Shell, dark: bool) -> Vec<String> {
                     found.push(format!("{text} {color} on {back}"));
                 }
             }
-            Command::Line { .. } | Command::Polygon { .. } => {}
+            Command::Picture { .. } | Command::Line { .. } | Command::Polygon { .. } => {}
         }
     }
     found

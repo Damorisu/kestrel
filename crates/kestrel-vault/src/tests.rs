@@ -338,3 +338,56 @@ fn a_listing_is_in_the_order_of_a_scan() {
         assert_eq!(listing(notes), scanned, "{seed}");
     }
 }
+
+#[test]
+fn picture_paths_are_confined() {
+    let temp = Temp::new("pictures");
+    let root = &temp.0;
+    for dir in ["a", "b", ".hidden"] {
+        fs::create_dir(root.join(dir)).unwrap()
+    }
+    for path in [
+        "a/name.PNG",
+        "b/name.png",
+        "a/a b.JPG",
+        ".hidden/name.png",
+        "top.png",
+        "a/top.png",
+    ] {
+        fs::write(root.join(path), path).unwrap()
+    }
+    std::os::unix::fs::symlink(root.join("top.png"), root.join("link.png")).unwrap();
+    std::os::unix::fs::symlink(root.join("a"), root.join("alias")).unwrap();
+    let vault = Vault::open(root).unwrap();
+    assert!(vault.scan().unwrap().is_empty());
+    let paths = vault.pictures().unwrap();
+    let read = |target, wiki| vault.picture(&paths, "a/read.md", target, wiki);
+    assert_eq!(read("name.png", true).unwrap(), b"a/name.PNG");
+    assert_eq!(read("b/name.png", true).unwrap(), b"b/name.png");
+    assert_eq!(read("top.png", true).unwrap(), b"top.png");
+    assert_eq!(read("a%20b.jpg", false).unwrap(), b"a/a b.JPG");
+    for found in ["../top.png", "./../top.png", "/top.png", "%2e%2e/top.png"] {
+        assert_eq!(read(found, false).unwrap(), b"top.png", "{found}");
+    }
+    for bad in [
+        "../../top.png",
+        "../.hidden/name.png",
+        ".hidden/name.png",
+        "file:top.png",
+        "https://x/name.png",
+        "http:top.png",
+        "missing.png",
+        "link.png",
+        "alias/name.png",
+        "%2e%2e/%2e%2e/top.png",
+    ] {
+        for wiki in [false, true] {
+            assert!(read(bad, wiki).is_err(), "{bad}")
+        }
+    }
+    let file = fs::File::create(root.join("big.png")).unwrap();
+    file.set_len(20_000_000).unwrap();
+    assert_eq!(read("big.png", true).unwrap().len(), 20_000_000);
+    file.set_len(20_000_001).unwrap();
+    assert!(matches!(read("big.png", true), Err(Error::Limit(_))));
+}

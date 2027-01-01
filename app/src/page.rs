@@ -1,4 +1,4 @@
-use crate::note::Pick;
+use crate::note::{Image, Images, Pick, is_picture};
 use kestrel_diagram::{Kind as DiagramKind, Picture, Trouble};
 use kestrel_md::{Align, Block, Document, Inline, Kind, Part, Property, Span as Mark};
 use kestrel_md::{Task, parse, plain};
@@ -55,6 +55,11 @@ pub(crate) enum Format {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Item {
+    Image {
+        area: Rect,
+        image: Image,
+        name: String,
+    },
     Figure {
         area: Rect,
         picture: Rc<Picture>,
@@ -83,7 +88,7 @@ pub(crate) enum Item {
 impl Item {
     pub(crate) fn is_outside(&self, view: Rect) -> bool {
         let (left, top, bottom) = match self {
-            Self::Figure { area, .. } | Self::Fill { area, .. } => {
+            Self::Image { area, .. } | Self::Figure { area, .. } | Self::Fill { area, .. } => {
                 (area.x(), area.y(), area.bottom())
             }
             Self::Line { from, to, .. } => (from.0, from.1.min(to.1), from.1.max(to.1)),
@@ -108,6 +113,22 @@ pub(crate) fn draw(
             break;
         }
         let command = match item {
+            Item::Image { area, image, name } => {
+                let p = at(area.x(), area.y())?;
+                if let Some(picture) = image.visible(area.w()) {
+                    Command::Picture {
+                        rect: Rect::new(p.x(), p.y(), area.w(), area.h())?,
+                        picture,
+                    }
+                } else {
+                    Command::Text {
+                        origin: at(area.x(), area.y() + SMALL_PT)?,
+                        font: Font::new(Face::System, SMALL_PT)?,
+                        color: theme.color(Role::Muted),
+                        text: name.clone(),
+                    }
+                }
+            }
             Item::Figure { area, picture } => {
                 let shift = |rect: Rect| {
                     Rect::new(
@@ -189,7 +210,15 @@ struct Dress {
     role: Option<Role>,
 }
 
+struct Embed {
+    target: String,
+    wiki: bool,
+    width: Option<u32>,
+    start: usize,
+}
+
 struct Run {
+    image: Option<Embed>,
     text: String,
     font: Font,
     dress: Dress,
@@ -201,6 +230,8 @@ pub(crate) struct Page<'a> {
     widths: Widths,
     pub(crate) raw: HashSet<usize>,
     note: bool,
+    pub(crate) images: Option<(&'a Images, &'a str)>,
+    pub(crate) image_count: usize,
     pub(crate) figures: HashMap<usize, Figure>,
     pub(crate) count: usize,
     bytes: usize,
@@ -220,6 +251,8 @@ impl<'a> Page<'a> {
             widths: Widths::default(),
             raw: HashSet::new(),
             note: false,
+            images: None,
+            image_count: 0,
             figures: HashMap::new(),
             count: 0,
             bytes: 0,
@@ -283,6 +316,7 @@ impl<'a> Page<'a> {
         self.text(what, look, LABEL, room)?;
         below = below.max(std::mem::replace(&mut self.y, top));
         let run = Run {
+            image: None,
             text: state.to_owned(),
             font: Font::new(Face::System, SMALL_PT)?,
             dress: Dress::default(),
@@ -402,6 +436,7 @@ impl<'a> Page<'a> {
 
     fn text(&mut self, text: &str, look: Look, x: f64, width: f64) -> Result<()> {
         let run = Run {
+            image: None,
             text: text.to_owned(),
             font: look.font,
             dress: Dress::default(),
@@ -781,7 +816,59 @@ impl<'a> Page<'a> {
         align: Align,
     ) -> Result<()> {
         let runs = self.runs(text, look)?;
-        self.paragraph(&runs, look, x, width, align)
+        let mut rest = runs.as_slice();
+        while let Some(i) = rest.iter().position(|run| run.image.is_some()) {
+            let (before, after) = rest.split_at(i);
+            if !before.is_empty() {
+                self.paragraph(before, look, x, width, align)?;
+            }
+            let Some((run, next)) = after.split_first() else {
+                break;
+            };
+            if let Some(embed) = &run.image {
+                self.embed(embed, &run.text, x, width.max(1.))?;
+            }
+            rest = next;
+        }
+        if !rest.is_empty() {
+            self.paragraph(rest, look, x, width, align)?;
+        }
+        Ok(())
+    }
+
+    fn embed(&mut self, embed: &Embed, name: &str, x: f64, room: f64) -> Result<()> {
+        self.tops.push((embed.start, self.y));
+        self.image_count += 1;
+        let muted = small(Role::Muted)?;
+        let Some((images, from)) = self.images.filter(|_| self.image_count <= 200) else {
+            return self.text(name, muted, x, room);
+        };
+        if embed.target.len() > 3 * 1023 {
+            return self.text(&format!("{name} · 읽을 수 없습니다"), muted, x, room);
+        }
+        let limit = embed.width.map_or(room, f64::from).min(room);
+        let image = images.image(from, &embed.target, embed.wiki);
+        let (w, h) = match image.size(limit) {
+            Some(Err(why)) => return self.text(&format!("{name} · {why}"), muted, x, room),
+            None => (limit, SMALL_LINE),
+            Some(Ok((w, h))) => {
+                let (w, h) = (f64::from(w), f64::from(h));
+                let width = if embed.width.is_some() {
+                    limit
+                } else {
+                    limit.min(w)
+                };
+                let scale = (width / w).min(2000. / h);
+                (w * scale, h * scale)
+            }
+        };
+        self.items.push(Item::Image {
+            area: Rect::new(x, self.y, w, h)?,
+            image,
+            name: name.to_owned(),
+        });
+        self.y += h;
+        Ok(())
     }
 
     fn runs(&mut self, text: &[Inline], look: Look) -> Result<Vec<Run>> {
@@ -812,12 +899,47 @@ impl<'a> Page<'a> {
                 };
                 let pt = look.font.pt() - if dress.code { 1.5 } else { 0.0 };
                 runs.push(Run {
+                    image: None,
                     text: text.to_owned(),
                     font: Font::new(face, pt)?,
                     dress,
                 });
                 Ok(())
             };
+            if self.images.is_some() {
+                let image = match &inline.span {
+                    Mark::Image { target, .. } if !target.contains(':') => {
+                        Some((target, false, None))
+                    }
+                    Mark::Wiki {
+                        note,
+                        alias,
+                        embed: true,
+                        ..
+                    } if is_picture(note) => {
+                        let width = alias
+                            .as_deref()
+                            .and_then(|s| s.split('x').next()?.parse::<u32>().ok())
+                            .filter(|w| *w > 0);
+                        Some((note, true, width))
+                    }
+                    _ => None,
+                };
+                if let Some((target, wiki, width)) = image {
+                    runs.push(Run {
+                        image: Some(Embed {
+                            target: target.clone(),
+                            wiki,
+                            width,
+                            start: inline.source.start,
+                        }),
+                        text: kestrel_ui::visible(&crate::note::shorten(target))?,
+                        font: look.font,
+                        dress,
+                    });
+                    continue;
+                }
+            }
             match &inline.span {
                 Mark::Text(text) => push(text, dress)?,
                 Mark::Soft => push(" ", dress)?,
