@@ -3,8 +3,8 @@ use crate::note::{Pick, column, shorten};
 use crate::page::{Item, Page, draw};
 use kestrel_proto::{Act, Deed, Moment, Timeline};
 use kestrel_ui::{
-    Builder, Command, Event, Measure, Point, PointerButton, PointerKind, Rect, Result, Role,
-    Scroll, Size, Theme, exposed,
+    Builder, Command, Event, Id, Measure, Point, PointerButton, PointerKind, Rect, Result, Role,
+    Scroll, Size, Theme, ax, exposed, is_hidden,
 };
 
 const TOP: f64 = 20.0;
@@ -368,4 +368,241 @@ impl Feed {
         self.scroll.paint(area, theme, out)?;
         out.push(Command::PopClip)
     }
+
+    pub(crate) fn ax_rows(&self, area: Rect, area_id: Id) -> Result<Vec<ax::Node>> {
+        const BUFFER: usize = 32;
+        const DETAIL_TAG: u64 = 1 << 40;
+        let column = column(area)?;
+        let top = self.scroll.position().y();
+        let bottom = top + area.h();
+        let entries: Vec<(usize, &Block)> = self
+            .blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| !block.joined)
+            .collect();
+        let total = entries.len();
+        if total == 0 {
+            return Ok(Vec::new());
+        }
+        let mut vis_start = None;
+        let mut vis_end = 0usize;
+        for (pos, (_, block)) in entries.iter().enumerate() {
+            let height = block.laid.as_ref().map_or(HEAD, |(_, h)| *h);
+            if block.y + height >= top && block.y <= bottom {
+                vis_start.get_or_insert(pos);
+                vis_end = pos + 1;
+            }
+        }
+        let (vis_start, vis_end) = match vis_start {
+            Some(start) => (start, vis_end),
+            None => (total.saturating_sub(1), total),
+        };
+        let start = vis_start.saturating_sub(BUFFER);
+        let end = (vis_end + BUFFER).min(total);
+        let mut nodes = Vec::with_capacity(end - start);
+        for pos in start..end {
+            let Some(&(raw_idx, block)) = entries.get(pos) else {
+                continue;
+            };
+            let height = block.laid.as_ref().map_or(HEAD, |(_, h)| *h);
+            let rect = Rect::new(column.x(), area.y() + block.y - top, column.w(), height)?
+                .intersect(area)
+                .unwrap_or(Rect::ZERO);
+            let (label, value, extra) = block.ax_summary(&self.root, self.raw);
+            let key = ax::Key::new(area_id, raw_idx as u64 + 1);
+            let mut node =
+                ax::Node::new(key, ax::Role::Row, label, rect).place(Some((pos + 1, total)));
+            if let Some(value) = value.filter(|v| !v.is_empty()) {
+                node = node.value(value);
+            }
+            if block.is_collapsible() {
+                node = node.open(Some(block.detail().is_some()));
+            }
+            let mut children = Vec::new();
+            let mut sub = 0u64;
+            for chunk in extra {
+                let sub_key = ax::Key::new(area_id, DETAIL_TAG | ((raw_idx as u64) << 12) | sub);
+                sub += 1;
+                children.push(ax::Node::new(sub_key, ax::Role::Text, chunk, rect));
+            }
+            if let Some((detail, _)) = block.detail() {
+                for chunk in split_ax_text(&clean_ax_text(&detail)).into_iter().take(16) {
+                    let sub_key =
+                        ax::Key::new(area_id, DETAIL_TAG | ((raw_idx as u64) << 12) | sub);
+                    sub += 1;
+                    children.push(ax::Node::new(sub_key, ax::Role::Text, chunk, rect));
+                }
+            }
+            if !children.is_empty() {
+                node = node.children(children);
+            }
+            nodes.push(node);
+        }
+        Ok(nodes)
+    }
+
+    pub(crate) fn ax_toggle(&mut self, item: u64, want: Option<bool>) -> bool {
+        const DETAIL_TAG: u64 = 1 << 40;
+        if item == 0 || item >= DETAIL_TAG {
+            return false;
+        }
+        let Some(block) = self.blocks.get_mut((item - 1) as usize) else {
+            return false;
+        };
+        if block.joined || !block.is_collapsible() {
+            return false;
+        }
+        let is_open = block.detail().is_some();
+        let next = want.unwrap_or(!is_open);
+        if next != is_open {
+            block.open = Some(next);
+            block.laid = None;
+            self.held = true;
+        }
+        true
+    }
+
+    pub(crate) fn ax_reveal(&mut self, item: u64, area: Rect) -> Result<bool> {
+        const DETAIL_TAG: u64 = 1 << 40;
+        if item == 0 || item >= DETAIL_TAG {
+            return Ok(false);
+        }
+        let Some(block) = self.blocks.get((item - 1) as usize) else {
+            return Ok(false);
+        };
+        if block.joined {
+            return Ok(false);
+        }
+        let height = block.laid.as_ref().map_or(HEAD, |(_, h)| *h);
+        self.scroll.reveal(Rect::new(0.0, block.y, 0.0, height)?)?;
+        self.settle(area);
+        Ok(true)
+    }
+}
+
+impl Block {
+    const fn is_collapsible(&self) -> bool {
+        matches!(
+            self.moment.act,
+            Act::Thought(_) | Act::Called { .. } | Act::Asked(_)
+        )
+    }
+
+    fn ax_summary(&self, root: &str, raw: bool) -> (String, Option<String>, Vec<String>) {
+        let (state, _) = self.state();
+        let state = (!state.is_empty()).then_some(state);
+        let chunked = |text: &str, kind: &str| {
+            let chunks = split_ax_text(&clean_ax_text(text));
+            let mut iter = chunks.into_iter().take(16);
+            let first = iter.next().unwrap_or_default();
+            (first, Some(kind.to_owned()), iter.collect())
+        };
+        match &self.moment.act {
+            Act::Told(text) => chunked(text, "지시"),
+            Act::Said(text) if raw => chunked(&exposed(text), "답"),
+            Act::Said(text) => chunked(text, "답"),
+            Act::Trouble(text) => chunked(text, "오류"),
+            Act::Thought(text) => (
+                clean_ax_text(&format!("생각 · {}", first_line(text))),
+                state,
+                Vec::new(),
+            ),
+            Act::Called {
+                deed: kind,
+                what,
+                call,
+            } => {
+                let what = exposed(inside(root, *kind, what));
+                let title = if *kind == Deed::Write && call.starts_with("note-") {
+                    "쓰기"
+                } else {
+                    deed(*kind)
+                };
+                (
+                    clean_ax_text(&format!("{title} · {}", first_line(&what))),
+                    state,
+                    Vec::new(),
+                )
+            }
+            Act::Asked(ask) => {
+                let what = exposed(inside(root, ask.deed, &ask.what));
+                (
+                    clean_ax_text(&format!("허용 요청 · {}", first_line(&what))),
+                    state,
+                    Vec::new(),
+                )
+            }
+            Act::Returned { text, .. } => (
+                clean_ax_text(&format!("결과 · {}", first_line(text))),
+                state,
+                Vec::new(),
+            ),
+            Act::Changed { path, .. } => (
+                trim_ax(&clean_ax_text(&format!("변경 · {path}"))),
+                state,
+                Vec::new(),
+            ),
+            Act::Settled { .. } => ("허용 요청".to_owned(), state, Vec::new()),
+            Act::Turned {
+                end,
+                input,
+                output,
+                took,
+            } => {
+                let tokens = match input.saturating_add(*output) {
+                    0 => String::new(),
+                    tokens => format!(" · 토큰 {}", counted(tokens)),
+                };
+                (
+                    format!("{} · {}{tokens}", ended(*end), length(*took)),
+                    None,
+                    Vec::new(),
+                )
+            }
+        }
+    }
+}
+
+fn clean_ax_text(text: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if is_hidden(ch) && !matches!(ch, '\n' | '\t') {
+            let _ = write!(out, "<U+{:04X}>", u32::from(ch));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn trim_ax(text: &str) -> String {
+    if text.len() <= ax::MAX_LABEL_BYTES {
+        return text.to_owned();
+    }
+    let end = text.floor_char_boundary(ax::MAX_LABEL_BYTES);
+    text.get(..end).unwrap_or_default().to_owned()
+}
+
+fn split_ax_text(text: &str) -> Vec<String> {
+    let limit = ax::MAX_LABEL_BYTES;
+    if text.len() <= limit {
+        return vec![text.to_owned()];
+    }
+    let mut out = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let end = rest.floor_char_boundary(limit.min(rest.len()));
+        let end = if end == 0 {
+            rest.chars().next().map_or(0, char::len_utf8)
+        } else {
+            end
+        };
+        if let Some(chunk) = rest.get(..end) {
+            out.push(chunk.to_owned());
+        }
+        rest = rest.get(end..).unwrap_or_default();
+    }
+    out
 }

@@ -1,7 +1,7 @@
 use crate::{
     Action, Builder, Command, Error, Event, Face, Font, Id, Key, KeyEvent, KeyState, Label,
     Measure, NamedKey, Point, PointerButton, PointerEvent, PointerKind, Rect, Result, Rgba, Role,
-    Scroll, Size, Theme, Widget,
+    Scroll, Size, Theme, Widget, ax,
     widget::{FOCUS_EDGE, PADDING, RADIUS, surface},
 };
 use std::collections::{HashMap, HashSet};
@@ -101,6 +101,81 @@ impl Tree {
 
     pub fn is_open(&self, id: Id) -> Option<bool> {
         self.items.iter().find(|item| item.id == id)?.open
+    }
+
+    pub fn is_enabled(&self, id: Id) -> bool {
+        self.items
+            .iter()
+            .find(|item| item.id == id)
+            .is_some_and(|item| item.enabled)
+    }
+
+    pub fn reveal(&mut self, id: Id, area: Rect) -> Result<bool> {
+        self.scroll = self.fitted(area)?;
+        let Some(at) = self.items.iter().position(|item| item.id == id) else {
+            return Ok(false);
+        };
+        let Some(index) = self.shown_index(at) else {
+            return Ok(false);
+        };
+        let top = index as f64 * Self::ROW_HEIGHT;
+        self.scroll
+            .reveal(Rect::new(0.0, top, 0.0, Self::ROW_HEIGHT)?)?;
+        Ok(true)
+    }
+
+    pub fn ax_rows(&self, area: Rect, area_id: Id, focused: bool) -> Result<Vec<ax::Node>> {
+        const BUFFER: usize = 32;
+        if self.shown.is_empty() {
+            return Ok(Vec::new());
+        }
+        let scroll = self.fitted(area)?;
+        let visible = scroll.rows(Self::ROW_HEIGHT, self.shown.len())?;
+        let total = self.shown.len();
+        let start = visible.start.saturating_sub(BUFFER);
+        let end = (visible.end + BUFFER).min(total);
+        let selected_shown = self.selected.and_then(|at| self.shown_index(at));
+        let mut indices = Vec::with_capacity(end - start + 1);
+        if let Some(sel) = selected_shown.filter(|&sel| sel < start) {
+            indices.push(sel);
+        }
+        indices.extend(start..end);
+        if let Some(sel) = selected_shown.filter(|&sel| sel >= end) {
+            indices.push(sel);
+        }
+        let row_width = (area.w() - scroll.bar_room()).max(0.0);
+        let mut nodes = Vec::with_capacity(indices.len());
+        for index in indices {
+            let Some((&at, item)) = self
+                .shown
+                .get(index)
+                .and_then(|at| Some((at, self.items.get(*at)?)))
+            else {
+                continue;
+            };
+            let top = area.y() + index as f64 * Self::ROW_HEIGHT - scroll.position().y();
+            let rect = Rect::new(area.x(), top, row_width, Self::ROW_HEIGHT)?
+                .intersect(area)
+                .unwrap_or(Rect::ZERO);
+            let key = ax::Key::new(
+                area_id,
+                item.id.0.checked_add(1).ok_or(Error::Limit("ax key"))?,
+            );
+            let selected = self.selected == Some(at);
+            let mut node =
+                ax::Node::new(key, ax::Role::Row, ax::trim_label(item.title.text()), rect)
+                    .enabled(item.enabled)
+                    .selected(selected)
+                    .focused(focused && selected)
+                    .open(item.open)
+                    .level(u16::try_from(item.depth).unwrap_or(u16::MAX))
+                    .place(Some((index + 1, total)));
+            if item.detail.len() > 0 {
+                node = node.value(item.detail.text());
+            }
+            nodes.push(node);
+        }
+        Ok(nodes)
     }
 
     pub fn toggle(&mut self, id: Id) -> Result<()> {

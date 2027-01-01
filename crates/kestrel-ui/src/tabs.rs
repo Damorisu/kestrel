@@ -1,6 +1,6 @@
 use crate::{
     Action, Builder, Command, Error, Event, Face, Font, Id, Key, KeyState, Label, Measure,
-    NamedKey, PointerButton, PointerKind, Rect, Result, Role, Scroll, Size, Theme, Widget,
+    NamedKey, PointerButton, PointerKind, Rect, Result, Role, Scroll, Size, Theme, Widget, ax,
     widget::{FOCUS_EDGE, PADDING, fill, surface},
 };
 use std::collections::HashSet;
@@ -100,6 +100,56 @@ impl Tabs {
             self.selected = self.selected.saturating_sub(1);
         }
         Ok(self.selected())
+    }
+
+    pub fn reveal(&mut self, id: Id, area: Rect) -> Result<bool> {
+        let Ok(at) = self.position(id) else {
+            return Ok(false);
+        };
+        let (mut scroll, width) = self.fitted(area)?;
+        scroll.reveal(Rect::new(at as f64 * width, 0.0, width, 0.0)?)?;
+        self.scroll = scroll;
+        self.follow = false;
+        Ok(true)
+    }
+
+    pub fn ax_tabs(&self, area: Rect, area_id: Id, focused: bool) -> Result<Vec<ax::Node>> {
+        const BUFFER: usize = 32;
+        if self.tabs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (scroll, width) = self.fitted(area)?;
+        let total = self.tabs.len();
+        let first = (scroll.position().x() / width).floor().max(0.0) as usize;
+        let last = ((scroll.position().x() + area.w()) / width).ceil().max(0.0) as usize;
+        let start = first.saturating_sub(BUFFER).min(total);
+        let end = (last + BUFFER).min(total);
+        let mut indices = Vec::with_capacity(end - start + 1);
+        if self.selected < start && self.selected < total {
+            indices.push(self.selected);
+        }
+        indices.extend(start..end);
+        if self.selected >= end && self.selected < total {
+            indices.push(self.selected);
+        }
+        let mut nodes = Vec::with_capacity(indices.len());
+        for index in indices {
+            let Some((id, title)) = self.tabs.get(index) else {
+                continue;
+            };
+            let x = area.x() + index as f64 * width - scroll.position().x();
+            let rect = Rect::new(x, area.y(), width, area.h())?
+                .intersect(area)
+                .unwrap_or(Rect::ZERO);
+            let key = ax::Key::new(area_id, id.0.checked_add(1).ok_or(Error::Limit("ax key"))?);
+            let selected = index == self.selected;
+            let node = ax::Node::new(key, ax::Role::Tab, ax::trim_label(title.text()), rect)
+                .selected(selected)
+                .focused(focused && selected)
+                .place(Some((index + 1, total)));
+            nodes.push(node);
+        }
+        Ok(nodes)
     }
 
     fn position(&self, id: Id) -> Result<usize> {

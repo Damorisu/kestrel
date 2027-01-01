@@ -3,7 +3,7 @@ mod paint;
 use crate::{
     Action, Builder, Error, Event, Face, Font, Id, Key, KeyEvent, KeyState, Label, Measure,
     Modifiers, NamedKey, Point, PointerButton, PointerEvent, PointerKind, Rect, Result, Role,
-    Scroll, ScrollUnit, Size, Theme, WheelEvent, Widget,
+    Scroll, ScrollUnit, Size, Theme, WheelEvent, Widget, ax,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -29,6 +29,9 @@ const CELL_ROW: f64 = 24.0;
 const NAME_WIDTH: f64 = 128.0;
 const CELL_WIDTH: (f64, f64) = (84.0, 112.0);
 const SHOWN_KINDS: usize = 2;
+const FLOW_CARD_TAG: u64 = 1 << 60;
+const FLOW_WIRE_TAG: u64 = 2 << 60;
+const MAX_AX_FLOW: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlowNode {
@@ -460,6 +463,138 @@ impl Flow {
         };
         self.picked = pick;
         Ok(())
+    }
+
+    pub fn ax_children(&self, area: Rect, area_id: Id, focused: bool) -> Result<Vec<ax::Node>> {
+        let (canvas, _) = self.split(area)?;
+        let (dx, dy) = self.offset(canvas);
+        let origin = (canvas.x() + dx, canvas.y() + dy);
+        let mut children = Vec::new();
+        if !self.cards.is_empty() {
+            let total = self.cards.len();
+            let mut nodes = Vec::new();
+            for (index, card) in self.cards.iter().enumerate() {
+                let rect = card.area(origin)?;
+                let visible = rect.intersect(canvas).is_some();
+                let selected = self.picked == Some(Pick::Node(card.id));
+                if !visible && !selected && total > MAX_AX_FLOW {
+                    continue;
+                }
+                if nodes.len() >= MAX_AX_FLOW && !selected {
+                    continue;
+                }
+                let clipped = rect.intersect(canvas).unwrap_or(Rect::ZERO);
+                let value = match &card.detail {
+                    Some(detail) => format!(
+                        "{} · {} · {}",
+                        card.kind.text(),
+                        card.state.text(),
+                        detail.text()
+                    ),
+                    None => format!("{} · {}", card.kind.text(), card.state.text()),
+                };
+                let key = ax::Key::new(area_id, FLOW_CARD_TAG | index as u64);
+                let node = ax::Node::new(
+                    key,
+                    ax::Role::Button,
+                    ax::trim_label(card.title.text()),
+                    clipped,
+                )
+                .value(value)
+                .selected(selected)
+                .focused(focused && selected)
+                .place(Some((index + 1, total)));
+                nodes.push(node);
+            }
+            children.push(
+                ax::Node::new(ax::Key::new(area_id, 1), ax::Role::Group, "노드", canvas)
+                    .children(nodes),
+            );
+        }
+        if !self.wires.is_empty() {
+            let total = self.wires.len();
+            let mut links = Vec::new();
+            for (index, wire) in self.wires.iter().enumerate() {
+                let Some((from, to)) = self
+                    .cards
+                    .get(wire.from.card)
+                    .zip(self.cards.get(wire.to.card))
+                else {
+                    continue;
+                };
+                let selected = self.picked
+                    == Some(Pick::Pair {
+                        from: from.id,
+                        to: to.id,
+                    });
+                let bounds = self.curve(wire).and_then(|[a, _, _, b]| {
+                    let (ax, ay) = (a.0 + origin.0, a.1 + origin.1);
+                    let (bx, by) = (b.0 + origin.0, b.1 + origin.1);
+                    Rect::new(
+                        ax.min(bx),
+                        ay.min(by),
+                        (ax - bx).abs().max(1.0),
+                        (ay - by).abs().max(1.0),
+                    )
+                    .ok()
+                    .and_then(|rect| rect.intersect(canvas))
+                });
+                if bounds.is_none() && !selected && total > MAX_AX_FLOW {
+                    continue;
+                }
+                if links.len() >= MAX_AX_FLOW && !selected {
+                    continue;
+                }
+                let ports = match wire.from.side {
+                    Side::Left => &from.left,
+                    Side::Right => &from.right,
+                };
+                let kind = ports
+                    .get(wire.from.row)
+                    .map_or("", |port| port.kind.as_str());
+                let label = format!("{} → {}", from.title.text(), to.title.text());
+                let value = format!("{kind} {}", wire.count.text());
+                let key = ax::Key::new(area_id, FLOW_WIRE_TAG | index as u64);
+                let node = ax::Node::new(
+                    key,
+                    ax::Role::Row,
+                    ax::trim_label(&label),
+                    bounds.unwrap_or(Rect::ZERO),
+                )
+                .value(value)
+                .selected(selected)
+                .focused(focused && selected)
+                .place(Some((index + 1, total)));
+                links.push(node);
+            }
+            children.push(
+                ax::Node::new(ax::Key::new(area_id, 2), ax::Role::List, "연결", canvas)
+                    .children(links),
+            );
+        }
+        Ok(children)
+    }
+
+    pub fn ax_pick(&mut self, item: u64, activate: bool) -> Result<Option<Action>> {
+        if item & FLOW_CARD_TAG != 0 {
+            let index = (item & !FLOW_CARD_TAG) as usize;
+            let Some(card) = self.cards.get(index) else {
+                return Ok(None);
+            };
+            let id = card.id;
+            self.pick(Some(Pick::Node(id)))?;
+            return Ok(activate.then_some(Action::Activate(id)));
+        }
+        if item & FLOW_WIRE_TAG != 0 {
+            let index = (item & !FLOW_WIRE_TAG) as usize;
+            let Some(wire) = self.wires.get(index) else {
+                return Ok(None);
+            };
+            if let Some(pair) = self.pair(wire.from.card, wire.to.card) {
+                self.pick(Some(pair))?;
+            }
+        }
+        Ok(None)
     }
 
     fn split(&self, area: Rect) -> Result<(Rect, Rect)> {

@@ -4,6 +4,7 @@ use kestrel_ui::{
 };
 use std::collections::HashSet;
 
+mod access;
 mod agents;
 mod cite;
 mod crew;

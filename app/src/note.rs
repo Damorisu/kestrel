@@ -260,6 +260,24 @@ impl Note {
         self.touch();
         self.parse()
     }
+
+    pub(crate) fn access_reading(
+        &self,
+        area: Rect,
+        area_id: Id,
+    ) -> UiResult<Vec<kestrel_ui::ax::Node>> {
+        self.reader
+            .borrow()
+            .access(&self.study.document, self.editor.text(), area, area_id)
+    }
+
+    pub(crate) fn pick_at(&self, index: usize) -> Option<Pick> {
+        self.reader.borrow().pick_at(index)
+    }
+
+    pub(crate) fn reveal_pick(&mut self, index: usize, area: Rect) -> UiResult<bool> {
+        self.reader.get_mut().reveal_pick(index, area)
+    }
 }
 
 fn folder(path: &str) -> &str {

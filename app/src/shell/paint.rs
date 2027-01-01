@@ -58,16 +58,6 @@ impl Painter<'_> {
         Label::new(text, font)?.draw(area, centered, color, self.measure, &mut self.out)
     }
 
-    pub(super) fn fitting<'t>(
-        &self,
-        area: Rect,
-        [long, short]: [&'t str; 2],
-        font: Font,
-    ) -> Result<&'t str> {
-        let fits = self.width(long, font)? <= area.w();
-        Ok(if fits { long } else { short })
-    }
-
     pub(super) fn marked(&mut self, area: Rect, text: &str, font: Font, tone: Role) -> Result<()> {
         if tone != Role::Warning {
             return self.text(area, text, font, tone, false);

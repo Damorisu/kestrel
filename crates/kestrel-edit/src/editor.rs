@@ -200,6 +200,53 @@ impl Editor {
         }))
     }
 
+    pub fn ax_written(
+        &self,
+        area: Rect,
+        measure: &dyn Measure,
+    ) -> Result<(kestrel_ui::ax::Written, (usize, usize))> {
+        const BUFFER_LINES: usize = 32;
+        const MAX_BYTES: usize = 256 << 10;
+        let column = column(area)?;
+        let mut layout = self.layout.borrow_mut();
+        layout.refresh(&self.buffer, column.w(), measure)?;
+        let mut scroll = self.scroll;
+        scroll.resize(content(self.margins, &layout)?, area.size())?;
+        let top = (scroll.position().y() - self.margins.0).max(0.0);
+        let first_row = (top / ROW) as usize;
+        let last_row = ((top + area.h()) / ROW) as usize;
+        let first_line = layout.line_of_row(first_row);
+        let last_line = layout.line_of_row(last_row);
+        let total_lines = self.buffer.lines();
+        let start_line = first_line.saturating_sub(BUFFER_LINES);
+        let end_line = (last_line + BUFFER_LINES + 1).min(total_lines);
+        let mut start = self.buffer.full_line(start_line).start;
+        let mut end = self.buffer.full_line(end_line.saturating_sub(1)).end;
+        let full = self.buffer.text();
+        if end.saturating_sub(start) > MAX_BYTES {
+            let center = self.cursor.clamp(start, end);
+            start = center.saturating_sub(MAX_BYTES / 2).max(start);
+            end = (start + MAX_BYTES).min(end);
+            start = full.ceil_char_boundary(start);
+            end = full.floor_char_boundary(end);
+            if start > end {
+                start = end;
+            }
+        }
+        let text = self.buffer.slice(start..end).to_owned();
+        let sel = self.selection();
+        let sel_start = sel.start.clamp(start, end) - start;
+        let sel_end = sel.end.clamp(start, end) - start;
+        let cursor_line = self.buffer.line_at(self.cursor) + 1;
+        Ok((
+            kestrel_ui::ax::Written {
+                text,
+                selected: sel_start..sel_end,
+            },
+            (cursor_line, total_lines),
+        ))
+    }
+
     fn window(&self) -> Range<usize> {
         let line = self.buffer.line(self.buffer.line_at(self.cursor));
         let near = self.marked.clone().unwrap_or(self.cursor..self.cursor);

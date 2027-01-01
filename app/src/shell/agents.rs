@@ -22,7 +22,7 @@ use kestrel_ui::{Face, Font, Id, Measure, Rect, Result, Role, Row, Tabs};
 const FONT_PT: f64 = 13.0;
 const LINE: f64 = 24.0;
 const NEW: &str = "새 에이전트";
-const HINT: &str = "시킬 일을 적으세요";
+pub(super) const HINT: &str = "시킬 일을 적으세요";
 const SHELVED: &str = "되살릴 에이전트";
 const QUEUED: &str = "다른 에이전트가 끝나거나 메모리가 나면 시작합니다";
 const IN_LINE: &str = "차례를 기다립니다";
@@ -662,6 +662,35 @@ impl Shell {
         }
     }
 
+    pub(super) fn talk_foot(
+        &self,
+        talk: &Talk,
+        foot: Rect,
+        measure: &dyn Measure,
+    ) -> Result<(String, Role)> {
+        let font = Font::new(Face::System, FONT_PT)?;
+        let agent = talk.agent.and_then(|id| self.projects.agent_by(id));
+        if talk.sending.is_some() {
+            return Ok(("보내는 중".to_owned(), Role::Muted));
+        }
+        let Some(agent) = agent else {
+            return Ok((String::new(), Role::Muted));
+        };
+        if agent.condition == Condition::Waiting {
+            let fits = measure.metrics(font, QUEUED)?.width.ceil() <= foot.w();
+            let text = if fits { QUEUED } else { IN_LINE };
+            return Ok((text.to_owned(), Role::Muted));
+        }
+        if !agent.asks.is_empty() {
+            return Ok((ANSWER.to_owned(), Role::Warning));
+        }
+        if agent.setup.is_plain() {
+            return Ok((format!("{UNASKED} · {}", told(agent).0), Role::Warning));
+        }
+        let (text, role) = told(agent);
+        Ok((text.to_owned(), role))
+    }
+
     pub(super) fn paint_talk(
         &self,
         p: &mut Painter<'_>,
@@ -742,19 +771,8 @@ impl Shell {
             .draw(send, nothing, &p.theme, p.measure, &mut p.out)?;
         let foot = regions.get(Area::Foot);
         let agent = talk.agent.and_then(|id| self.projects.agent_by(id));
-        let plain = agent.filter(|agent| agent.setup.is_plain());
-        let unasked = plain.map(|agent| format!("{UNASKED} · {}", told(agent).0));
-        let (told, tone) = match agent {
-            _ if talk.sending.is_some() => ("보내는 중", Role::Muted),
-            Some(agent) if agent.condition == Condition::Waiting => {
-                (p.fitting(foot, [QUEUED, IN_LINE], font)?, Role::Muted)
-            }
-            Some(agent) if !agent.asks.is_empty() => (ANSWER, Role::Warning),
-            Some(_) if let Some(unasked) = &unasked => (unasked.as_str(), Role::Warning),
-            Some(agent) => told(agent),
-            None => ("", Role::Muted),
-        };
-        p.marked(foot, told, font, tone)?;
+        let (told, tone) = self.talk_foot(talk, foot, p.measure)?;
+        p.marked(foot, &told, font, tone)?;
         if regions.shows(Area::Cap) {
             p.widget(&self.cap_button, regions.get(Area::Cap))?;
         }

@@ -76,6 +76,10 @@ impl Field {
         &self.state
     }
 
+    pub fn hint(&self) -> &str {
+        &self.hint
+    }
+
     pub fn view(&self, area: Rect, measure: &dyn Measure) -> Result<FieldView> {
         Ok(self.line(area, measure)?.view)
     }
