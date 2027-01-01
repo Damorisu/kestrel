@@ -1,13 +1,14 @@
 use super::agents::{agent, overview};
-use super::notes::Folder;
+use super::gather::shelf;
+use super::notes::{Folder, look_around};
 use super::projects::{Tied, project};
 use super::*;
 use crate::link::Happening;
 use crate::shell::commands::{
-    ADD_PLAIN, CAP, CHOOSE, ERASE, FORGET_PROFILE, JOURNAL, KEEP_PROFILE, MANNER, NEW_AGENT,
-    OPEN_PALETTE, SEND, TOGGLE_SIDEBAR,
+    ADD_PLAIN, CAP, CHOOSE, ERASE, FORGET_PROFILE, GATHER_IN, JOURNAL, KEEP_PROFILE, MANNER,
+    NEW_AGENT, OPEN_PALETTE, SEND, TOGGLE_SIDEBAR,
 };
-use kestrel_proto::{Ask, Checkup, Condition, Deed, Overview, Profile, Provider, Setup};
+use kestrel_proto::{Ask, Call, Checkup, Condition, Deed, Overview, Profile, Provider, Setup};
 use kestrel_ui::ax::{self, Action as AxAction, Key, Node, Role as AxRole};
 use std::slice::from_ref;
 use std::time::Duration;
@@ -566,4 +567,24 @@ fn ten_thousand_row_list_and_long_note_stay_under_ax_limits() {
     long_shell.note_mut().unwrap().read_or_edit().unwrap();
     let read_tree = long_shell.access(size(1440.0, 900.0), &Fixed).unwrap();
     assert!(count_nodes(read_tree.root()) <= ax::MAX_NODES);
+}
+
+#[test]
+fn the_folder_for_organized_notes_is_not_chosen_by_assistance() {
+    let folder = Folder::with_notes();
+    let mut tied = Tied::new(from_ref(&project("매", None)));
+    tied.shell.open_vault(&folder.0).unwrap();
+    look_around(&mut tied.shell);
+    let vault = folder.0.to_str().unwrap().to_owned();
+    let told = Ok(shelf("정리", &[]));
+    tied.happen([Happening::Answer(Call::Organized { vault }, told)]);
+    tied.asks();
+    command(&mut tied.shell, GATHER_IN);
+    let tree = tied.shell.access(size(1440.0, 900.0), &Fixed).unwrap();
+    let results = find_by(tree.root(), &|n| n.key == Key::area(Area::Results.id())).unwrap();
+    let node = find_by(results, &|n| n.label == "회의").unwrap();
+    assert!(node.state.guarded);
+    let pressed = tied.shell.act(node.key, AxAction::Press, &Fixed).unwrap();
+    assert_eq!(pressed, Some(DIRECT));
+    assert_eq!(tied.asks(), []);
 }

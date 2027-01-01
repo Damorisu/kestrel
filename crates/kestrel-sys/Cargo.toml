@@ -33,3 +33,7 @@ harness = false
 [[test]]
 name = "menu"
 harness = false
+
+[[test]]
+name = "dragging"
+harness = false

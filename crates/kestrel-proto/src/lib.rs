@@ -16,8 +16,8 @@ mod wire;
 
 pub use agent::{
     Act, Agent, Ask, Bond, Checkup, Condition, Deed, End, Judge, Kin, MAX_AGENTS, MAX_ASKED,
-    MAX_ASKS, MAX_BRIEF, MAX_DETAIL, MAX_INSTRUCTION, MAX_MODELS, MAX_MOMENTS, MAX_TRAIL,
-    MAX_WRITING, Model, Moment, Noted, Past, Timeline, clean_instruction, is_call,
+    MAX_ASKS, MAX_BRIEF, MAX_DETAIL, MAX_INSTRUCTION, MAX_MODELS, MAX_MOMENTS, MAX_PULLS,
+    MAX_TRAIL, MAX_WRITING, Model, Moment, Noted, Past, Pull, Timeline, clean_instruction, is_call,
 };
 pub use excerpt::{Excerpt, MAX_ATTACHED, MAX_EXCERPT, MAX_EXCERPTS};
 pub use label::{join_title, split_title};
@@ -26,7 +26,7 @@ pub use ledger::{
     clean_item,
 };
 pub use material::{Material, Organizing};
-pub use organized::{Organized, decode_organized, encode_organized};
+pub use organized::{Organized, Shelf, decode_organized, encode_organized};
 pub use project::{
     MAX_FAMILY, MAX_PROJECTS, MAX_SPACES, Project, Space, clean_name, decode_projects,
     encode_projects, is_branch, is_path,
@@ -219,6 +219,10 @@ pub enum Call {
     Organized {
         vault: String,
     },
+    Shelf {
+        vault: String,
+        folder: String,
+    },
     Confirm {
         id: Id,
         path: String,
@@ -296,7 +300,7 @@ pub enum Reply {
         watch: Option<Watch>,
     },
     Timeline(Timeline),
-    Organized(Vec<Organized>),
+    Organized(Shelf),
     Answer(String),
     Sessions(Vec<Session>),
     Ledger(Ledger),
@@ -496,6 +500,7 @@ impl Call {
             Self::Sessions { .. } => "session.list",
             Self::Adopt { .. } => "session.adopt",
             Self::Organized { .. } => "organized.list",
+            Self::Shelf { .. } => "organized.place",
             Self::Confirm { .. } => "organized.keep",
             Self::Ledger { .. } => "ledger.list",
             Self::Judge(_) => "ledger.judge",
@@ -531,6 +536,7 @@ impl Call {
             | Self::Sessions { .. }
             | Self::Adopt { .. }
             | Self::Organized { .. }
+            | Self::Shelf { .. }
             | Self::Confirm { .. }
             | Self::Ledger { .. }
             | Self::Judge(_)
@@ -691,6 +697,9 @@ impl Call {
                 ("allowed", Value::Bool(*allowed)),
             ]),
             Self::Organized { vault } => object([("vault", text(vault))]),
+            Self::Shelf { vault, folder } => {
+                object([("vault", text(vault)), ("folder", text(folder))])
+            }
             Self::Confirm { id, path, digest } => object([
                 ("id", text(id.to_string())),
                 ("path", text(path)),
@@ -886,6 +895,10 @@ impl Call {
                 id: read_id(params, "id")?,
                 allowed: read_flag(params, "allowed")?.ok_or(Refusal::Invalid)?,
             },
+            "organized.place" => Self::Shelf {
+                vault: read_vault(params, "vault")?.ok_or(Refusal::Invalid)?,
+                folder: organized::read_folder(params)?,
+            },
             "organized.list" => Self::Organized {
                 vault: read_vault(params, "vault")?.ok_or(Refusal::Invalid)?,
             },
@@ -1019,7 +1032,7 @@ impl Reply {
                 begun
             }
             Self::Timeline(timeline) => object(timeline.encode()),
-            Self::Organized(all) => organized::encode_reply(all),
+            Self::Organized(shelf) => organized::encode_reply(shelf),
             Self::Answer(said) => object([("text", text(said))]),
             Self::Sessions(all) => session::encode_reply(all),
             Self::Ledger(ledger) => ledger.encode(),
@@ -1082,6 +1095,7 @@ impl Reply {
             | Call::Manner { .. }
             | Call::Say { .. }
             | Call::Journal { .. }
+            | Call::Shelf { .. }
             | Call::Confirm { .. }
             | Call::Judge(_)
             | Call::Dismiss { .. }

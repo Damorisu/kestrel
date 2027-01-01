@@ -58,7 +58,8 @@
 | `Reopen` | `agent.reopen` | id | 터미널의 번호 | **App만** |
 | `Sessions` | `session.list` | space | `{ sessions }` | **App만** |
 | `Adopt` | `session.adopt` | space, session | 새 에이전트의 번호 | **App만** |
-| `Organized` | `organized.list` | vault | 그 볼트의 `Organized` 목록 | **App만** |
+| `Organized` | `organized.list` | vault | `Shelf`: 정리 폴더와 그 볼트의 `Organized` 목록 | **App만** |
+| `Shelf` | `organized.place` | vault, folder | 없음 | **App만** |
 | `Confirm` | `organized.keep` | id, path, digest | 없음 | **App만** |
 | `Ledger` | `ledger.list` | vault | 그 볼트의 `Ledger` | **App만** |
 | `Judge` | `ledger.judge` | vault, path, item, digest | 없음 | **App만** |
@@ -93,6 +94,7 @@
 - `Moment { at, act }`: 기록 하나다. `Act`는 `Told`(지시)·`Said`(글)·`Thought`(생각)·`Called`(도구를 부름)·`Returned`(도구의 결과)·`Changed`(파일 변경)·`Asked`·`Settled`(허용·거부와 `Judge`: 사람 `Person`, 시간이 지남 `Time`, 묻지 않고 거부 `Rule`, 멈춤 `End`)·`Turned`(차례가 끝남: `End`와 토큰·걸린 시간)·`Trouble`(문제)이다. `Called`와 그 결과는 같은 `call`로 잇는다. 실패한 `Returned`의 글이 비었으면 거부하거나 멈춰서 끝까지 하지 않은 것이다.
 - `Excerpt { name, text }`: 지시에 붙인 노트다(`attached`). `Excerpt::new(name, text)`는 `text`의 앞뒤 공백과 줄바꿈·탭이 아닌 숨은 글자를 빼고 `name`의 숨은 글자를 빈칸으로 바꾼다. 이름은 1,024바이트, 글은 1바이트부터 64 KiB, 모두 합해 128 KiB, 16개까지다. 넘거나 숨은 글자가 있으면 `Invalid`다. 하나도 없으면 멤버를 쓰지 않는다.
 - `Noted { vault, path }`: 에이전트의 세션 노트가 있는 볼트의 절대 경로와 볼트 안의 경로다. `Agent`의 `note`이고 없으면 쓰지 않는다. `overview`의 `journal`은 세션 노트를 남기는 볼트의 절대 경로이고 남기지 않으면 없다.
+- `Pull { at, repository, number }`: 에이전트가 만든 PR이다. `gh pr create`가 든 명령이 성공하면 그 출력의 뒤에서부터 `https://github.com/<소유자>/<저장소>/pull/<번호>`를 찾아 `Agent`의 `pulls`에 더한다. 같은 PR은 한 번만 적고 8개(`MAX_PULLS`)까지 둔다. 없으면 쓰지 않는다. 보낼 때는 때와 주소를 적는다.
 - `Kin { of, bond }`: 다른 에이전트에 딸린 에이전트의 `kin`이다. `of`는 그 에이전트의 번호, `Bond`는 `Helper`(하위)·`Advisor`(조언)·`Member`(위원)·`Heir`(인계)다. 없으면 쓰지 않는다. 받는 쪽은 그 에이전트가 목록에 없으면 홀로인 것으로 본다. `agent.recipe`의 `bond`에 `Helper`는 쓸 수 없고, 조언과 위원은 방식이 `Reads`이고 `helpers`가 거짓이어야 한다.
 - `Session { id, title, changed }`: claude CLI로 나눈 세션이다. `id`는 영숫자와 `-_`이고 `-`로 시작하지 않는다(`is_session`). 목록은 50개까지다. `Agent`의 `away`는 그 세션이 Ghostty에서 이어 열려 있는지이고 거짓이면 쓰지 않는다.
 - `Organized { id, vault, path, form, agent, sources, created, kept }`: 데몬이 기억하는 정리 노트다. `path`는 저장할 때의 경로, `sources`는 원본 노트의 이름, `kept`는 확정한 본문의 SHA-256(소문자 16진 64자)이고 확정하지 않았으면 없다. `overview`의 `organized`는 이 목록이나 원장의 기록이 바뀔 때마다 느는 수이고 0이면 쓰지 않는다. 창은 이것이 바뀌면 둘을 다시 받는다. 목록은 5,000개, 원본은 200개까지다.
@@ -107,5 +109,5 @@
 
 1. 모든 요청·결과·알림·거절의 왕복이 같다. 요청 이름은 겹치지 않는다.
 2. 멤버가 빠짐, 형이 다름, 한도 초과, 모르는 이름과 번호를 거부하고 모르는 멤버는 무시한다.
-3. `Tools` 접속을 빼면 `Tool`은 `hello`와 `status`만 할 수 있다. `agent.sign_in`·`agent.settle`·`agent.cap`·`agent.manner`·`agent.notes`·`agent.delete`·`profile.keep`·`profile.forget`·`journal.set`·`agent.helpers`·`agent.recipe`·`agent.reopen`·`session.list`·`session.adopt`·`organized.list`·`organized.keep`·`ledger.list`·`ledger.judge`·`ledger.dismiss`·`script.list`·`script.trust`·`script.run`과 승인 없는 명령이나 노트를 지정하거나 붙인 `agent.run`·`agent.say`는 `App`만 할 수 있다.
+3. `Tools` 접속을 빼면 `Tool`은 `hello`와 `status`만 할 수 있다. `agent.sign_in`·`agent.settle`·`agent.cap`·`agent.manner`·`agent.notes`·`agent.delete`·`profile.keep`·`profile.forget`·`journal.set`·`agent.helpers`·`agent.recipe`·`agent.reopen`·`session.list`·`session.adopt`·`organized.list`·`organized.keep`·`organized.place`·`ledger.list`·`ledger.judge`·`ledger.dismiss`·`script.list`·`script.trust`·`script.run`과 승인 없는 명령이나 노트를 지정하거나 붙인 `agent.run`·`agent.say`는 `App`만 할 수 있다.
 4. 퍼즈 대상: 임의의 줄을 요청과 결과로 풀어도 패닉이 없고, 풀린 것은 다시 만들었다 풀어도 같다.

@@ -5,16 +5,19 @@ use crate::note::form::{Form, clean_title};
 use crate::note::tools::Outcome;
 use kestrel_base::{hex, id::Id, sha256};
 use kestrel_guard::mask_text;
-use kestrel_json::Value;
+use kestrel_json::{Object, Value};
 use kestrel_md::parse;
-use kestrel_proto::{Organized, Refusal, decode_organized, encode_organized};
+use kestrel_proto::{Organized, Refusal, Shelf, decode_organized, encode_organized};
 use kestrel_sys::fs::Dir;
-use kestrel_vault::{Vault, body, title_from};
+use kestrel_vault::{Vault, body, clean_title as title_of, title_from};
 use std::path::Path;
 
 const FILE: &str = "organized.json";
 const ALL: &str = "organized";
 const FOLDER: &str = "정리";
+const FOLDERS: &str = "folders";
+const MAX_FOLDERS: usize = 100;
+const MAX_DEPTH: usize = 8;
 const MAX_ALL: usize = 5_000;
 const FAILED: &str = "저장하지 못했습니다";
 const BRIEF: &str = "\
@@ -33,6 +36,7 @@ pub(super) struct Origin {
     pub(super) sources: Vec<String>,
     pub(super) previous: Option<String>,
     pub(super) forms: Vec<String>,
+    pub(super) folder: String,
     pub(super) at: u64,
 }
 
@@ -54,6 +58,7 @@ pub(super) fn brief(forms: &[String]) -> String {
 pub(super) struct Registry {
     state: Dir,
     all: Option<Vec<Organized>>,
+    folders: Vec<(String, String)>,
     pub(super) serial: u64,
 }
 
@@ -101,7 +106,7 @@ pub(super) fn write(
     let id = Id::new().map_err(|_| FAILED)?;
     let note = note(id, origin, form, title, &text);
     let vault = Vault::open(Path::new(&origin.vault)).map_err(|_| FAILED)?;
-    let path = begin(&vault, FOLDER, &title_from(title, "")).map_err(|_| FAILED)?;
+    let path = begin(&vault, &origin.folder, &title_from(title, "")).map_err(|_| FAILED)?;
     if vault.save(&path, "", &note).is_err() {
         let _ = vault.discard(&path);
         return Err(FAILED);
@@ -138,15 +143,33 @@ pub(super) fn keep(entry: &Organized, path: &str, digest: &str, at: u64) -> Resu
     saved.map_err(|_| Refusal::Unsaved)
 }
 
+fn read_folders(saved: &Value) -> Vec<(String, String)> {
+    let folders = saved.get(FOLDERS).and_then(Value::as_object);
+    let folders = folders.into_iter().flat_map(Object::iter);
+    let folders = folders.filter_map(|(vault, folder)| {
+        let folder = folder.as_str().filter(|folder| is_plain(folder))?;
+        Some((vault.to_owned(), folder.to_owned()))
+    });
+    folders.take(MAX_FOLDERS).collect()
+}
+
+fn is_plain(folder: &str) -> bool {
+    let same = |part: &str| title_of(part).is_ok_and(|clean| clean == part);
+    folder.split('/').all(same) && folder.split('/').count() <= MAX_DEPTH
+}
+
 impl Registry {
     pub(super) fn open(state: Dir) -> Self {
-        let all = load(&state, FILE).and_then(|saved| match saved {
+        let saved = load(&state, FILE);
+        let folders = saved.iter().flatten().flat_map(read_folders).collect();
+        let all = saved.and_then(|saved| match saved {
             None => Some(Vec::new()),
             Some(saved) => decode_organized(saved.get(ALL)?),
         });
         Self {
             state,
             all,
+            folders,
             serial: 0,
         }
     }
@@ -154,20 +177,59 @@ impl Registry {
     fn change(&mut self, change: impl FnOnce(&mut Vec<Organized>)) -> Result<(), Refusal> {
         let mut next = self.all.clone().ok_or(Refusal::Unsaved)?;
         change(&mut next);
-        let told: Value = encode_organized(&next);
-        save(&self.state, FILE, [(ALL, told)]).ok_or(Refusal::Unsaved)?;
-        self.all = Some(next);
+        self.save(next, self.folders.clone())
+    }
+
+    fn save(&mut self, all: Vec<Organized>, folders: Vec<(String, String)>) -> Result<(), Refusal> {
+        let mut placed = Object::new();
+        for (vault, folder) in &folders {
+            placed.insert(vault.clone(), Value::String(folder.clone()));
+        }
+        let told = [
+            (ALL, encode_organized(&all)),
+            (FOLDERS, Value::Object(placed)),
+        ];
+        save(&self.state, FILE, told).ok_or(Refusal::Unsaved)?;
+        (self.all, self.folders) = (Some(all), folders);
         self.serial += 1;
         Ok(())
+    }
+
+    pub(super) fn folder(&self, vault: &str) -> &str {
+        let placed = self.folders.iter().find(|(one, _)| one == vault);
+        placed.map_or(FOLDER, |(_, folder)| folder)
+    }
+
+    pub(super) fn can_place(&self, folder: &str) -> Result<(), Refusal> {
+        match self.all {
+            None => Err(Refusal::Unsaved),
+            Some(_) if !is_plain(folder) => Err(Refusal::Invalid),
+            Some(_) => Ok(()),
+        }
+    }
+
+    pub(super) fn place(&mut self, vault: &str, folder: &str) -> Result<(), Refusal> {
+        self.can_place(folder)?;
+        let all = self.all.clone().ok_or(Refusal::Unsaved)?;
+        let mut folders = self.folders.clone();
+        folders.retain(|(one, _)| one != vault);
+        folders.truncate(MAX_FOLDERS - 1);
+        if folder != FOLDER {
+            folders.insert(0, (vault.to_owned(), folder.to_owned()));
+        }
+        self.save(all, folders)
     }
 
     pub(super) fn is_open(&self) -> bool {
         self.all.is_some()
     }
 
-    pub(super) fn of(&self, vault: &str) -> Vec<Organized> {
+    pub(super) fn of(&self, vault: &str) -> Shelf {
         let all = self.all.iter().flatten();
-        all.filter(|one| one.vault == vault).cloned().collect()
+        Shelf {
+            folder: self.folder(vault).to_owned(),
+            all: all.filter(|one| one.vault == vault).cloned().collect(),
+        }
     }
 
     pub(super) fn get(&self, id: Id) -> Option<&Organized> {

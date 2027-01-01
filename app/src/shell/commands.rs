@@ -59,6 +59,7 @@ pub(super) const REOPEN: u16 = 55;
 pub(super) const ADOPT: u16 = 56;
 pub(super) const JUDGE: u16 = 57;
 pub(super) const SCRIPTS: u16 = 58;
+pub(super) const GATHER_IN: u16 = 59;
 
 pub(super) const SCHEDULE: u16 = 73;
 pub(super) const HEARTBEAT: u16 = 74;
@@ -105,7 +106,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 72] = [
+const BINDINGS: [Binding; 74] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -117,6 +118,7 @@ const BINDINGS: [Binding; 72] = [
     key(SWITCH_NOTE, FILE, "빠른 전환", "p"),
     keyless(FIND_TAG, FILE, "태그로 찾기"),
     key(SAVE_NOTE, FILE, "저장", "s"),
+    keyless(Binding::ATTACH, FILE, "파일 첨부…"),
     keyless(CONFIRM, FILE, "정리 노트 확정…"),
     keyless(JUDGE, FILE, "원장 항목 판정…"),
     keyless(RENAME, FILE, "이름 바꾸기…"),
@@ -160,6 +162,7 @@ const BINDINGS: [Binding; 72] = [
     keyless(ADOPT, AGENT, "claude 세션 가져오기…"),
     key(CITE, AGENT, "노트 붙이기…", "l"),
     shifted(ORGANIZE, AGENT, "정리 맡기기…", "l"),
+    keyless(GATHER_IN, AGENT, "정리 폴더 바꾸기…"),
     key(SEND, AGENT, "지시 보내기", "\r"),
     key(HALT, AGENT, "멈추기", "."),
     key(SHOW_ASK, AGENT, "허용 요청 보기", "4"),
@@ -211,7 +214,9 @@ pub(super) struct Usable {
     pub(super) noted: bool,
     pub(super) near: bool,
     pub(super) confirm: bool,
+    pub(super) attach: bool,
     pub(super) organize: bool,
+    pub(super) shelf: bool,
     pub(super) helpers: bool,
     pub(super) consult: bool,
     pub(super) counsel: bool,
@@ -227,10 +232,12 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             REDO => usable.redo,
             SHOW_FLOW => usable.flow,
             Binding::OPEN_FOLDER => usable.folder,
+            Binding::ATTACH => usable.attach,
             NEW_NOTE | TODAY | SWITCH_NOTE | FIND_TAG | SEARCH_NOTES | SHOW_TASKS
             | SHOW_ORGANIZED | RESTORE => usable.vault,
             CONFIRM => usable.confirm,
             ORGANIZE => usable.organize,
+            GATHER_IN => usable.shelf,
             HELPERS => usable.helpers,
             ADVISE | COMMITTEE | HAND_OVER => usable.consult,
             TAKE_ANSWER => usable.counsel,
@@ -292,7 +299,9 @@ pub(super) fn hint(id: u16) -> Option<(String, &'static str)> {
 pub(super) fn palette_rows(usable: Usable) -> Vec<Row> {
     let listed = |b: &&Binding| match b.id {
         UNDO | REDO | OPEN_PALETTE => false,
-        Binding::OPEN_FOLDER | Binding::OPEN_PROJECT | Binding::CLONE_INTO => true,
+        Binding::OPEN_FOLDER | Binding::OPEN_PROJECT | Binding::CLONE_INTO | Binding::ATTACH => {
+            true
+        }
         id => id < OWN_IDS,
     };
     let row = |b: &Binding| Row {

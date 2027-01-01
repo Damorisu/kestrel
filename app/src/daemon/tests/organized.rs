@@ -17,7 +17,7 @@ fn save(id: u8, form: &str, body: &str) -> String {
 fn all(wire: &mut Wire, vault: &str) -> Vec<Organized> {
     let vault = vault.to_owned();
     match wire.ask(Call::Organized { vault }) {
-        Ok(Reply::Organized(all)) => all,
+        Ok(Reply::Organized(shelf)) => shelf.all,
         other => panic!("{other:?}"),
     }
 }
@@ -79,11 +79,14 @@ fn an_agent_saves_drafts_and_only_a_person_keeps_them() {
     super::agents::say(&mut wire, id, "노트시험").unwrap();
     let answered = |id: usize| desk.read("replies").contains(&format!("\"id\":{id}"));
     eventually(|| (1..=3).all(answered));
-    for (id, line) in (4..).zip(more) {
+    let send = |id: usize, line: String| {
         let folder = Path::new(&desk.folder);
         fs::write(folder.join("next"), line + "\n").unwrap();
         fs::rename(folder.join("next"), folder.join("more")).unwrap();
         eventually(|| desk.read("replies").contains(&format!("\"id\":{id}")));
+    };
+    for (id, line) in (4..).zip(more) {
+        send(id, line);
     }
     let replies = desk.read("replies");
     assert!(replies.contains("결정 기록에는 `## 맥락`"), "{replies}");
@@ -144,6 +147,20 @@ fn an_agent_saves_drafts_and_only_a_person_keeps_them() {
     let known = all(&mut wire, &vault);
     assert_eq!(known[0].kept, Some(digest(&kept)));
     assert_eq!(known[1..], saved[1..]);
+    let place = |folder: &str| Call::Shelf {
+        vault: vault.clone(),
+        folder: folder.to_owned(),
+    };
+    for odd in ["쌍점:", " 앞", "a/b ", "1/2/3/4/5/6/7/8/9"] {
+        assert_eq!(refused(wire.ask(place(odd))), Refusal::Invalid, "{odd}");
+    }
+    assert_eq!(wire.ask(place("자료/모음")), Ok(Reply::Done));
+    assert!(audited(&desk).contains("\"folder\":\"자료/모음\""));
+    send(6, save(6, "summary", r"## 요점\n\n- 둘"));
+    let known = all(&mut wire, &vault);
+    assert_eq!(known.len(), 4);
+    assert_eq!(known[3].path, "자료/모음/무엇을 쓸까.md");
+    assert!(root.join(&known[3].path).is_file());
     assert!(audited(&desk).contains(&format!("\"digest\":\"{}\"", digest(&kept))));
     desk.mark("end");
     rests(&mut wire, id, Condition::Resting);
@@ -153,6 +170,18 @@ fn an_agent_saves_drafts_and_only_a_person_keeps_them() {
     let daemon = desk.place.start();
     let mut wire = desk.place.join(Mode::Window);
     assert_eq!(all(&mut wire, &vault), known);
+    let mut folder = |vault: &str| {
+        let vault = vault.to_owned();
+        match wire.ask(Call::Organized { vault }) {
+            Ok(Reply::Organized(shelf)) => shelf.folder,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(folder(&vault), "자료/모음");
+    assert_eq!(folder("/다른 볼트"), "정리");
+    assert_eq!(wire.ask(place("정리")), Ok(Reply::Done));
+    let file = desk.place.0.join(".kestrel/state/organized.json");
+    assert!(!fs::read_to_string(file).unwrap().contains("자료/모음\""));
     drop(wire);
     daemon.stop();
 }

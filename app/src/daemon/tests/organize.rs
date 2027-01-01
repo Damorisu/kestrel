@@ -87,9 +87,10 @@ fn an_organizer_sits_in_an_empty_folder_and_saves_only_the_forms_asked_for() {
     let saved = wire.ask(Call::Organized {
         vault: vault.clone(),
     });
-    let Ok(Reply::Organized(saved)) = saved else {
+    let Ok(Reply::Organized(shelf)) = saved else {
         panic!()
     };
+    let saved = shelf.all;
     let [Organized { path, sources, .. }] = &saved[..] else {
         panic!("{saved:?}")
     };

@@ -1,22 +1,44 @@
 use super::{
-    CfString, Id, Main,
-    app::{flag, get, required, set},
+    CfString, Id, Main, Raw,
+    app::{flag, get, object_arg, required, set},
     cf::{CfRef, CfStringTag},
-    input::{boolean, integer},
+    input::{boolean, integer, unsigned},
     message::*,
     pool,
 };
 use crate::{Error, Result};
-use std::path::PathBuf;
+use std::{
+    mem::transmute,
+    path::{Path, PathBuf},
+};
 
 pub(super) const MODAL_OK: isize = 1;
 const MAX_PATH_BYTES: usize = 1023;
+const MAX_FILES: usize = 50;
 
 fn validate_folder(text: &str) -> Result<PathBuf> {
     if !text.starts_with('/') || text.as_bytes().contains(&0) {
         return Err(Error::Invalid("folder"));
     }
     Ok(PathBuf::from(text))
+}
+
+fn object_at(array: Id, index: usize) -> Raw {
+    type Send = unsafe extern "C-unwind" fn(Id, Id, usize) -> Raw;
+    let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
+    unsafe { send(array, selector(c"objectAtIndex:"), index) }
+}
+
+pub(super) fn paths(urls: Id) -> Result<Vec<PathBuf>> {
+    let count = unsigned(urls, c"count");
+    if count > MAX_FILES {
+        return Err(Error::Limit("files"));
+    }
+    let path = |index| {
+        let url = required(object_at(urls, index))?;
+        url_path(Id::new(get(url, c"filePathURL")).unwrap_or(url))
+    };
+    (0..count).map(path).collect()
 }
 
 fn url_path(url: Id) -> Result<PathBuf> {
@@ -40,8 +62,44 @@ pub fn choose_folder(_: &Main, prompt: &str) -> Result<Option<PathBuf>> {
     choose(prompt, None)
 }
 
+pub fn choose_files(_: &Main, prompt: &str) -> Result<Vec<PathBuf>> {
+    let prompt = CfString::new(prompt)?;
+    pool(|_| {
+        let panel = open_panel(true)?;
+        set(panel, c"setPrompt:", prompt.as_ptr().as_ptr());
+        if integer(panel, c"runModal") != MODAL_OK {
+            return Ok(Vec::new());
+        }
+        paths(required(get(panel, c"URLs"))?)
+    })
+}
+
+pub fn reveal(_: &Main, path: &Path) -> Result<()> {
+    let path = CfString::new(path.to_str().ok_or(Error::Invalid("path"))?)?;
+    pool(|_| {
+        let url = class(c"NSURL")?;
+        let url = required(object_arg(url, c"fileURLWithPath:", path.as_ptr()))?;
+        let urls = required(object_arg(class(c"NSArray")?, c"arrayWithObject:", url))?;
+        let workspace = required(get(class(c"NSWorkspace")?, c"sharedWorkspace"))?;
+        set(
+            workspace,
+            c"activateFileViewerSelectingURLs:",
+            urls.as_ptr(),
+        );
+        Ok(())
+    })
+}
+
 pub fn save_file(_: &Main, name: &str) -> Result<Option<PathBuf>> {
     choose("저장", Some(CfString::new(name)?))
+}
+
+fn open_panel(files: bool) -> Result<Id> {
+    let panel = required(get(class(c"NSOpenPanel")?, c"openPanel"))?;
+    flag(panel, c"setCanChooseFiles:", files);
+    flag(panel, c"setCanChooseDirectories:", !files);
+    flag(panel, c"setAllowsMultipleSelection:", files);
+    Ok(panel)
 }
 
 fn choose(prompt: &str, name: Option<CfString>) -> Result<Option<PathBuf>> {
@@ -52,11 +110,7 @@ fn choose(prompt: &str, name: Option<CfString>) -> Result<Option<PathBuf>> {
             set(panel, c"setNameFieldStringValue:", name.as_ptr().as_ptr());
             panel
         } else {
-            let panel = required(get(class(c"NSOpenPanel")?, c"openPanel"))?;
-            flag(panel, c"setCanChooseFiles:", false);
-            flag(panel, c"setCanChooseDirectories:", true);
-            flag(panel, c"setAllowsMultipleSelection:", false);
-            panel
+            open_panel(false)?
         };
         flag(panel, c"setCanCreateDirectories:", true);
         set(panel, c"setPrompt:", prompt.as_ptr().as_ptr());
@@ -71,7 +125,6 @@ fn choose(prompt: &str, name: Option<CfString>) -> Result<Option<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::apple::app::object_arg;
 
     #[test]
     fn folders_are_absolute_paths_without_nul() {

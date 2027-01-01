@@ -9,12 +9,12 @@ use kestrel_sys::apple::{
     NativeEvent, Point as SysPoint, Rect as SysRect, Size as SysSize, View, Window, pool,
 };
 use kestrel_ui::{
-    DisplayList, Edit, Event, Key, Measure, NamedKey, PointerKind, Rect, Size, single_line,
+    DisplayList, Edit, Event, Key, Measure, NamedKey, Point, PointerKind, Rect, Size, single_line,
 };
 use screen::Screen;
 use std::{
     cell::RefCell,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::{Rc, Weak},
     time::{Duration, Instant},
 };
@@ -63,6 +63,15 @@ pub trait Client {
     fn folder(&mut self, _: u16, _: PathBuf, _: &dyn Measure) -> Result<()> {
         Ok(())
     }
+    fn takes_files(&self) -> bool {
+        false
+    }
+    fn files(&mut self, _: Vec<PathBuf>, _: Option<Point>, _: &dyn Measure) -> Result<()> {
+        Ok(())
+    }
+    fn reveal(&mut self) -> Option<PathBuf> {
+        None
+    }
     fn placement(&self) -> Option<String> {
         None
     }
@@ -108,6 +117,8 @@ trait Host: Clone + Sized + 'static {
     ) -> Result<()>;
     fn save_file(&self, main: &Self::Token, name: &str) -> Result<Option<PathBuf>>;
     fn choose_folder(&self, main: &Self::Token, prompt: &str) -> Result<Option<PathBuf>>;
+    fn choose_files(&self, main: &Self::Token, prompt: &str) -> Result<Vec<PathBuf>>;
+    fn reveal(&self, main: &Self::Token, path: &Path) -> Result<()>;
     fn stop(&self, app: &Self::App, main: &Self::Token) -> Result<()>;
     fn run_app(
         &self,
@@ -194,6 +205,12 @@ impl Host for SystemHost {
 
     fn choose_folder(&self, main: &Self::Token, prompt: &str) -> Result<Option<PathBuf>> {
         apple::choose_folder(main, prompt).map_err(Error::Sys)
+    }
+    fn choose_files(&self, main: &Self::Token, prompt: &str) -> Result<Vec<PathBuf>> {
+        apple::choose_files(main, prompt).map_err(Error::Sys)
+    }
+    fn reveal(&self, main: &Self::Token, path: &Path) -> Result<()> {
+        apple::reveal(main, path).map_err(Error::Sys)
     }
     fn save_file(&self, main: &Self::Token, name: &str) -> Result<Option<PathBuf>> {
         apple::save_file(main, name).map_err(Error::Sys)
@@ -340,6 +357,13 @@ impl View for ContentView {
             .upgrade()
             .map_or(InputReply::None, |c| c.input(main, request)))
     }
+    fn takes_files(&self, _: &Main) -> bool {
+        self.0.upgrade().is_some_and(|c| c.takes_files())
+    }
+    fn files(&self, main: &Main, files: Vec<PathBuf>, at: SysPoint) -> bool {
+        let at = Point::new(at.x, at.y).ok();
+        self.0.upgrade().is_some_and(|c| c.files(main, files, at))
+    }
     fn draw(&self, main: &Main, canvas: &mut Canvas<'_>, dirty: SysRect) {
         if let Some(controller) = self.0.upgrade() {
             controller.draw(main, canvas, dirty);
@@ -445,17 +469,27 @@ impl<H: Host> Controller<H> {
         let Some((win, client)) = self.active() else {
             return false;
         };
-        let (result, requested, save) = {
+        let (result, requested, save, reveal) = {
             let Ok(mut client) = client.try_borrow_mut() else {
                 return false;
             };
             client.touched(by_hand);
             let result = client.event(event, &self.measure);
             client.touched(false);
-            (result, client.requested(), client.save_name())
+            (
+                result,
+                client.requested(),
+                client.save_name(),
+                client.reveal(),
+            )
         };
         if !matches!(result, Ok(false)) {
             self.respond(&win, main);
+        }
+        if let Some(path) = reveal
+            && let Err(error) = self.host.reveal(main, &path)
+        {
+            self.reject(main, &error);
         }
         if let Some(name) = save {
             let weak = Rc::downgrade(self);
@@ -478,6 +512,36 @@ impl<H: Host> Controller<H> {
         }
         self.arm(main);
         result.is_ok()
+    }
+    fn takes_files(&self) -> bool {
+        let (_, client) = match self.active() {
+            Some(active) => active,
+            None => return false,
+        };
+        client.try_borrow().is_ok_and(|client| client.takes_files())
+    }
+    fn files(self: &Rc<Self>, main: &H::Token, files: Vec<PathBuf>, at: Option<Point>) -> bool {
+        if files.is_empty() || !self.takes_files() || !self.settle(main) {
+            return false;
+        }
+        let Some((win, client)) = self.active() else {
+            return false;
+        };
+        let taken = {
+            let Ok(mut client) = client.try_borrow_mut() else {
+                return false;
+            };
+            client.files(files, at, &self.measure)
+        };
+        match &taken {
+            Ok(()) => self.respond(&win, main),
+            Err(error) => self.reject(main, error),
+        }
+        self.arm(main);
+        taken.is_ok()
+    }
+    fn settle(self: &Rc<Self>, main: &H::Token) -> bool {
+        !self.editor().flatten().is_some_and(|e| e.marked()) || self.commit(main)
     }
     fn finish_save(&self, main: &H::Token, path: Result<Option<PathBuf>>) {
         let Some((win, client)) = self.active() else {
@@ -618,7 +682,7 @@ impl<H: Host> Controller<H> {
         if !self.enabled(id) {
             return;
         }
-        if self.editor().flatten().is_some_and(|e| e.marked()) && !self.commit(main) {
+        if !self.settle(main) {
             return;
         }
         if let Err(error) = self.perform(main, id, by_hand) {
@@ -627,6 +691,11 @@ impl<H: Host> Controller<H> {
         self.arm(main);
     }
     fn perform(self: &Rc<Self>, main: &H::Token, id: u16, by_hand: bool) -> Result<()> {
+        if id == Binding::ATTACH {
+            let files = self.host.choose_files(main, "첨부")?;
+            self.files(main, files, None);
+            return Ok(());
+        }
         let panel = match id {
             Binding::OPEN_FOLDER => Some("볼트 열기"),
             Binding::OPEN_PROJECT => Some("프로젝트 열기"),

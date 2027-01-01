@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 const ID: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Y";
 const OTHER: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Z";
-const CALLS: [&str; 64] = [
+const CALLS: [&str; 65] = [
     r#""hello","params":{"mode":"window"}"#,
     r#""status""#,
     r#""stop""#,
@@ -72,6 +72,7 @@ const CALLS: [&str; 64] = [
     r#""terminal.again","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
     r#""terminal.pulse","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","healthy":true}"#,
     r#""terminal.end","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
+    r#""organized.place","params":{"vault":"/볼트","folder":"자료/모음"}"#,
 ];
 const DIGEST: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -216,6 +217,14 @@ fn agents() -> Vec<Agent> {
         note: asks.first().map(|_| Noted {
             vault: "/노트".into(),
             path: "에이전트/첫 지시.md".into(),
+        }),
+        pulls: asks.first().map_or_else(Vec::new, |_| {
+            let pull = |number| Pull {
+                at: 5,
+                repository: "o-1/r.js".into(),
+                number,
+            };
+            (1..=MAX_PULLS as u64).map(pull).collect()
         }),
         kin: asks.first().map(|_| Kin {
             of: id(ID),
@@ -546,7 +555,11 @@ fn every_result_survives_the_wire() {
     let [run, cap, say, shelve, follow, settle, manner, keep, forget] = agents;
     let [describe, erase, enter] = [37, 39, 40].map(|n| read_call(CALLS[n]).unwrap());
     let [schedule, set, delete] = [45, 46, 47].map(|n| read_call(CALLS[n]).unwrap());
-    let [gather, confirm] = [43, 44].map(|n| read_call(CALLS[n]).unwrap());
+    let [gather, confirm, place] = [43, 44, 64].map(|n| read_call(CALLS[n]).unwrap());
+    let shelf = |folder: &str, all| {
+        let folder = folder.to_owned();
+        Reply::Organized(Shelf { folder, all })
+    };
     let many = (0..MAX_BRANCHES).map(|n| format!("feat/{n}")).collect();
     for (call, reply) in [
         (&schedule, Reply::Added(id(OTHER))),
@@ -600,8 +613,9 @@ fn every_result_survives_the_wire() {
         (&erase, Reply::Done),
         (&follow, Reply::Timeline(timeline())),
         (&follow, Reply::Timeline(Timeline::default())),
-        (&gather, Reply::Organized(organized())),
-        (&gather, Reply::Organized(Vec::new())),
+        (&gather, shelf("정리", organized())),
+        (&gather, shelf("자료/모음", Vec::new())),
+        (&place, Reply::Done),
         (&confirm, Reply::Done),
         (
             &Call::Answer { id: id(ID) },
@@ -824,6 +838,7 @@ fn only_the_window_settles_and_a_tool_only_looks() {
                 | "script.trust"
                 | "script.run"
                 | "organized.keep"
+                | "organized.place"
                 | "schedule.add"
                 | "schedule.set"
                 | "schedule.delete"
@@ -833,6 +848,57 @@ fn only_the_window_settles_and_a_tool_only_looks() {
         assert_eq!(call.allows(Role::Client), !window, "{}", call.method());
         let open = matches!(call.method(), "hello" | "status");
         assert_eq!(call.allows(Role::Tool), open, "{}", call.method());
+    }
+}
+
+#[test]
+fn a_pull_request_is_read_only_from_its_whole_address() {
+    for (line, expected) in [
+        (
+            "https://github.com/o-1/r.js/pull/12",
+            Some(("o-1/r.js", 12)),
+        ),
+        ("만듦: https://github.com/o/r/pull/7.", Some(("o/r", 7))),
+        ("https://github.com/o/r/pull/7?a=b", Some(("o/r", 7))),
+        ("https://github.com/o/r/pull/7/files", None),
+        ("https://github.com/o/r/pull/7a", None),
+        ("https://github.com/o/r/pull/7가", None),
+        ("https://github.com/o/r/pull/0", None),
+        ("https://github.com/o/r/pull/99999999999999999999", None),
+        ("https://github.com/o/r/pull/", None),
+        ("https://github.com/o/r/issues/7", None),
+        ("https://github.com/o/r.git/pull/7", None),
+        ("https://github.com/-o/r/pull/7", None),
+        ("https://github.com/o/../pull/7", None),
+        ("https://example.com/o/r/pull/7", None),
+        ("http://github.com/o/r/pull/7", None),
+        ("", None),
+    ] {
+        let pull = Pull::found(3, line);
+        let found = pull.as_ref().map(|one| (&*one.repository, one.number));
+        assert_eq!(found, expected, "{line}");
+        let again = pull.as_ref().map(|one| Pull::found(3, &one.address()));
+        assert_eq!(again, pull.map(Some), "{line}");
+    }
+}
+
+#[test]
+fn organized_notes_are_gathered_only_in_a_plain_folder() {
+    for (folder, usable) in [
+        ("정리", true),
+        ("자료/모음", true),
+        ("", false),
+        ("/정리", false),
+        ("정리/", false),
+        ("a//b", false),
+        ("../밖", false),
+        (".trash", false),
+        ("자료/.숨김", false),
+        ("a\\u0000b", false),
+    ] {
+        let params = format!(r#"{{"vault":"/볼트","folder":"{folder}"}}"#);
+        let call = read_call(&format!(r#""organized.place","params":{params}"#));
+        assert_eq!(call.is_ok(), usable, "{folder}");
     }
 }
 

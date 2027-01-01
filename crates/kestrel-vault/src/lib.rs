@@ -1,4 +1,5 @@
 mod address;
+mod attach;
 mod daily;
 mod index;
 mod links;
@@ -20,6 +21,7 @@ const MAX_SAME_NAMES: u16 = 999;
 const MAX_PICTURE: u64 = 20_000_000;
 
 pub use address::local;
+pub use attach::{MAX_ATTACHMENT, linked};
 pub use daily::{day_folder, day_template, fill, templates};
 pub use index::{Index, MAX_LISTED_TAGS};
 pub use kestrel_md::{Property, Value};

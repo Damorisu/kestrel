@@ -4,7 +4,7 @@ use kestrel_json::Value;
 
 pub const MAX_BRANCHES: usize = 500;
 const MAX_PART: usize = 100;
-const HTTPS: &str = "https://github.com/";
+pub(crate) const GITHUB: &str = "https://github.com/";
 const SSH: &str = "git@github.com:";
 const SUFFIX: &str = ".git";
 
@@ -34,7 +34,7 @@ pub fn clean_repository(address: &str) -> Option<String> {
     let address = address.trim();
     let (base, path) = match address.strip_prefix(SSH) {
         Some(path) => (SSH, path),
-        None => (HTTPS, address.strip_prefix(HTTPS).unwrap_or(address)),
+        None => (GITHUB, address.strip_prefix(GITHUB).unwrap_or(address)),
     };
     let path = path.strip_suffix('/').unwrap_or(path);
     let (owner, name) = path.strip_suffix(SUFFIX).unwrap_or(path).split_once('/')?;

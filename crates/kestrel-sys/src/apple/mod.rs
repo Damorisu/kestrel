@@ -121,8 +121,9 @@ pub use app::{
 };
 mod board;
 pub use board::{copy, paste};
+mod dragging;
 mod panel;
-pub use panel::{choose_folder, save_file};
+pub use panel::{choose_files, choose_folder, reveal, save_file};
 mod notice;
 pub use notice::{ask_for_notices, badge, notify};
 

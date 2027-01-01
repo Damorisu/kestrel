@@ -23,23 +23,23 @@ pub struct Moved {
     pub unread: usize,
 }
 
-struct Folder {
-    dir: Dir,
-    path: String,
-    made: Vec<String>,
+pub(crate) struct Folder {
+    pub(crate) dir: Dir,
+    pub(crate) path: String,
+    pub(crate) made: Vec<String>,
 }
 
-fn is_taken(error: &kestrel_sys::Error) -> bool {
+pub(crate) fn is_taken(error: &kestrel_sys::Error) -> bool {
     matches!(error, kestrel_sys::Error::Os { errno: 17, .. })
 }
 
-fn unmake(base: &Dir, made: &[String]) {
+pub(crate) fn unmake(base: &Dir, made: &[String]) {
     for path in made.iter().rev() {
         let _ = base.remove_dir(Path::new(path));
     }
 }
 
-fn enter(base: &Dir, path: &str, named: fn(&str) -> Result<String>) -> Result<Folder> {
+pub(crate) fn enter(base: &Dir, path: &str, named: fn(&str) -> Result<String>) -> Result<Folder> {
     let mut folder = Folder {
         dir: base.try_clone().map_err(sys_err)?,
         path: String::new(),

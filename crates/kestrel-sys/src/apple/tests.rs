@@ -579,6 +579,10 @@ int requiredInput=0;
             let types = types.to_str().unwrap();
             let declared = match name {
                 "validateMenuItem:" => Some(("NSMenuItemValidation", "YES")),
+                "draggingEntered:"
+                | "draggingUpdated:"
+                | "prepareForDragOperation:"
+                | "performDragOperation:" => Some(("NSDraggingDestination", "NO")),
                 name if name.starts_with("window") => Some(("NSWindowDelegate", "NO")),
                 name if name.starts_with("application") => Some(("NSApplicationDelegate", "NO")),
                 _ => None,
@@ -763,7 +767,18 @@ if(check(class_getClassMethod([NSPasteboard class],sel_registerName("generalPast
 if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("stringForType:")),"@24@0:8@16"))return __LINE__;
 if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("clearContents")),"q16@0:8"))return __LINE__;
 if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("setString:forType:")),"B32@0:8@16@24"))return __LINE__;
-if(!NSPasteboardTypeString)return __LINE__;
+if(!NSPasteboardTypeString || !NSPasteboardTypeFileURL || !NSPasteboardURLReadingFileURLsOnlyKey)return __LINE__;
+if(check(class_getInstanceMethod([NSPasteboard class],sel_registerName("readObjectsForClasses:options:")),"@32@0:8@16@24"))return __LINE__;
+if(check(class_getInstanceMethod([NSView class],sel_registerName("registerForDraggedTypes:")),"v24@0:8@16"))return __LINE__;
+if(strcmp(protocol_getMethodDescription(@protocol(NSDraggingInfo),sel_registerName("draggingPasteboard"),YES,YES).types,"@16@0:8"))return __LINE__;
+if(strcmp(protocol_getMethodDescription(@protocol(NSDraggingInfo),sel_registerName("draggingLocation"),YES,YES).types,"{CGPoint=dd}16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSArray class],sel_registerName("count")),"Q16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSArray class],sel_registerName("objectAtIndex:")),"@24@0:8Q16"))return __LINE__;
+if(check(class_getInstanceMethod([NSURL class],sel_registerName("filePathURL")),"@16@0:8"))return __LINE__;
+if(check(class_getClassMethod([NSURL class],sel_registerName("fileURLWithPath:")),"@24@0:8@16"))return __LINE__;
+if(check(class_getInstanceMethod([NSOpenPanel class],sel_registerName("URLs")),"@16@0:8"))return __LINE__;
+if(check(class_getClassMethod([NSWorkspace class],sel_registerName("sharedWorkspace")),"@16@0:8"))return __LINE__;
+if(check(class_getInstanceMethod([NSWorkspace class],sel_registerName("activateFileViewerSelectingURLs:")),"v24@0:8@16"))return __LINE__;
 if(check(class_getClassMethod([NSBundle class],sel_registerName("mainBundle")),"@16@0:8"))return __LINE__;
 if(check(class_getInstanceMethod([NSBundle class],sel_registerName("bundlePath")),"@16@0:8"))return __LINE__;
 if(check(class_getInstanceMethod([NSBundle class],sel_registerName("bundleIdentifier")),"@16@0:8"))return __LINE__;
@@ -783,8 +798,9 @@ if(strcmp(@encode(__typeof__(granted)),"@?"))return __LINE__;
         notice::ALERTS_AND_BADGES
     ));
     source.push_str(&format!(
-        "_Static_assert(NSModalResponseOK=={},\"modal ok\");\n",
-        panel::MODAL_OK
+        "_Static_assert(NSModalResponseOK=={} && NSDragOperationNone==0 && NSDragOperationCopy=={},\"modal ok\");\n",
+        panel::MODAL_OK,
+        dragging::COPY
     ));
     source.push_str(r#"
 if(check(class_getClassMethod([NSOpenPanel class],sel_registerName("openPanel")),"@16@0:8"))return __LINE__;

@@ -30,6 +30,7 @@ const IN_LINE: &str = "차례를 기다립니다";
 const AWAY: &str = "Ghostty에서 이어 열려 있습니다. 그 탭에서 끝내면 여기서 이어 갑니다";
 const ANSWER: &str = "오른쪽에서 답하기 ⌘4";
 const SHELL: u64 = 1 << 40;
+const RESULTS: u32 = 41;
 
 const ASKING: (&str, Role) = ("허용 대기", Role::Warning);
 
@@ -80,7 +81,11 @@ pub(super) fn part(agent: &Agent, id: Id, under: bool) -> Part {
 }
 
 pub(super) const fn owner(id: Id) -> Id {
-    Id(id.0 & !SHELL)
+    Id(id.0 & (SHELL - 1))
+}
+
+pub(super) const fn shared(id: Id, at: usize) -> Id {
+    Id(id.0 | (at as u64 + 1) << RESULTS)
 }
 
 fn waits(agent: &Agent, ask: u64) -> bool {

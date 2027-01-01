@@ -7,7 +7,14 @@ use crate::link::Happening;
 use crate::note::digest;
 use crate::shell::commands::{CONFIRM, SHOW_ORGANIZED};
 use kestrel_base::id::Id as Key;
-use kestrel_proto::{Call, Organized, Overview, Refusal, Reply};
+use kestrel_proto::{Call, Organized, Overview, Refusal, Reply, Shelf};
+
+pub(super) fn shelf(folder: &str, all: &[Organized]) -> Reply {
+    Reply::Organized(Shelf {
+        folder: folder.to_owned(),
+        all: all.to_vec(),
+    })
+}
 
 fn note(id: Key, status: &str, title: &str) -> String {
     format!(
@@ -70,7 +77,7 @@ fn organized_notes_are_listed_by_standing_and_kept_by_hand() {
         let call = Call::Organized {
             vault: vault.clone(),
         };
-        Happening::Answer(call, Ok(Reply::Organized(all.to_vec())))
+        Happening::Answer(call, Ok(shelf("정리", all)))
     };
     tied.happen([answer(&known[1..])]);
     tied.happen([listed(1), answer(&known)]);

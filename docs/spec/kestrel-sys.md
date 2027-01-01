@@ -314,7 +314,10 @@
 - `paste(&Main) -> Result<Option<String>>`, `copy(&Main, &str) -> Result<()>`. 일반 보드의 NSPasteboardTypeString 전역 값만 쓴다. 평문 부재는 None, 변환·쓰기 실패는 오류다. 사용자 입력의 복사·잘라내기는 원문을 전달한다. 진단에 글을 남기지 않는다. ③의 4 MiB 한도를 적용하고 변환을 마친 뒤 clearContents와 setString을 호출한다.
 - `save_file(&Main, name: &str) -> Result<Option<PathBuf>>`는 NSSavePanel에 처음 이름과 ‘저장’ 단추를 설정하고 폴더 만들기를 허용한다. 취소와 경로 검사는 choose_folder와 같다.
 - `choose_folder(&Main, prompt: &str) -> Result<Option<PathBuf>>`. `NSOpenPanel`로 단일 폴더를 고르며 `runModal`이 1일 때만 파일 URL의 절대 경로(NUL 없음, 1,023바이트 이하)를 돌려주고 취소는 None, 위반은 `Invalid("folder")`다.
-- 완료 조건은 Shift 마스크 구별, nil 제목 전달 0회, 중복 명령 거부, 합성 보드의 평문 부재·한도 양쪽·쓰기 실패다. 일반 시험은 실제 보드를 바꾸지 않는다.
+- `choose_files(&Main, prompt: &str) -> Result<Vec<PathBuf>>`는 같은 패널로 파일을 여럿 고른다. 50개까지이고 경로 검사는 choose_folder와 같다. 취소는 빈 목록이다.
+- `reveal(&Main, &Path) -> Result<()>`는 `NSWorkspace`의 `activateFileViewerSelectingURLs:`로 Finder에서 그 파일을 고른 채 보인다. 파일을 열지 않는다.
+- 뷰는 파일 주소(`NSPasteboardTypeFileURL`)를 끌어 놓는 곳으로 등록한다. 끄는 동안과 놓기 직전에 `View::takes_files(&self, &Main) -> bool`을 물어 참이면 복사로 받고, 놓으면 `files(&self, &Main, Vec<PathBuf>, Point) -> bool`을 한 번 부른다. 자리는 뷰 좌표다. 파일이 아닌 주소는 빼고, 50개를 넘거나 경로가 잘못되면 받지 않는다. 한글 이름은 macOS가 나눠 적은 꼴(NFD)로 온다.
+- 완료 조건은 Shift 마스크 구별, nil 제목 전달 0회, 중복 명령 거부, 합성 보드의 평문 부재·한도 양쪽·쓰기 실패, 가짜 끌기 정보로 보낸 파일이 받는 동안에만 자리와 함께 한 번 오는 것이다. 일반 시험은 실제 보드를 바꾸지 않는다.
 
 ### ㉕ 알림·Dock 배지
 

@@ -1080,6 +1080,10 @@ impl Daemon {
                 Reply::Done
             }
             Call::Organized { vault } => Reply::Organized(self.agents.organized().of(&vault)),
+            Call::Shelf { vault, folder } => {
+                self.agents.place_organized(&vault, &folder, now())?;
+                Reply::Done
+            }
             Call::Confirm { id, path, digest } => {
                 self.agents.confirm(id, &path, &digest, now())?;
                 Reply::Done

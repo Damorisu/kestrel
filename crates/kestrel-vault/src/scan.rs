@@ -103,7 +103,24 @@ pub(crate) fn scan(
     Ok(out)
 }
 
+type Wanted<'a> = Option<(&'a dyn Fn(&str) -> bool, &'a mut Vec<String>)>;
+
+fn is_picture(name: &str) -> bool {
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending);
+    let known = |ending: &str| matches!(ending, "png" | "jpg" | "jpeg");
+    ending.is_some_and(|ending| known(&ending.to_ascii_lowercase()))
+}
+
 pub(super) fn pictures(dir: &Dir) -> Result<Vec<String>> {
+    files(dir, &is_picture)
+}
+
+pub(super) fn named(dir: &Dir, name: &str) -> Result<Vec<String>> {
+    let name = fold(name);
+    files(dir, &|other| fold(other) == name)
+}
+
+fn files(dir: &Dir, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<String>> {
     let mut paths = Vec::new();
     walk(
         dir,
@@ -112,7 +129,7 @@ pub(super) fn pictures(dir: &Dir) -> Result<Vec<String>> {
         (crate::MAX_ENTRIES, crate::MAX_VISITED, crate::MAX_DEPTH),
         &mut 0,
         &mut Vec::new(),
-        &mut Some(&mut paths),
+        &mut Some((wanted, &mut paths)),
     )?;
     paths.sort_unstable_by(|a, b| order(a, b));
     Ok(paths)
@@ -125,7 +142,7 @@ fn walk(
     limits: (usize, usize, usize),
     visited: &mut usize,
     out: &mut Vec<Entry>,
-    pictures: &mut Option<&mut Vec<String>>,
+    wanted: &mut Wanted<'_>,
 ) -> Result<()> {
     let raw_entries = match dir.entries() {
         Ok(list) => list,
@@ -149,10 +166,8 @@ fn walk(
             FsKind::Dir if depth < limits.2 => (Kind::Folder, raw.as_str()),
             FsKind::File if is_md(&raw) => (Kind::Note, stem(&raw)),
             FsKind::File => {
-                if let Some(paths) = pictures
-                    && raw.rsplit_once('.').is_some_and(|(_, ext)| {
-                        matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg")
-                    })
+                if let Some((is_wanted, paths)) = wanted
+                    && is_wanted(&raw)
                 {
                     paths.push(join(prefix, &raw));
                 }
@@ -183,7 +198,7 @@ fn walk(
                 depth,
                 kind,
             });
-            walk(&sub, &path, depth + 1, limits, visited, out, pictures)?;
+            walk(&sub, &path, depth + 1, limits, visited, out, wanted)?;
             if out.len() == start + 1 {
                 out.pop();
             }

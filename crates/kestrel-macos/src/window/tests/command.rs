@@ -291,6 +291,8 @@ struct NoteClient {
     multiline: bool,
     state: EditState,
     fail_folder: bool,
+    closed: bool,
+    reveal: Option<PathBuf>,
     save: Option<String>,
     request: Option<u16>,
     log: Rc<RefCell<Vec<String>>>,
@@ -305,6 +307,8 @@ impl NoteClient {
             multiline: false,
             state: EditState::new("시작").unwrap(),
             fail_folder: false,
+            closed: false,
+            reveal: None,
             save: None,
             request: None,
             log,
@@ -347,6 +351,7 @@ impl Client for NoteClient {
             binding(Binding::OPEN_FOLDER, "파일", "볼트 열기", "o"),
             binding(Binding::OPEN_PROJECT, "파일", "프로젝트 열기", "p"),
             binding(Binding::CLONE_INTO, "파일", "저장소 복제", "l"),
+            binding(Binding::ATTACH, "파일", "첨부", "j"),
             binding(RUN, "보기", "실행", "k"),
         ]
     }
@@ -362,6 +367,10 @@ impl Client for NoteClient {
                     })?;
                 }
             }
+            Event::Edit(Edit::Unmark) => {
+                self.state.apply(Edit::Unmark)?;
+                self.record("unmark".to_owned());
+            }
             Event::Focus(_) => {
                 self.wake_delay = Some(Duration::from_millis(25));
                 self.record("event".to_owned());
@@ -369,6 +378,21 @@ impl Client for NoteClient {
             _ => {}
         }
         Ok(false)
+    }
+
+    fn takes_files(&self) -> bool {
+        !self.closed
+    }
+    fn files(&mut self, files: Vec<PathBuf>, at: Option<Point>, _: &dyn Measure) -> Result<()> {
+        let at = at.map(|at| (at.x(), at.y()));
+        self.record(format!("files:{files:?} {at:?}"));
+        if self.fail_folder {
+            return Err(Error::Invalid("vault"));
+        }
+        Ok(())
+    }
+    fn reveal(&mut self) -> Option<PathBuf> {
+        self.reveal.take()
     }
 
     fn save_name(&mut self) -> Option<String> {
@@ -712,6 +736,98 @@ fn each_kind_of_folder_is_asked_for_by_its_own_name() {
             "drop"
         ]
     );
+}
+
+fn with_client(
+    client: NoteClient,
+    run: impl Fn(&FakeToken, &Rc<Controller<FakeHost>>) + 'static,
+) -> Vec<String> {
+    let log = Rc::clone(&client.log);
+    let host = FakeHost::new(move |m, c| {
+        c.launched(m);
+        run(m, c);
+        Ok(())
+    });
+    let options = WindowOptions {
+        initial: size(320.0, 240.0),
+        min: size(200.0, 200.0),
+        dark: None,
+    };
+    run_with(host, options, Box::new(client)).unwrap();
+    let kept = |line: &&String| !line.starts_with("frame");
+    log.borrow().iter().filter(kept).cloned().collect()
+}
+
+#[test]
+fn files_reach_the_client_once_by_drag_and_by_panel() {
+    let client = NoteClient::new(Rc::default());
+    let log = with_client(client, |m, c| {
+        let file = || vec![PathBuf::from("/tmp/a.png")];
+        assert!(c.files(m, file(), Point::new(3.0, 4.0).ok()));
+        assert!(!c.files(m, Vec::new(), None));
+        c.command(m, Binding::ATTACH, false);
+        c.host.0.borrow_mut().chosen = file();
+        c.command(m, Binding::ATTACH, false);
+        let asked = c.host.0.borrow().events.clone();
+        let asked = asked.iter().filter(|one| *one == "files:첨부").count();
+        assert_eq!(asked, 2);
+    });
+    let files = |at: &str| format!("files:[\"/tmp/a.png\"] {at}");
+    let told = [
+        &*files("Some((3.0, 4.0))"),
+        &files("None"),
+        "closing",
+        "drop",
+    ];
+    assert_eq!(log, told);
+}
+
+#[test]
+fn a_client_that_takes_no_files_is_not_given_any() {
+    let mut client = NoteClient::new(Rc::default());
+    client.closed = true;
+    let log = with_client(client, |m, c| {
+        assert!(!c.takes_files());
+        assert!(!c.files(m, vec![PathBuf::from("/tmp/a")], None));
+    });
+    assert_eq!(log, ["closing", "drop"]);
+}
+
+#[test]
+fn files_that_fail_say_why_and_wait_for_composed_text() {
+    let mut client = NoteClient::new(Rc::default());
+    client.fail_folder = true;
+    let marked = Edit::Mark {
+        text: "하".to_owned(),
+        selected: 3..3,
+        replace: None,
+    };
+    client.state.apply(marked).unwrap();
+    let log = with_client(client, |m, c| {
+        assert!(!c.files(m, vec![PathBuf::from("/tmp/a")], None));
+    });
+    let told = [
+        "unmark",
+        "files:[\"/tmp/a\"] None",
+        "rejected:invalid vault",
+        "closing",
+        "drop",
+    ];
+    assert_eq!(log, told);
+}
+
+#[test]
+fn a_file_to_show_is_handed_to_finder_once() {
+    let mut client = NoteClient::new(Rc::default());
+    client.reveal = Some(PathBuf::from("/tmp/a b.pdf"));
+    with_client(client, |m, c| {
+        for _ in 0..2 {
+            c.event(m, NativeEvent::Focus(true), false);
+        }
+        let events = c.host.0.borrow().events.clone();
+        let shown = events.iter().filter(|one| one.starts_with("reveal"));
+        assert_eq!(shown.collect::<Vec<_>>(), ["reveal:/tmp/a b.pdf"]);
+    });
 }
 
 #[test]
