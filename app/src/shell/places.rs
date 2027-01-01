@@ -38,6 +38,7 @@ pub(super) enum Purpose {
     Forget(Vec<String>),
     Cite,
     Part(Id, Vec<String>),
+    Journal(Vec<Option<String>>),
 }
 
 pub(super) enum Place {
@@ -61,6 +62,7 @@ pub(super) enum Place {
     Forgotten(String),
     Cited(Id),
     Part(Id, String),
+    Journal(Option<String>),
 }
 
 pub(super) fn row(id: Id, title: impl Into<String>, enabled: bool) -> Row {
@@ -137,6 +139,11 @@ impl Palette {
                 let mut places = places.into_iter().zip(FIRST..);
                 let place = places.find(|(_, id)| Id(*id) == chosen);
                 place.map(|(place, _)| Place::Part(note, place))
+            }
+            Purpose::Journal(vaults) => {
+                let mut vaults = vaults.into_iter().zip(FIRST..);
+                let vault = vaults.find(|(_, id)| Id(*id) == chosen);
+                vault.map(|(vault, _)| Place::Journal(vault))
             }
         }
     }
@@ -215,6 +222,7 @@ impl Shell {
             | Purpose::Cap(_)
             | Purpose::Cite
             | Purpose::Part(..)
+            | Purpose::Journal(_)
             | Purpose::Forget(_) => {}
             Purpose::Choice(_) => {
                 let unusable = palette.all.iter().filter(|row| !row.enabled);
@@ -368,6 +376,10 @@ impl Shell {
             }
             Place::Cited(note) => return self.ask_part(note, measure),
             Place::Part(note, place) => return self.cite(note, &place, measure),
+            Place::Journal(vault) => {
+                self.keep_journal(vault);
+                return Ok(());
+            }
         };
         self.tell(outcome)
     }

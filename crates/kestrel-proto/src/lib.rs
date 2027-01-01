@@ -10,7 +10,7 @@ mod wire;
 pub use agent::{
     Act, Agent, Ask, Checkup, Condition, Deed, End, Judge, MAX_AGENTS, MAX_ASKED, MAX_ASKS,
     MAX_BRIEF, MAX_DETAIL, MAX_INSTRUCTION, MAX_MODELS, MAX_MOMENTS, MAX_TRAIL, MAX_WRITING, Model,
-    Moment, Past, Timeline, clean_instruction, is_call,
+    Moment, Noted, Past, Timeline, clean_instruction, is_call,
 };
 pub use excerpt::{Excerpt, MAX_ATTACHED, MAX_EXCERPT, MAX_EXCERPTS};
 pub use label::{join_title, split_title};
@@ -158,6 +158,9 @@ pub enum Call {
     Forget {
         name: String,
     },
+    Journal {
+        vault: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +178,7 @@ pub struct Overview {
     pub agents: Vec<Agent>,
     pub checkups: Vec<Checkup>,
     pub profiles: Vec<Profile>,
+    pub journal: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,6 +379,7 @@ impl Call {
             Self::Settle { .. } => "agent.settle",
             Self::Keep { .. } => "profile.keep",
             Self::Forget { .. } => "profile.forget",
+            Self::Journal { .. } => "journal.set",
         }
     }
 
@@ -389,7 +394,8 @@ impl Call {
             | Self::Manner { .. }
             | Self::Erase { .. }
             | Self::Keep { .. }
-            | Self::Forget { .. } => role == Role::App,
+            | Self::Forget { .. }
+            | Self::Journal { .. } => role == Role::App,
             Self::Run { setup, .. } if setup.is_plain() || setup.notes.is_some() => {
                 role == Role::App
             }
@@ -492,6 +498,13 @@ impl Call {
             ]),
             Self::Keep { profile } => profile.encode(),
             Self::Forget { name } => object([("name", text(name))]),
+            Self::Journal { vault } => {
+                let mut members = Object::new();
+                if let Some(vault) = vault {
+                    members.insert("vault".into(), text(vault));
+                }
+                Value::Object(members)
+            }
         })
     }
 
@@ -612,20 +625,38 @@ impl Call {
             "profile.forget" => Self::Forget {
                 name: project::read_name(params)?,
             },
+            "journal.set" => Self::Journal {
+                vault: read_vault(params, "vault")?,
+            },
             _ => return Err(Refusal::Unknown),
         })
     }
 }
 
+fn read_vault(value: &Value, key: &str) -> Read<Option<String>> {
+    let vault = value.get(key).map(|_| read_text(value, key)).transpose()?;
+    let sound = vault.is_none_or(is_path);
+    sound
+        .then(|| vault.map(str::to_owned))
+        .ok_or(Refusal::Invalid)
+}
+
 impl Overview {
     fn encode(&self) -> Value {
-        object([
+        let mut members = Object::new();
+        for (key, value) in [
             ("projects", encode_projects(&self.projects)),
             ("terminals", encode_terminals(&self.terminals)),
             ("agents", agent::encode_agents(&self.agents)),
             ("checkups", agent::encode_checkups(&self.checkups)),
             ("profiles", encode_profiles(&self.profiles)),
-        ])
+        ] {
+            members.insert(key.into(), value);
+        }
+        if let Some(journal) = &self.journal {
+            members.insert("journal".into(), text(journal));
+        }
+        Value::Object(members)
     }
 
     fn decode(value: &Value) -> Read<Self> {
@@ -638,6 +669,7 @@ impl Overview {
             agents: agent::decode_agents(value.get("agents").ok_or(Refusal::Invalid)?)?,
             checkups: agent::decode_checkups(value.get("checkups").ok_or(Refusal::Invalid)?)?,
             profiles: profiles.ok_or(Refusal::Invalid)?,
+            journal: read_vault(value, "journal")?,
         })
     }
 }
@@ -708,6 +740,7 @@ impl Reply {
             | Call::Notes { .. }
             | Call::Manner { .. }
             | Call::Say { .. }
+            | Call::Journal { .. }
             | Call::Halt { .. }
             | Call::Shelve { .. }
             | Call::Describe { .. }

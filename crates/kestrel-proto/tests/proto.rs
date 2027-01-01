@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 const ID: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Y";
 const OTHER: &str = "01KD7Y3V2M8Q4R6S0T1V2W3X4Z";
-const CALLS: [&str; 41] = [
+const CALLS: [&str; 43] = [
     r#""hello","params":{"mode":"window"}"#,
     r#""status""#,
     r#""stop""#,
@@ -49,6 +49,8 @@ const CALLS: [&str; 41] = [
     r#""agent.describe","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y","title":"표"}"#,
     r#""agent.delete","params":{"id":"01KD7Y3V2M8Q4R6S0T1V2W3X4Y"}"#,
     r#""agent.sign_in","params":{"provider":"codex"}"#,
+    r#""journal.set","params":{"vault":"/노트"}"#,
+    r#""journal.set","params":{}"#,
 ];
 
 fn id(text: &str) -> Id {
@@ -185,6 +187,10 @@ fn agents() -> Vec<Agent> {
             told: asks.len() as u64,
             ..Past::default()
         },
+        note: asks.first().map(|_| Noted {
+            vault: "/노트".into(),
+            path: "에이전트/첫 지시.md".into(),
+        }),
         asks,
     };
     let deeds = [
@@ -324,6 +330,7 @@ fn overview() -> Overview {
         agents: agents(),
         checkups: checkups(),
         profiles: profiles(),
+        journal: Some("/노트".into()),
     }
 }
 
@@ -340,7 +347,7 @@ fn every_request_survives_the_wire() {
     let mut names: Vec<_> = calls.iter().map(Call::method).collect();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), CALLS.len() - 11);
+    assert_eq!(names.len(), CALLS.len() - 12);
     for call in calls {
         let line = request(key(3), &call);
         assert!(line.ends_with('\n') && line.lines().count() == 1);
@@ -590,6 +597,7 @@ fn only_the_window_settles_and_a_tool_only_looks() {
                 | "agent.sign_in"
                 | "profile.keep"
                 | "profile.forget"
+                | "journal.set"
         );
         let unasked = matches!(&call, Call::Run { setup, .. } if setup.is_plain());
         let window = decides || unasked;
@@ -1176,6 +1184,10 @@ fn the_longest_list_fits_in_one_line() {
             called: u64::MAX,
             returned: u64::MAX,
         },
+        note: Some(Noted {
+            vault: format!("/{}", "\"".repeat(1_023)),
+            path: "\"".repeat(1_023),
+        }),
         ..agents()[1].clone()
     };
     let checkup = |provider| Checkup {
@@ -1203,6 +1215,7 @@ fn the_longest_list_fits_in_one_line() {
                 setup: longest.clone(),
             })
             .collect(),
+        journal: Some(format!("/{}", "\"".repeat(1_023))),
     });
     let line = notice(&news);
     assert!(line.len() <= MAX_REPLY, "{}", line.len());

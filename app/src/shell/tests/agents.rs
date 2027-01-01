@@ -34,6 +34,7 @@ pub(super) fn agent(project: &Project, title: &str) -> Agent {
         trail: Vec::new(),
         past: Past::default(),
         archived: false,
+        note: None,
     }
 }
 
@@ -55,10 +56,9 @@ pub(super) fn overview(project: &Project, agents: &[Agent]) -> Happening {
 fn checked(project: &Project, agents: &[Agent], checkups: &[Checkup]) -> Happening {
     Happening::Overview(Overview {
         projects: vec![project.clone()],
-        terminals: Vec::new(),
         agents: agents.to_vec(),
         checkups: checkups.to_vec(),
-        profiles: Vec::new(),
+        ..Overview::default()
     })
 }
 

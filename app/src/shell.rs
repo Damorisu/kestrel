@@ -8,6 +8,7 @@ mod crew;
 mod daily;
 mod find;
 mod flow;
+mod journal;
 mod notes;
 mod paint;
 mod places;
@@ -24,9 +25,9 @@ use crate::note::Notes;
 use crate::talk::Talk;
 use commands::{
     ADD_PLAIN, ARCHIVE_SPACE, CAP, CHOOSE, CITE, DROP_PROJECT, ERASE, FIND_TAG, FORGET_PROFILE,
-    GO_BODY, GO_TOOLBAR, HALT, KEEP_PROFILE, MAKE_SPACE, MANNER, NEW_AGENT, OPEN_PALETTE,
-    OPEN_TERMINAL, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SHELVE, SHOW_ASK, SHOW_FLOW,
-    SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
+    GO_BODY, GO_TOOLBAR, HALT, JOURNAL, KEEP_PROFILE, MAKE_SPACE, MANNER, NEW_AGENT, OPEN_PALETTE,
+    OPEN_TERMINAL, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SESSION_NOTE, SHELVE, SHOW_ASK,
+    SHOW_FLOW, SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
 };
 use context::{Context, Goal};
 use find::Finder;
@@ -517,6 +518,8 @@ impl Shell {
             ADD_PLAIN => self.ask_plain(measure)?,
             FORGET_PROFILE => self.ask_forget(measure)?,
             CITE => self.ask_cited(measure)?,
+            JOURNAL => self.ask_journal(measure)?,
+            SESSION_NOTE => self.open_session_note(measure)?,
             SEND => self.send()?,
             HALT => self.halt(),
             SHELVE => self.shelve(true, None),

@@ -6,8 +6,10 @@ use super::excerpt::Words;
 use super::fence::{Scratch, fence};
 use super::git::Git;
 use super::guard::{barred, guard, located};
+use super::journal::{Entry, Job, Journal};
 use super::secret::judge;
-use super::store::{append, load, save};
+use super::session;
+use super::store::{Store, append, load, save};
 use crate::reason::reason;
 use kestrel_agent::{
     Adapter, Answer, Heard, Look, MAX_CALLS, Opening, Verdict, adapter, arguments, bounded, errand,
@@ -18,7 +20,8 @@ use kestrel_guard::{mask_command, mask_next, mask_text};
 use kestrel_json::{Limits, Number, Value, parse_with, to_string};
 use kestrel_proto::{
     Act, Agent, Ask, Checkup, Condition, Deed, End, Excerpt, Judge, MAX_AGENTS, MAX_ASKED,
-    MAX_ASKS, MAX_MOMENTS, Manner, Moment, Past, Provider, Refusal, Setup, Timeline, join_title,
+    MAX_ASKS, MAX_MOMENTS, Manner, Moment, Noted, Past, Provider, Refusal, Setup, Timeline,
+    join_title,
 };
 use kestrel_sys::{
     fs::Dir,
@@ -56,6 +59,10 @@ struct Kept {
     running: HashSet<String>,
     unended: Unended,
     changed: bool,
+    noted: u64,
+    unnoted: bool,
+    ended: bool,
+    noting: bool,
 }
 
 #[derive(Default)]
@@ -132,6 +139,7 @@ pub(super) struct Agents {
     checking: usize,
     entering: Option<(Provider, u64)>,
     lapsed: Option<Provider>,
+    journal: Journal,
 }
 
 pub(super) struct Fresh {
@@ -305,6 +313,22 @@ fn pressure(home: &Path) -> Pressure {
 }
 
 impl Kept {
+    fn new(shown: Agent) -> Self {
+        Self {
+            named: false,
+            shown,
+            session: None,
+            count: Some(0),
+            running: HashSet::new(),
+            unended: Unended::default(),
+            changed: true,
+            noted: 0,
+            unnoted: false,
+            ended: false,
+            noting: false,
+        }
+    }
+
     fn load(dir: &Dir, id: Id) -> Option<Self> {
         let dir = dir.open_dir(Path::new(&id.to_string())).ok()?;
         let saved = load(&dir, FILE)??;
@@ -312,14 +336,19 @@ impl Kept {
         let session = saved.get("session").and_then(Value::as_str);
         let session = session.filter(|session| is_session(session));
         shown.asks.clear();
+        let noted = match saved.get("noted") {
+            Some(Value::Number(noted)) => noted.as_u64().unwrap_or_default(),
+            _ => 0,
+        };
+        let is_on = |key: &str| saved.get(key).and_then(Value::as_bool) == Some(true);
         let mut kept = Self {
-            named: saved.get("named").and_then(Value::as_bool) == Some(true),
+            named: is_on("named"),
             session: session.map(str::to_owned),
             count: None,
-            running: HashSet::new(),
-            unended: Unended::default(),
             changed: false,
-            shown,
+            noted,
+            unnoted: is_on("unnoted"),
+            ..Self::new(shown)
         };
         if kept.is_busy() {
             kept.turn(Condition::Stopped, kept.shown.changed);
@@ -337,6 +366,8 @@ impl Kept {
             ("agent", agent.encode()),
             ("session", session),
             ("named", Value::Bool(self.named)),
+            ("noted", Value::Number(Number::from_u64(self.noted))),
+            ("unnoted", Value::Bool(self.unnoted)),
         ];
         let dir = dir.open_dir(Path::new(&self.shown.id.to_string())).ok()?;
         save(&dir, FILE, members)
@@ -400,6 +431,7 @@ impl Kept {
         self.shown.condition = condition;
         self.shown.changed = now;
         self.changed = true;
+        self.ended |= !condition.is_busy();
     }
 
     const fn is_busy(&self) -> bool {
@@ -443,7 +475,7 @@ impl Live {
 impl Agents {
     pub(super) fn open(
         home: &Path,
-        (dir, audit): (Dir, Dir),
+        (dir, audit, state): (Dir, Dir, Dir),
         git: Git,
         tell: SyncSender<Event>,
         is_known: impl Fn(Id) -> bool,
@@ -465,6 +497,7 @@ impl Agents {
             live: BTreeMap::new(),
             queue: VecDeque::new(),
             runs: 0,
+            journal: Journal::open(state, tell.clone()),
             tell,
             fresh: Vec::new(),
             checkups: Vec::new(),
@@ -591,6 +624,78 @@ impl Agents {
         self.dir.open_dir(Path::new(&id.to_string())).ok()
     }
 
+    pub(super) fn is_noting(&self) -> bool {
+        let on = self.journal.vault().is_some();
+        self.kept
+            .iter()
+            .any(|kept| kept.noting || on && kept.ended && !kept.is_busy())
+    }
+
+    pub(super) fn journal(&mut self, store: &Store) {
+        let Some(vault) = self.journal.vault().cloned() else {
+            self.kept.iter_mut().for_each(|kept| kept.ended = false);
+            return;
+        };
+        for kept in &mut self.kept {
+            if !kept.ended || kept.noting || kept.is_busy() {
+                continue;
+            }
+            kept.ended = false;
+            let agent = &kept.shown;
+            let note = agent.note.as_ref().filter(|note| note.vault == vault);
+            let found = store.whereabouts(agent.space);
+            let dir = self.dir.open_dir(Path::new(&agent.id.to_string())).ok();
+            let (Some((project, space)), Some(dir)) = (found, dir) else {
+                continue;
+            };
+            if kept.unnoted {
+                continue;
+            }
+            let lines = recorded(&dir).into_iter();
+            let lines: Vec<Line> = lines.filter(|line| line.number >= kept.noted).collect();
+            let upto = lines.last().map_or(kept.noted, |last| last.number + 1);
+            let moments: Vec<Moment> = lines.into_iter().map(|line| line.moment).collect();
+            let job = Job {
+                agent: agent.id,
+                path: note.map(|note| note.path.clone()),
+                title: format!("{} {}", session::day(agent.opened), agent.title),
+                fields: session::fields(agent, project, space),
+                sections: session::sections(&moments, agent, &space.path),
+                vault: vault.clone(),
+                upto,
+            };
+            kept.noting = self.journal.send(job);
+        }
+    }
+
+    pub(super) fn journaled(&mut self, id: Id, entry: Option<Entry>) {
+        let Ok(kept) = self.kept(id) else {
+            return;
+        };
+        kept.noting = false;
+        let Some(Entry { vault, path, upto }) = entry else {
+            return;
+        };
+        kept.noted = upto;
+        kept.unnoted = path.is_none();
+        kept.shown.note = path.map(|path| Noted { vault, path });
+        kept.changed = true;
+    }
+
+    pub(super) fn keep_journal(&mut self, vault: Option<String>) -> Result<(), Refusal> {
+        if vault.as_ref() != self.journal.vault() {
+            self.journal.keep_in(vault)?;
+            for kept in &mut self.kept {
+                kept.unnoted = false;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn journal_vault(&self) -> Option<&String> {
+        self.journal.vault()
+    }
+
     pub(super) fn follow(&mut self, id: Id) -> Result<Timeline, Refusal> {
         self.kept(id)?;
         let dir = self.folder(id).ok_or(Refusal::Missing)?;
@@ -661,30 +766,24 @@ impl Agents {
         let name = id.to_string();
         let name = Path::new(&name);
         self.dir.create_dir(name).map_err(|_| Refusal::Unsaved)?;
-        self.kept.push(Kept {
-            named: false,
-            shown: Agent {
-                id,
-                space: order.space,
-                setup: order.setup,
-                title,
-                labels: Vec::new(),
-                condition: Condition::Starting,
-                opened: now,
-                changed: now,
-                model: None,
-                tokens: 0,
-                asks: Vec::new(),
-                trail: Vec::new(),
-                past: Past::default(),
-                archived: false,
-            },
-            session: None,
-            count: Some(0),
-            running: HashSet::new(),
-            unended: Unended::default(),
-            changed: true,
-        });
+        let shown = Agent {
+            id,
+            space: order.space,
+            setup: order.setup,
+            title,
+            labels: Vec::new(),
+            condition: Condition::Starting,
+            opened: now,
+            changed: now,
+            model: None,
+            tokens: 0,
+            asks: Vec::new(),
+            trail: Vec::new(),
+            past: Past::default(),
+            archived: false,
+            note: None,
+        };
+        self.kept.push(Kept::new(shown));
         let entered = self.enter(id, folder, vec![words.sent], now);
         if let Err(refusal) = entered {
             self.kept.pop();
@@ -1702,7 +1801,7 @@ mod tests {
         fn new() -> Self {
             let place = Place::new();
             let home = &place.0;
-            let dirs = [FOLDER, "audit"].map(|name| {
+            let dirs = [FOLDER, "audit", "state"].map(|name| {
                 fs::create_dir(home.join(name)).unwrap();
                 Dir::open(&home.join(name)).unwrap()
             });
@@ -1725,16 +1824,9 @@ mod tests {
                 trail: Vec::new(),
                 past: Past::default(),
                 archived: false,
+                note: None,
             };
-            agents.kept.push(Kept {
-                named: false,
-                shown,
-                session: None,
-                count: Some(0),
-                running: HashSet::new(),
-                unended: Unended::default(),
-                changed: false,
-            });
+            agents.kept.push(Kept::new(shown));
             let task = Task {
                 provider: Provider::Plain,
                 program: Path::new("/bin/cat"),

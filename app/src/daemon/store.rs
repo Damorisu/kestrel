@@ -170,6 +170,13 @@ impl Store {
         projects.flat_map(|one| &mut one.spaces).for_each(look);
     }
 
+    pub(super) fn whereabouts(&self, id: Id) -> Option<(&str, &Space)> {
+        self.projects().iter().find_map(|project| {
+            let space = project.spaces.iter().find(|space| space.id == id)?;
+            Some((&*project.name, space))
+        })
+    }
+
     pub(super) fn space(&self, id: Id) -> Option<(&Space, &[Space])> {
         self.projects().iter().find_map(|project| {
             let space = project.spaces.iter().find(|space| space.id == id)?;

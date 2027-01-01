@@ -7,10 +7,12 @@ mod fence;
 mod ghostty;
 mod git;
 mod guard;
+mod journal;
 mod log;
 mod profiles;
 mod role;
 mod secret;
+mod session;
 pub(crate) use secret::is_secret;
 mod store;
 mod terminals;
@@ -116,6 +118,7 @@ enum Event {
     Left(u64),
     Turned(Refusal, i32),
     Note(u64, Result<crate::note::tools::Outcome, &'static str>),
+    Journaled(Key, Option<journal::Entry>),
     Stop,
 }
 
@@ -225,6 +228,7 @@ fn serve(
     let folder = |name| private(home, name).map_err(|_| "cannot use ~/.kestrel privately");
     let (run, state, own) = (folder("run")?, folder("state")?, folder("state")?);
     let (agents, audit) = (folder(agents::FOLDER)?, folder(audit::FOLDER)?);
+    let journal = folder("state")?;
     let root = Dir::open(&home.join(ROOT)).map_err(|_| "cannot use ~/.kestrel privately")?;
     let _lock = succeed(home, &run)?;
     let log = Log::open(home).ok_or("cannot write its log")?;
@@ -239,7 +243,8 @@ fn serve(
     let store = Store::open(home, state);
     let is_known = |space| store.space(space).is_some();
     let git = Git::new(home);
-    let agents = Agents::open(home, (agents, audit), git.clone(), tell.clone(), is_known);
+    let folders = (agents, audit, journal);
+    let agents = Agents::open(home, folders, git.clone(), tell.clone(), is_known);
     let mut daemon = Daemon {
         store,
         profiles: Profiles::open(home, root),
@@ -269,7 +274,10 @@ fn serve(
 impl Daemon {
     fn serve(&mut self, events: &Receiver<Event>) {
         loop {
-            let busy = self.terminals.is_opening() || self.working > 0 || self.agents.is_live();
+            let busy = self.terminals.is_opening()
+                || self.working > 0
+                || self.agents.is_live()
+                || self.agents.is_noting();
             let alone = self.members.is_empty() && !busy;
             let rest = match alone {
                 true => REST,
@@ -289,6 +297,7 @@ impl Daemon {
             }
             self.agents.sweep(now());
             self.agents.tend_notes(now());
+            self.agents.journal(&self.store);
             for (from, key, reply) in std::mem::take(&mut self.agents.tools.finished) {
                 self.send(from, answer(Some(key), &Ok(reply)).into());
             }
@@ -366,6 +375,14 @@ impl Daemon {
             }
             Event::Note(ticket, result) => {
                 self.agents.completed(ticket, result, now());
+                self.publish();
+            }
+            Event::Journaled(agent, entry) => {
+                if entry.is_none() {
+                    self.log
+                        .note(format_args!("a session note was not written"));
+                }
+                self.agents.journaled(agent, entry);
                 self.publish();
             }
             Event::Stop => return true,
@@ -450,12 +467,18 @@ impl Daemon {
             self.send(*id, farewell.clone());
         }
         self.members.clear();
-        while !waiting.is_empty() || self.working > 0 || self.agents.is_live() {
+        loop {
+            self.agents.journal(&self.store);
+            let left = !waiting.is_empty() || self.working > 0;
+            if !(left || self.agents.is_live() || self.agents.is_noting()) {
+                break;
+            }
             match events.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok(Event::Left(id)) => waiting.retain(|each| *each != id),
                 Ok(Event::Worked(..)) => self.working -= 1,
                 Ok(Event::Agent(id, run, told)) => self.agents.hear(id, run, told, now()),
                 Ok(Event::Outside(whose, told)) => self.agents.overhear(whose, told, now()),
+                Ok(Event::Journaled(agent, entry)) => self.agents.journaled(agent, entry),
                 Ok(_) => {}
                 Err(_) => break,
             }
@@ -511,6 +534,7 @@ impl Daemon {
             || !self.agents.all().eq(&self.shown.agents)
             || self.agents.checkups() != self.shown.checkups
             || self.profiles.all() != self.shown.profiles
+            || self.agents.journal_vault() != self.shown.journal.as_ref()
     }
 
     fn publish(&mut self) {
@@ -530,6 +554,7 @@ impl Daemon {
                 agents: self.agents.all().cloned().collect(),
                 checkups: self.agents.checkups().to_vec(),
                 profiles: self.profiles.all().to_vec(),
+                journal: self.agents.journal_vault().cloned(),
             };
             for is_app in [true, false] {
                 let wants = |member: &Member| {
@@ -784,6 +809,10 @@ impl Daemon {
             }
             Call::Forget { name } => {
                 self.profiles.forget(&name)?;
+                Reply::Done
+            }
+            Call::Journal { vault } => {
+                self.agents.keep_journal(vault)?;
                 Reply::Done
             }
         }))

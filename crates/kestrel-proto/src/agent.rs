@@ -1,6 +1,6 @@
 use crate::excerpt::is_writing;
 use crate::label::{put_labels, read_labels};
-use crate::project::clean_name;
+use crate::project::{clean_name, is_path};
 use crate::setup::{PROVIDERS, Provider, Setup, read_model};
 use crate::{Read, Refusal, number, read_flag, read_id, read_number, read_text, read_word};
 use crate::{object, text, word};
@@ -97,6 +97,13 @@ pub struct Agent {
     pub trail: Vec<Moment>,
     pub past: Past,
     pub archived: bool,
+    pub note: Option<Noted>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Noted {
+    pub vault: String,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -348,6 +355,18 @@ impl Ask {
     }
 }
 
+impl Noted {
+    fn read(value: &Value) -> Read<Self> {
+        let (vault, path) = (read_text(value, "vault")?, read_text(value, "path")?);
+        let sound = is_path(vault) && is_path(&format!("/{path}"));
+        let note = || Self {
+            vault: vault.to_owned(),
+            path: path.to_owned(),
+        };
+        sound.then(note).ok_or(Refusal::Invalid)
+    }
+}
+
 impl Past {
     const fn members(self) -> [(&'static str, u64); 6] {
         [
@@ -462,6 +481,10 @@ impl Agent {
             members.insert("past".into(), object(past));
         }
         flag(&mut members, "archived", self.archived);
+        if let Some(note) = &self.note {
+            let note = object([("vault", text(&note.vault)), ("path", text(&note.path))]);
+            members.insert("note".into(), note);
+        }
         Value::Object(members)
     }
 
@@ -514,6 +537,7 @@ impl Agent {
             trail,
             past: Past::read(value.get("past"))?,
             archived: is_on(value, "archived")?,
+            note: value.get("note").map(Noted::read).transpose()?,
         })
     }
 }
