@@ -94,7 +94,7 @@ pub(super) fn answer(
 }
 
 impl Notes {
-    fn within(&self, filters: &[Filter]) -> Option<HashSet<String>> {
+    pub(super) fn within(&self, filters: &[Filter]) -> Option<HashSet<String>> {
         let paths = |entries: Vec<&Entry>| -> HashSet<String> {
             entries
                 .into_iter()

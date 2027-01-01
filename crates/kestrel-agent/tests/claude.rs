@@ -5,7 +5,9 @@ mod common;
 use common::*;
 use kestrel_agent::*;
 use kestrel_json::{Value, parse, to_string};
-use kestrel_proto::{Act, Deed, End, MAX_ASKED, MAX_ASKS, MAX_WRITING, Manner, Model, Provider};
+use kestrel_proto::{
+    Access, Act, Deed, End, MAX_ASKED, MAX_ASKS, MAX_WRITING, Manner, Model, Provider,
+};
 use std::path::Path;
 
 const TURNS: &str = include_str!("../../../tests/data/agents/claude-turns.jsonl");
@@ -232,7 +234,7 @@ fn the_arguments_never_let_it_run_unasked() {
     let opening = Opening {
         home: "/홈",
         tools: None,
-        adds: false,
+        access: Access::Reads,
         folder: "/일감",
         session: Some("a-1"),
         model: Some("opus"),
@@ -280,7 +282,7 @@ fn one_that_only_reads_has_no_other_tool() {
     let opening = Opening {
         home: "/홈",
         tools: None,
-        adds: false,
+        access: Access::Reads,
         folder: "/일감",
         session: None,
         model: None,
@@ -881,7 +883,7 @@ fn a_talk_that_is_not_the_one_asked_for_never_goes_on() {
     let opening = Opening {
         home: "/홈",
         tools: None,
-        adds: false,
+        access: Access::Reads,
         folder: "/일감",
         session: Some("a-1"),
         model: None,
@@ -1307,7 +1309,7 @@ fn claude_note_server_contract() {
         home: "/홈",
         folder: "/일감",
         tools: None,
-        adds: false,
+        access: Access::Reads,
         session: None,
         model: None,
         manner: Manner::Asks,
@@ -1326,7 +1328,7 @@ fn claude_note_server_contract() {
     );
     let init = r#"{"type":"system","subtype":"init","permissionMode":"default","session_id":"a-1","tools":["Read","mcp__kestrel__read_note"],"mcp_servers":[{"name":"kestrel","status":"connected"}]}"#;
     for (server, tool, adds, manner, ok) in NOTE_CASES {
-        opening.adds = adds;
+        opening.access = if adds { Access::Adds } else { Access::Reads };
         opening.manner = manner;
         let mut c = Claude::new(1, Some(&opening));
         hear(&mut c, READY);

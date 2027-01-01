@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use kestrel_agent::*;
 use kestrel_json::{Value, parse, to_string};
-use kestrel_proto::{Act, Deed, End, MAX_ASKED, MAX_ASKS, Manner, Model, Provider};
+use kestrel_proto::{Access, Act, Deed, End, MAX_ASKED, MAX_ASKS, Manner, Model, Provider};
 
 const TURN: &str = include_str!("../../../tests/data/agents/agy-turn.jsonl");
 const ID: &str = "0b1c2d3e-0000-4000-8000-000000000002";
@@ -47,7 +47,7 @@ fn opening<'a>(session: Option<&'a str>, model: Option<&'a str>) -> Opening<'a> 
     Opening {
         home: "/홈",
         tools: None,
-        adds: false,
+        access: Access::Reads,
         folder: "/일감",
         session,
         model,
@@ -1293,7 +1293,7 @@ fn agy_note_server_contract() {
     assert!(matches!(retry.first(), Some(Heard::Act(Act::Trouble(_)))));
     assert!(sent(&retry)[0].contains(r#""mcpServers":[]"#));
     for (server, name, adds, manner, ok) in NOTE_CASES {
-        o.adds = adds;
+        o.access = if adds { Access::Adds } else { Access::Reads };
         o.manner = manner;
         let mut acp = Acp::new(7, Some(&o));
         assert!(sent(&hear(&mut acp, GREETED)).join("").contains(

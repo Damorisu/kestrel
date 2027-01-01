@@ -6,7 +6,7 @@ use common::*;
 use kestrel_agent::*;
 use kestrel_base::speed::is_within;
 use kestrel_json::{Value, parse, to_string};
-use kestrel_proto::{Act, Deed, End, MAX_ASKED, Manner, Model, Provider};
+use kestrel_proto::{Access, Act, Deed, End, MAX_ASKED, Manner, Model, Provider};
 use std::time::{Duration, Instant};
 
 const TURN: &str = include_str!("../../../tests/data/agents/codex-turn.jsonl");
@@ -63,7 +63,7 @@ fn asking<'a>(session: Option<&'a str>, manner: Manner, fence: &'a Fence) -> Ope
     Opening {
         home: "/홈",
         tools: None,
-        adds: false,
+        access: Access::Reads,
         folder: "/합성",
         session,
         model: Some("m-1"),
@@ -2005,7 +2005,7 @@ fn codex_note_server_contract() {
         );
     }
     for (server, name, adds, manner, ok) in NOTE_CASES {
-        o.adds = adds;
+        o.access = if adds { Access::Adds } else { Access::Reads };
         o.manner = manner;
         let mut c = Codex::new(7, Some(&o));
         let rules = if manner == Manner::Reads {

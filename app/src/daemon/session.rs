@@ -15,7 +15,7 @@ const RESERVED: [&str; 9] = ["true", "false", "null", "yes", "no", "on", "off", 
 
 pub(super) type Field = (&'static str, String);
 
-fn scalar(text: &str) -> String {
+pub(super) fn scalar(text: &str) -> String {
     let safe = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '/');
     let bare = text.starts_with(char::is_alphabetic)
         && !text.ends_with(' ')
@@ -41,7 +41,7 @@ fn clock(at: u64) -> Option<(String, String)> {
     Some((time.date.to_string(), minute))
 }
 
-fn stamp(at: u64) -> Option<String> {
+pub(super) fn stamp(at: u64) -> Option<String> {
     let time = local(at)?;
     let (day, minute) = clock(at)?;
     Some(format!("{day}T{minute}:{:02}", time.second))
@@ -58,14 +58,19 @@ fn tracked(branch: &str) -> (Option<String>, Option<String>) {
     (issue, pull)
 }
 
-pub(super) fn fields(agent: &Agent, project: &str, space: &Space) -> Vec<Field> {
+fn known<const N: usize>(all: [(&'static str, Option<String>); N]) -> Vec<Field> {
+    let known = all.into_iter();
+    known
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect()
+}
+
+pub(super) fn origin(agent: &Agent, project: &str, space: &Space) -> Vec<Field> {
     let branch = space.branch.as_deref();
     let (issue, pull) = branch.map(tracked).unwrap_or_default();
     let model = agent.model.as_ref().or(agent.setup.model.as_ref());
-    let all = [
-        ("type", Some("session".to_owned())),
+    known([
         (OWNER, Some(scalar(&agent.id.to_string()))),
-        ("title", Some(scalar(&agent.title))),
         ("provider", Some(agent.setup.provider.name().to_owned())),
         ("model", model.map(|model| scalar(model))),
         ("project", Some(scalar(project))),
@@ -73,14 +78,22 @@ pub(super) fn fields(agent: &Agent, project: &str, space: &Space) -> Vec<Field> 
         ("branch", branch.map(scalar)),
         ("issue", issue),
         ("pr", pull),
+    ])
+}
+
+pub(super) fn fields(agent: &Agent, project: &str, space: &Space) -> Vec<Field> {
+    let mut all = known([
+        ("type", Some("session".to_owned())),
+        ("title", Some(scalar(&agent.title))),
+    ]);
+    all.extend(origin(agent, project, space));
+    all.extend(known([
         ("status", Some(agent.condition.name().to_owned())),
         ("tokens", Some(agent.tokens.to_string())),
         ("started", stamp(agent.opened)),
         ("updated", stamp(agent.changed)),
-    ];
-    all.into_iter()
-        .filter_map(|(name, value)| Some((name, value?)))
-        .collect()
+    ]));
+    all
 }
 
 fn meaning(text: &str, links: bool) -> BTreeSet<usize> {
@@ -490,8 +503,8 @@ mod tests {
         let (_, second) = clock(START + 12_000).unwrap();
         let (began, ended) = (stamp(START).unwrap(), stamp(START + 61_000).unwrap());
         let expected = format!(
-            "---\ntype: session\nagent: \"01KD7Y3V2M8Q4R6S0T1V2W3X4Y\"\n\
-             title: \"표: \\\"고치기\\\"\"\nprovider: claude\nmodel: synthetic-1\nproject: 매\n\
+            "---\ntype: session\ntitle: \"표: \\\"고치기\\\"\"\n\
+             agent: \"01KD7Y3V2M8Q4R6S0T1V2W3X4Y\"\nprovider: claude\nmodel: synthetic-1\nproject: 매\n\
              space: 기본\nbranch: feat/12-표\nissue: 12\nstatus: resting\ntokens: 12345\n\
              started: {began}\nupdated: {ended}\n---\n\n\
              ## {day} {first} 회의/첫 모임의 표를 고쳐 줘\n\n\

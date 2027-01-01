@@ -6,8 +6,8 @@ use kestrel_json::{
     rpc::{Id, Pending},
 };
 use kestrel_proto::{
-    Call, Incoming, MAX_REPLY, Mode, News, Overview, Refusal, Reply, Role, Timeline, read_incoming,
-    request,
+    Access, Call, Incoming, MAX_REPLY, Mode, News, Overview, Refusal, Reply, Role, Timeline,
+    read_incoming, request,
 };
 use kestrel_sys::{
     peer::{Peer, identity},
@@ -42,7 +42,7 @@ pub(crate) struct Wire {
     pending: Pending<Call>,
     heard: VecDeque<News>,
     pub(crate) role: Role,
-    pub(crate) adds: bool,
+    pub(crate) access: Access,
 }
 
 impl Wire {
@@ -63,11 +63,11 @@ impl Wire {
             pending: Pending::default(),
             heard: VecDeque::new(),
             role: Role::Tool,
-            adds: false,
+            access: Access::Reads,
         };
         match wire.ask(Call::Hello { mode })? {
             Reply::Welcome(role) => wire.role = role,
-            Reply::Tools(adds) => wire.adds = adds,
+            Reply::Tools(access) => wire.access = access,
             _ => return Err(Trouble::Broken),
         }
         Ok(wire)

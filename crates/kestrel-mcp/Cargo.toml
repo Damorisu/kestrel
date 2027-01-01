@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 kestrel-json = { path = "../kestrel-json" }
+kestrel-proto = { path = "../kestrel-proto" }
 
 [dev-dependencies]
 kestrel-base = { path = "../kestrel-base" }

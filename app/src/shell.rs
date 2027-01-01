@@ -8,6 +8,7 @@ mod crew;
 mod daily;
 mod find;
 mod flow;
+mod gather;
 mod journal;
 mod near;
 mod notes;
@@ -25,11 +26,11 @@ use crate::args::View;
 use crate::note::Notes;
 use crate::talk::Talk;
 use commands::{
-    ADD_PLAIN, ARCHIVE_SPACE, CAP, CHOOSE, CITE, DROP_PROJECT, ERASE, FIND_TAG, FORGET_PROFILE,
-    GO_BODY, GO_TOOLBAR, HALT, JOURNAL, KEEP_PROFILE, MAKE_SPACE, MANNER, NEAR_NOTES, NEW_AGENT,
-    OPEN_PALETTE, OPEN_TERMINAL, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SESSION_NOTE,
-    SHELVE, SHOW_ASK, SHOW_FLOW, SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TOGGLE_CONTEXT,
-    TOGGLE_SIDEBAR, UNSHELVE,
+    ADD_PLAIN, ARCHIVE_SPACE, CAP, CHOOSE, CITE, CONFIRM, DROP_PROJECT, ERASE, FIND_TAG,
+    FORGET_PROFILE, GO_BODY, GO_TOOLBAR, HALT, JOURNAL, KEEP_PROFILE, MAKE_SPACE, MANNER,
+    NEAR_NOTES, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES,
+    SEND, SESSION_NOTE, SHELVE, SHOW_ASK, SHOW_FLOW, SHOW_ORGANIZED, SHOW_TASKS, SHOW_TERMINAL,
+    SWITCH_NOTE, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
 };
 use context::{Context, Goal};
 use find::Finder;
@@ -57,6 +58,7 @@ const START_TAB: Id = Id(2);
 const SEARCH_TAB: Id = Id(3);
 const AGENT_TAB: Id = Id(4);
 const TASKS_TAB: Id = Id(5);
+const ORGANIZED_TAB: Id = Id(6);
 const START_TITLE: &str = "시작";
 const DEMO_QUERY: &str = "조합";
 const MAX_FOUND: usize = 200;
@@ -228,7 +230,7 @@ impl Shell {
             page: Rect::ZERO,
             home: None,
             vault: None,
-            projects: Projects::default(),
+            projects: Projects::new(demo),
             talks: Vec::new(),
             card: None,
             by_hand: false,
@@ -277,6 +279,7 @@ impl Shell {
             View::Palette => self.show_palette(true, measure),
             View::Agent => self.present_agent(measure),
             View::Tasks => self.run(SHOW_TASKS, measure),
+            View::Organized => self.run(SHOW_ORGANIZED, measure),
             View::Search => {
                 self.run(SEARCH_NOTES, measure)?;
                 let text = DEMO_QUERY.to_owned();
@@ -547,6 +550,8 @@ impl Shell {
             FIND_TAG => self.show_tags(measure)?,
             SEARCH_NOTES if self.notes.is_some() => self.open_finder(SEARCH_TAB, measure)?,
             SHOW_TASKS if self.notes.is_some() => self.open_finder(TASKS_TAB, measure)?,
+            SHOW_ORGANIZED if self.notes.is_some() => self.open_finder(ORGANIZED_TAB, measure)?,
+            CONFIRM => self.ask_confirm(measure)?,
             _ => self.note_command(command, measure)?,
         }
         Ok(())

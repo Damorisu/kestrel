@@ -1,6 +1,6 @@
 use super::store::append;
 use kestrel_json::{Number, Object, Value, to_string};
-use kestrel_proto::{Act, Agent, Ask, Judge, Manner, Moment};
+use kestrel_proto::{Act, Agent, Ask, Judge, Manner, Moment, Organized};
 use kestrel_sys::fs::Dir;
 
 pub(super) const FOLDER: &str = "audit";
@@ -83,6 +83,20 @@ pub(super) fn record(dir: &Dir, agent: &Agent, decision: &Decision, at: u64) -> 
     line.insert("agent".into(), text(&agent.id.to_string()));
     line.insert("space".into(), text(&agent.space.to_string()));
     line.insert("provider".into(), text(agent.setup.provider.name()));
+    let line = to_string(&Value::Object(line)).ok()?;
+    append(dir, FILES, format!("{line}\n").as_bytes())
+}
+
+pub(super) fn confirmed(dir: &Dir, entry: &Organized, digest: &str, at: u64) -> Option<()> {
+    let mut line = begin("confirmed", at);
+    for (key, value) in [
+        ("organized", entry.id.to_string()),
+        ("agent", entry.agent.to_string()),
+        ("vault", entry.vault.clone()),
+        ("digest", digest.to_owned()),
+    ] {
+        line.insert(key.into(), Value::String(value));
+    }
     let line = to_string(&Value::Object(line)).ok()?;
     append(dir, FILES, format!("{line}\n").as_bytes())
 }

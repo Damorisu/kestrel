@@ -40,6 +40,7 @@ impl Tied {
 
     pub(super) fn asks(&self) -> Vec<Call> {
         let steps = self.asked.try_iter().filter_map(|step| match step {
+            Step::Ask(Call::Organized { .. }) => None,
             Step::Ask(call) => Some(call),
             _ => None,
         });

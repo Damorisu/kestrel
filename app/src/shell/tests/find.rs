@@ -289,6 +289,10 @@ fn the_demo_searches_its_own_notes() {
     shell.present(View::Search, &Fixed).unwrap();
     assert!(shell.event(Event::Focus(true), &Fixed).unwrap());
     show(&shell, 960.0, 600.0);
-    assert!(shown(&shell, Area::Found).starts_with("노트 4개|노트|조합 글자 표시"));
+    let found = shown(&shell, Area::Found);
+    assert!(
+        found.starts_with("노트 5개|노트|조합 글자 표시|"),
+        "{found}"
+    );
     assert!(shell.editor().is_some());
 }

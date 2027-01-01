@@ -47,6 +47,8 @@ pub(super) const CITE: u16 = 43;
 pub(super) const JOURNAL: u16 = 44;
 pub(super) const SESSION_NOTE: u16 = 45;
 pub(super) const NEAR_NOTES: u16 = 46;
+pub(super) const SHOW_ORGANIZED: u16 = 47;
+pub(super) const CONFIRM: u16 = 48;
 
 const OWN_IDS: u16 = 1000;
 
@@ -89,7 +91,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 57] = [
+const BINDINGS: [Binding; 59] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -101,6 +103,7 @@ const BINDINGS: [Binding; 57] = [
     key(SWITCH_NOTE, FILE, "빠른 전환", "p"),
     keyless(FIND_TAG, FILE, "태그로 찾기"),
     key(SAVE_NOTE, FILE, "저장", "s"),
+    keyless(CONFIRM, FILE, "정리 노트 확정…"),
     keyless(RENAME, FILE, "이름 바꾸기…"),
     keyless(RELOCATE, FILE, "폴더로 옮기기…"),
     keyless(DISCARD, FILE, "휴지통으로 옮기기"),
@@ -121,6 +124,7 @@ const BINDINGS: [Binding; 57] = [
     key(TOGGLE_CONTEXT, VIEW, "맥락 전환", "2"),
     key(SHOW_FLOW, VIEW, "흐름 보기", "3"),
     key(SHOW_TASKS, VIEW, "할 일 모아 보기", "5"),
+    key(SHOW_ORGANIZED, VIEW, "정리 노트 모아 보기", "6"),
     keyless(NEAR_NOTES, VIEW, "관련 노트 찾기"),
     keyless(GO_BODY, VIEW, "본문으로 이동"),
     keyless(GO_TOOLBAR, VIEW, "도구 막대로 이동"),
@@ -179,6 +183,7 @@ pub(super) struct Usable {
     pub(super) ask: bool,
     pub(super) noted: bool,
     pub(super) near: bool,
+    pub(super) confirm: bool,
 }
 
 pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
@@ -189,9 +194,9 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             REDO => usable.redo,
             SHOW_FLOW => usable.flow,
             Binding::OPEN_FOLDER => usable.folder,
-            NEW_NOTE | TODAY | SWITCH_NOTE | FIND_TAG | SEARCH_NOTES | SHOW_TASKS | RESTORE => {
-                usable.vault
-            }
+            NEW_NOTE | TODAY | SWITCH_NOTE | FIND_TAG | SEARCH_NOTES | SHOW_TASKS
+            | SHOW_ORGANIZED | RESTORE => usable.vault,
+            CONFIRM => usable.confirm,
             RENAME => usable.name,
             RELOCATE | DISCARD => usable.entry,
             Binding::OPEN_PROJECT | Binding::CLONE_INTO | ADD_PLAIN => usable.link,

@@ -4,7 +4,7 @@ use super::profiles::Draft;
 use super::{Palette, Shell, regions::Area, spaces, terminals};
 use crate::note::{Notes, is_entry, shorten};
 use kestrel_base::id::Id as Key;
-use kestrel_proto::{Manner, Setup, Source, clean_name, clean_repository};
+use kestrel_proto::{Call, Manner, Setup, Source, clean_name, clean_repository};
 use kestrel_ui::{Edit, EditState, Field, Id, Measure, Result, Role, Row};
 use kestrel_vault::{Entry, Error, Kind, Moved, clean_title, join, split};
 use std::time::Duration;
@@ -39,6 +39,7 @@ pub(super) enum Purpose {
     Cite,
     Part(Id, Vec<String>),
     Journal(Vec<Option<String>>),
+    Confirm(Call),
 }
 
 pub(super) enum Place {
@@ -63,6 +64,7 @@ pub(super) enum Place {
     Cited(Id),
     Part(Id, String),
     Journal(Option<String>),
+    Confirm(Call),
 }
 
 pub(super) fn row(id: Id, title: impl Into<String>, enabled: bool) -> Row {
@@ -145,6 +147,7 @@ impl Palette {
                 let vault = vaults.find(|(_, id)| Id(*id) == chosen);
                 vault.map(|(vault, _)| Place::Journal(vault))
             }
+            Purpose::Confirm(call) => (chosen == NEW).then_some(Place::Confirm(call)),
         }
     }
 }
@@ -223,6 +226,7 @@ impl Shell {
             | Purpose::Cite
             | Purpose::Part(..)
             | Purpose::Journal(_)
+            | Purpose::Confirm(_)
             | Purpose::Forget(_) => {}
             Purpose::Choice(_) => {
                 let unusable = palette.all.iter().filter(|row| !row.enabled);
@@ -378,6 +382,10 @@ impl Shell {
             Place::Part(note, place) => return self.cite(note, &place, measure),
             Place::Journal(vault) => {
                 self.keep_journal(vault);
+                return Ok(());
+            }
+            Place::Confirm(call) => {
+                self.confirm(call);
                 return Ok(());
             }
         };

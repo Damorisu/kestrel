@@ -1,12 +1,14 @@
 pub(super) mod tools;
 use super::Event;
 use super::agent::{Runner, Task, Told, check, forget, instruct, locate, sign_in, stand_by};
-use super::audit::{Decision, record};
+use super::audit::{Decision, confirmed, record};
 use super::excerpt::Words;
 use super::fence::{Scratch, fence};
 use super::git::Git;
 use super::guard::{barred, guard, located};
 use super::journal::{Entry, Job, Journal};
+use super::now;
+use super::organized::{Origin, Registry, keep};
 use super::secret::judge;
 use super::session;
 use super::store::{Store, append, load, save};
@@ -19,15 +21,15 @@ use kestrel_base::id::Id;
 use kestrel_guard::{mask_command, mask_next, mask_text};
 use kestrel_json::{Limits, Number, Value, parse_with, to_string};
 use kestrel_proto::{
-    Act, Agent, Ask, Checkup, Condition, Deed, End, Excerpt, Judge, MAX_AGENTS, MAX_ASKED,
-    MAX_ASKS, MAX_MOMENTS, Manner, Moment, Noted, Past, Provider, Refusal, Setup, Timeline,
-    join_title,
+    Access, Act, Agent, Ask, Checkup, Condition, Deed, End, Excerpt, Judge, MAX_AGENTS, MAX_ASKED,
+    MAX_ASKS, MAX_MOMENTS, Moment, Noted, Past, Provider, Refusal, Setup, Timeline, join_title,
 };
 use kestrel_sys::{
     fs::Dir,
     memory::{self, Pressure},
     process::{ExitStatus, Signal},
 };
+use kestrel_vault::stem;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom};
@@ -140,6 +142,7 @@ pub(super) struct Agents {
     entering: Option<(Provider, u64)>,
     lapsed: Option<Provider>,
     journal: Journal,
+    organized: Registry,
 }
 
 pub(super) struct Fresh {
@@ -475,7 +478,7 @@ impl Live {
 impl Agents {
     pub(super) fn open(
         home: &Path,
-        (dir, audit, state): (Dir, Dir, Dir),
+        (dir, audit, [state, organized]): (Dir, Dir, [Dir; 2]),
         git: Git,
         tell: SyncSender<Event>,
         is_known: impl Fn(Id) -> bool,
@@ -498,6 +501,7 @@ impl Agents {
             queue: VecDeque::new(),
             runs: 0,
             journal: Journal::open(state, tell.clone()),
+            organized: Registry::open(organized),
             tell,
             fresh: Vec::new(),
             checkups: Vec::new(),
@@ -690,6 +694,42 @@ impl Agents {
             }
         }
         Ok(())
+    }
+
+    fn origin(&self, agent: &Agent, store: &Store, form: &str) -> Result<Origin, Refusal> {
+        let (project, space) = store.whereabouts(agent.space).ok_or(Refusal::Missing)?;
+        let vault = agent.setup.notes.as_ref().map(|notes| notes.vault.clone());
+        let vault = vault.ok_or(Refusal::Denied)?;
+        let session = agent.note.as_ref().filter(|note| note.vault == vault);
+        let sources: Vec<String> = session
+            .map(|note| stem(&note.path).to_owned())
+            .into_iter()
+            .collect();
+        Ok(Origin {
+            agent: agent.id,
+            fields: session::origin(agent, project, space),
+            previous: self.organized.previous(&vault, form, &sources),
+            vault,
+            sources,
+            at: now(),
+        })
+    }
+
+    pub(super) const fn organized(&self) -> &Registry {
+        &self.organized
+    }
+
+    pub(super) fn confirm(
+        &mut self,
+        id: Id,
+        path: &str,
+        digest: &str,
+        now: u64,
+    ) -> Result<(), Refusal> {
+        let entry = self.organized.get(id).ok_or(Refusal::Missing)?;
+        confirmed(&self.audit, entry, digest, now).ok_or(Refusal::Unsaved)?;
+        keep(entry, path, digest, now)?;
+        self.organized.kept(id, digest)
     }
 
     pub(super) fn journal_vault(&self) -> Option<&String> {
@@ -903,7 +943,7 @@ impl Agents {
         }
         let opening = Opening {
             tools: program_path.as_deref(),
-            adds: setup.notes.as_ref().is_some_and(|n| n.adds),
+            access: setup.access().unwrap_or(Access::Reads),
             home: self.home.to_str().ok_or(Refusal::Unusable)?,
             folder,
             session: session.as_deref(),
@@ -1801,12 +1841,13 @@ mod tests {
         fn new() -> Self {
             let place = Place::new();
             let home = &place.0;
-            let dirs = [FOLDER, "audit", "state"].map(|name| {
+            let open = |name: &str| Dir::open(&home.join(name)).unwrap();
+            for name in [FOLDER, "audit", "state"] {
                 fs::create_dir(home.join(name)).unwrap();
-                Dir::open(&home.join(name)).unwrap()
-            });
+            }
+            let dirs = (open(FOLDER), open("audit"), [open("state"), open("state")]);
             let (tell, events) = sync_channel(64);
-            let mut agents = Agents::open(home, dirs.into(), Git::new(home), tell, |_| true);
+            let mut agents = Agents::open(home, dirs, Git::new(home), tell, |_| true);
             let id = Id::new().unwrap();
             agents.dir.create_dir(Path::new(&id.to_string())).unwrap();
             let shown = Agent {
@@ -1917,7 +1958,7 @@ mod tests {
             let arguments = kestrel_json::parse(b"{}").unwrap();
             let reply = desk
                 .agents
-                .tool(client, &store, name.into(), arguments, false)
+                .tool(client, &store, name.into(), arguments, Access::Reads)
                 .unwrap()
                 .unwrap_or_else(|| {
                     let Event::Note(ticket, result) =
@@ -1971,7 +2012,7 @@ mod tests {
                 };
                 let args = kestrel_json::parse(br#"{"path":"a.md","text":"after"}"#).unwrap();
                 agents
-                    .tool(client, &store, "append_to_note".into(), args, true)
+                    .tool(client, &store, "append_to_note".into(), args, Access::Adds)
                     .unwrap()
             };
             if case == "budget" {

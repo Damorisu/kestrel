@@ -1,0 +1,171 @@
+use super::journal::begin;
+use super::session::{Field, grown, scalar, stamp};
+use super::store::{load, save};
+use crate::note::form::{Form, clean_title};
+use crate::note::tools::Outcome;
+use kestrel_base::{hex, id::Id, sha256};
+use kestrel_guard::mask_text;
+use kestrel_json::Value;
+use kestrel_md::parse;
+use kestrel_proto::{Organized, Refusal, decode_organized, encode_organized};
+use kestrel_sys::fs::Dir;
+use kestrel_vault::{Vault, body, title_from};
+use std::path::Path;
+
+const FILE: &str = "organized.json";
+const ALL: &str = "organized";
+const FOLDER: &str = "정리";
+const MAX_ALL: usize = 5_000;
+const FAILED: &str = "저장하지 못했습니다";
+
+pub(super) struct Origin {
+    pub(super) agent: Id,
+    pub(super) vault: String,
+    pub(super) fields: Vec<Field>,
+    pub(super) sources: Vec<String>,
+    pub(super) previous: Option<String>,
+    pub(super) at: u64,
+}
+
+pub(super) struct Registry {
+    state: Dir,
+    all: Option<Vec<Organized>>,
+    pub(super) serial: u64,
+}
+
+fn note(id: Id, origin: &Origin, form: Form, title: &str, text: &str) -> String {
+    let mut lines = vec![
+        "---".to_owned(),
+        "type: organized".to_owned(),
+        format!("{ALL}: {}", scalar(&id.to_string())),
+        format!("form: {}", form.name()),
+        format!("title: {}", scalar(title)),
+        "status: draft".to_owned(),
+    ];
+    let link = |path: &String| scalar(&format!("[[{path}]]"));
+    if !origin.sources.is_empty() {
+        lines.push("sources:".to_owned());
+        let sources = origin.sources.iter().map(link);
+        lines.extend(sources.map(|source| format!("  - {source}")));
+    }
+    let previous = origin.previous.iter().map(link);
+    lines.extend(previous.map(|previous| format!("previous: {previous}")));
+    let fields = origin.fields.iter();
+    lines.extend(fields.map(|(name, value)| format!("{name}: {value}")));
+    lines.extend(stamp(origin.at).map(|at| format!("created: {at}")));
+    let gap = if text.starts_with('\n') { "" } else { "\n" };
+    format!("{}\n---\n{gap}{}\n", lines.join("\n"), text.trim_end())
+}
+
+pub(super) fn write(
+    origin: &Origin,
+    (form, title, text): (&str, &str, &str),
+) -> Result<Outcome, &'static str> {
+    let form = Form::named(form).ok_or("form을 스키마의 이름 가운데 하나로 주세요")?;
+    let (title, text) = (mask_text(title), mask_text(text));
+    let title = clean_title(&title).ok_or("title에 쓸 수 없는 글자가 있습니다")?;
+    if let Err(why) = form.check(&text) {
+        return Ok(Outcome::Refused(why));
+    }
+    let id = Id::new().map_err(|_| FAILED)?;
+    let note = note(id, origin, form, title, &text);
+    let vault = Vault::open(Path::new(&origin.vault)).map_err(|_| FAILED)?;
+    let path = begin(&vault, FOLDER, &title_from(title, "")).map_err(|_| FAILED)?;
+    if vault.save(&path, "", &note).is_err() {
+        let _ = vault.discard(&path);
+        return Err(FAILED);
+    }
+    Ok(Outcome::Saved(Box::new(Organized {
+        id,
+        vault: origin.vault.clone(),
+        path,
+        form: form.name().to_owned(),
+        agent: origin.agent,
+        sources: origin.sources.clone(),
+        created: origin.at,
+        kept: None,
+    })))
+}
+
+fn is_it(note: &str, id: Id) -> bool {
+    let known = parse(note).map(|document| document.properties(note));
+    let known = known.unwrap_or_default();
+    let mine = known.iter().find(|property| property.name == ALL);
+    mine.is_some_and(|property| property.value.to_string() == id.to_string())
+}
+
+pub(super) fn keep(entry: &Organized, path: &str, digest: &str, at: u64) -> Result<(), Refusal> {
+    let vault = Vault::open(Path::new(&entry.vault)).map_err(|_| Refusal::Unusable)?;
+    let old = vault.read(path).map_err(|_| Refusal::Missing)?;
+    if !is_it(&old, entry.id) || hex::encode(&sha256::digest(body(&old).as_bytes())) != digest {
+        return Err(Refusal::Invalid);
+    }
+    let mut fields = vec![("status", "kept".to_owned())];
+    fields.extend(stamp(at).map(|at| ("confirmed", at)));
+    let new = grown(&old, &fields, &[]).ok_or(Refusal::Invalid)?;
+    let saved = vault.save(path, &old, &new);
+    saved.map_err(|_| Refusal::Unsaved)
+}
+
+impl Registry {
+    pub(super) fn open(state: Dir) -> Self {
+        let all = load(&state, FILE).and_then(|saved| match saved {
+            None => Some(Vec::new()),
+            Some(saved) => decode_organized(saved.get(ALL)?),
+        });
+        Self {
+            state,
+            all,
+            serial: 0,
+        }
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Vec<Organized>)) -> Result<(), Refusal> {
+        let mut next = self.all.clone().ok_or(Refusal::Unsaved)?;
+        change(&mut next);
+        let told: Value = encode_organized(&next);
+        save(&self.state, FILE, [(ALL, told)]).ok_or(Refusal::Unsaved)?;
+        self.all = Some(next);
+        self.serial += 1;
+        Ok(())
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.all.is_some()
+    }
+
+    pub(super) fn of(&self, vault: &str) -> Vec<Organized> {
+        let all = self.all.iter().flatten();
+        all.filter(|one| one.vault == vault).cloned().collect()
+    }
+
+    pub(super) fn get(&self, id: Id) -> Option<&Organized> {
+        self.all.iter().flatten().find(|one| one.id == id)
+    }
+
+    pub(super) fn previous(&self, vault: &str, form: &str, sources: &[String]) -> Option<String> {
+        let all = self.all.iter().flatten().rev();
+        let same =
+            |one: &&Organized| one.vault == vault && one.form == form && one.sources == sources;
+        let last = all.filter(|_| !sources.is_empty()).find(same)?;
+        Some(kestrel_vault::stem(&last.path).to_owned())
+    }
+
+    pub(super) fn add(&mut self, entry: Organized) -> Result<(), Refusal> {
+        self.change(|all| {
+            if all.len() >= MAX_ALL {
+                let old = all.iter().position(|one| one.kept.is_none());
+                all.remove(old.unwrap_or_default());
+            }
+            all.push(entry);
+        })
+    }
+
+    pub(super) fn kept(&mut self, id: Id, digest: &str) -> Result<(), Refusal> {
+        self.change(|all| {
+            if let Some(one) = all.iter_mut().find(|one| one.id == id) {
+                one.kept = Some(digest.to_owned());
+            }
+        })
+    }
+}

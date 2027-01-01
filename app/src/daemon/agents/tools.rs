@@ -1,6 +1,11 @@
-use super::{Act, Agents, Ask, Deed, Event, Id, Judge, Manner, Value, mask_text};
+use super::{Act, Agents, Ask, Deed, Event, Id, Judge, Value, mask_text};
 use crate::{
-    daemon::{audit, now, role, store::Store},
+    daemon::{
+        audit, now,
+        organized::{Origin, write},
+        role,
+        store::Store,
+    },
     note::{
         Notes,
         tools::{INDEXING, MISSING, Outcome, append},
@@ -8,7 +13,7 @@ use crate::{
 };
 use kestrel_json::rpc;
 use kestrel_mcp::{Action, check};
-use kestrel_proto::{Refusal, Reply};
+use kestrel_proto::{Access, Refusal, Reply};
 use kestrel_vault::Vault;
 use std::{
     collections::BTreeMap,
@@ -26,6 +31,7 @@ pub(in crate::daemon) struct Client {
 }
 
 struct Job {
+    origin: Option<Origin>,
     ticket: u64,
     folder: String,
     name: String,
@@ -64,6 +70,12 @@ fn work(root: &str, jobs: Receiver<Job>, tell: SyncSender<Event>) {
             if Instant::now() >= job.until {
                 return Err(INDEXING);
             }
+            if let Some(origin) = &job.origin
+                && let Action::Save { form, title, body } =
+                    check(&job.name, &job.args, Access::Saves)?
+            {
+                return write(origin, (form, title, body));
+            }
             if notes.is_none() {
                 notes = Notes::folder(Path::new(root)).ok();
             }
@@ -75,7 +87,7 @@ fn work(root: &str, jobs: Receiver<Job>, tell: SyncSender<Event>) {
                 notes.watch(Instant::now(), true).map_err(|_| MISSING)?;
                 thread::sleep(Duration::from_millis(8));
             }
-            let action = check(&job.name, &job.args, true)?;
+            let action = check(&job.name, &job.args, Access::Adds)?;
             notes.tool(&job.folder, action, job.until)
         };
         if tell.send(Event::Note(job.ticket, run())).is_err() {
@@ -94,7 +106,7 @@ fn reply(result: Result<String, &str>) -> Reply {
 }
 
 impl Agents {
-    pub(in crate::daemon) fn owner(&self, pid: i32) -> Option<((Id, u64), bool)> {
+    pub(in crate::daemon) fn owner(&self, pid: i32) -> Option<((Id, u64), Access)> {
         let running = self
             .live
             .iter()
@@ -105,10 +117,7 @@ impl Agents {
         if live.stopping.is_some() || live.runner.is_closed() || !agent.condition.is_busy() {
             return None;
         }
-        Some((
-            owner,
-            agent.setup.notes.as_ref()?.adds && agent.setup.manner != Manner::Reads,
-        ))
+        Some((owner, agent.setup.access()?))
     }
 
     pub(in crate::daemon) fn refused(&mut self, pid: i32) {
@@ -124,7 +133,7 @@ impl Agents {
         store: &Store,
         name: String,
         args: Value,
-        adds: bool,
+        access: Access,
     ) -> Result<Option<Reply>, Refusal> {
         let failed = |why| Ok(Some(reply(Err(why))));
         let id = client.owner.0;
@@ -138,7 +147,7 @@ impl Agents {
         if let Err(why) = crate::note::tools::admit(&mut live.calls, waiting) {
             return failed(why);
         }
-        let action = match check(&name, &args, adds) {
+        let action = match check(&name, &args, access) {
             Ok(action) => action,
             Err(why) => {
                 let _ = self
@@ -152,11 +161,19 @@ impl Agents {
         let ticket = u64::MAX - self.tools.serial;
         let agent = self.agent(id)?;
         let scope = agent.setup.notes.clone().ok_or(Refusal::Denied)?;
+        let mut origin = None;
         let (deed, what) = match action {
             Action::Read(path, ..) => (Deed::Read, path),
             Action::Append(path, _) => (Deed::Write, path),
             Action::List(folder) => (Deed::Search, folder.unwrap_or(&scope.folder)),
             Action::Search(query, _) => (Deed::Search, query),
+            Action::Save { form, title, .. } => {
+                if !self.organized.is_open() {
+                    return failed("정리 노트의 기록을 열 수 없어 저장하지 않습니다");
+                }
+                origin = Some(self.origin(agent, store, form)?);
+                (Deed::Write, title)
+            }
             Action::Agents => {
                 let (_, spaces) = store.space(agent.space).ok_or(Refusal::Missing)?;
                 let same = self
@@ -213,6 +230,7 @@ impl Agents {
         let until = Instant::now() + Duration::from_secs(15);
         let what = what.to_owned();
         let job = Job {
+            origin,
             ticket,
             folder: scope.folder,
             name,
@@ -275,6 +293,20 @@ impl Agents {
                 return;
             }
             Ok(Outcome::Text(text)) => Ok(text),
+            Ok(Outcome::Refused(why)) => {
+                self.finish_tool(ticket, Err(&why));
+                return;
+            }
+            Ok(Outcome::Saved(entry)) => {
+                let told = format!(
+                    "{} 초안으로 저장했습니다. 사용자가 보고 확정합니다",
+                    entry.path
+                );
+                let added = self.organized.add(*entry);
+                added
+                    .map(|()| told)
+                    .map_err(|_| "정리 노트의 기록을 남기지 못했습니다")
+            }
             Err(why) => {
                 if why == MISSING {
                     let _ = self

@@ -50,10 +50,9 @@ fn moved(vault: &Vault, agent: &str) -> Read<Option<String>> {
     Ok(found.map(|entry| entry.path.clone()))
 }
 
-fn begin(vault: &Vault, title: &str) -> Read<String> {
-    let title = title_from(title, "");
-    match vault.create_in(FOLDER, &title) {
-        Err(Error::Taken) => vault.create(FOLDER, &title),
+pub(super) fn begin(vault: &Vault, folder: &str, title: &str) -> Read<String> {
+    match vault.create_in(folder, title) {
+        Err(Error::Taken) => vault.create(folder, title),
         made => made,
     }
 }
@@ -63,7 +62,7 @@ fn write(job: &Job) -> Read<Option<String>> {
     let agent = job.agent.to_string();
     let mut path = match &job.path {
         Some(path) => path.clone(),
-        None => begin(&vault, &job.title)?,
+        None => begin(&vault, FOLDER, &title_from(&job.title, ""))?,
     };
     for _ in 0..TRIES {
         let old = match vault.read(&path) {

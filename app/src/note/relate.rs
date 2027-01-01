@@ -12,7 +12,7 @@ pub(crate) struct Room<'a> {
 }
 
 impl Notes {
-    fn known(&self, path: &str, name: &str) -> Option<String> {
+    pub(super) fn known(&self, path: &str, name: &str) -> Option<String> {
         let mut known = self.index.meta(path)?.properties.iter();
         match &known.find(|property| property.name == name)?.value {
             Value::List(_) | Value::Empty => None,
