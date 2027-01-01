@@ -1,3 +1,4 @@
+use super::scripts;
 use crate::state::{ROOT, private};
 use kestrel_base::id::Id;
 use kestrel_proto::{
@@ -108,6 +109,14 @@ pub(super) enum Found {
     },
     Project(String),
     Sessions(Id, Vec<Session>),
+    Scripts(Id, scripts::Found, Then),
+}
+
+pub(super) enum Then {
+    List,
+    Trust(String),
+    Launch(String, String),
+    Again(Id),
 }
 
 #[derive(Clone)]

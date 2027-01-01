@@ -188,6 +188,15 @@ impl Projects {
         self.terminals.iter().find(open).map(|one| one.id)
     }
 
+    pub(super) fn serving(&self, space: Key, name: &str) -> Option<Key> {
+        let mut all = self.terminals.iter().filter(|one| one.space == space);
+        let same = |one: &&Terminal| {
+            let live = matches!(one.stage(), Stage::Opening | Stage::Running);
+            live && one.service.as_ref().is_some_and(|one| one.name == name)
+        };
+        all.find(same).map(|one| one.id)
+    }
+
     pub(super) fn agents(&self) -> &[Agent] {
         &self.agents
     }
@@ -633,9 +642,29 @@ impl Shell {
             (Call::Clone { .. }, Ok(Reply::Added(key))) => {
                 self.arrive_at(key, "저장소를 복제했습니다")?
             }
-            (Call::Make { .. }, Ok(Reply::Added(key))) => {
+            (Call::Make { source, .. }, Ok(Reply::Added(key))) => {
+                self.made_space(key, &source);
                 self.arrive_at(key, "작업 공간을 열었습니다")?
             }
+            (Call::Scripts { space }, Ok(Reply::Scripts(scripts))) => {
+                return self.hear_scripts(space, Ok(scripts));
+            }
+            (Call::Scripts { space }, Err(refusal)) => {
+                return self.hear_scripts(space, Err(refusal));
+            }
+            (Call::Trust { space, digest }, Ok(_)) => {
+                self.trusted(space, &digest);
+                return Ok(());
+            }
+            (Call::Launch { name, .. }, Ok(_)) => {
+                format!("Ghostty 뒤쪽에서 실행합니다: {}", shorten(&name))
+            }
+            (Call::Launch { .. }, Err(Refusal::Taken(_))) => "이미 돌고 있습니다".to_owned(),
+            (Call::Launch { .. } | Call::Trust { .. }, Err(Refusal::Uninstalled)) => {
+                self.warn("kestrel.json에 적힌 프로그램을 찾을 수 없습니다");
+                return Ok(());
+            }
+            (Call::End { .. }, Ok(_)) => "서버를 끄는 중입니다".to_owned(),
             (Call::Archive { id, archived }, Ok(_)) => {
                 if archived {
                     "작업 공간을 보관했습니다. 폴더와 브랜치는 그대로입니다".to_owned()

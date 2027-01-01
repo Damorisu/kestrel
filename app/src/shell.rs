@@ -24,6 +24,7 @@ mod recipes;
 mod regions;
 mod reopen;
 mod schedules;
+mod scripts;
 mod spaces;
 mod terminals;
 #[cfg(test)]
@@ -36,9 +37,9 @@ use commands::{
     ADD_PLAIN, ADOPT, ADVISE, ARCHIVE_SPACE, CAP, CHOOSE, CITE, COMMITTEE, CONFIRM, DROP_PROJECT,
     ERASE, FIND_TAG, FORGET_PROFILE, GO_BODY, GO_TOOLBAR, HALT, HAND_OVER, HELPERS, JOURNAL, JUDGE,
     KEEP_PROFILE, MAKE_SPACE, MANNER, NEAR_NOTES, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL, ORGANIZE,
-    REOPEN, RESTORE_SPACE, RUN_COMMAND, SEARCH_NOTES, SEND, SESSION_NOTE, SHELVE, SHOW_ASK,
-    SHOW_FLOW, SHOW_ORGANIZED, SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TAKE_ANSWER, TOGGLE_CONTEXT,
-    TOGGLE_SIDEBAR, UNSHELVE,
+    REOPEN, RESTORE_SPACE, RUN_COMMAND, SCRIPTS, SEARCH_NOTES, SEND, SESSION_NOTE, SHELVE,
+    SHOW_ASK, SHOW_FLOW, SHOW_ORGANIZED, SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TAKE_ANSWER,
+    TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
 };
 use context::{Context, Goal};
 use find::Finder;
@@ -173,6 +174,7 @@ pub(crate) struct Shell {
     projects: Projects,
     talks: Vec<Talk>,
     card: Option<asks::Card>,
+    bench: scripts::Bench,
     by_hand: bool,
     armed: Option<Press>,
     aimed: Option<Id>,
@@ -241,6 +243,7 @@ impl Shell {
             projects: Projects::new(demo),
             talks: Vec::new(),
             card: None,
+            bench: scripts::Bench::default(),
             by_hand: false,
             armed: None,
             aimed: None,
@@ -537,6 +540,7 @@ impl Shell {
             TAKE_ANSWER => self.take_counsel(measure)?,
             REOPEN => self.ask_reopen(measure)?,
             JUDGE => self.ask_items(measure)?,
+            SCRIPTS => self.ask_scripts(measure)?,
             ADOPT => self.ask_sessions(measure)?,
             CAP => self.ask_cap(measure)?,
             commands::SCHEDULE => self.start_schedule(false, measure)?,

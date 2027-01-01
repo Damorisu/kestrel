@@ -6,6 +6,7 @@ mod material;
 mod organized;
 mod project;
 mod schedule;
+mod script;
 mod session;
 pub use schedule::*;
 mod setup;
@@ -29,6 +30,9 @@ pub use organized::{Organized, decode_organized, encode_organized};
 pub use project::{
     MAX_FAMILY, MAX_PROJECTS, MAX_SPACES, Project, Space, clean_name, decode_projects,
     encode_projects, is_branch, is_path,
+};
+pub use script::{
+    MAX_SERVERS, Part, Restart, Script, Scripts, Service, Watch, is_health, is_variable, is_words,
 };
 pub use session::{MAX_SESSIONS, Session, is_session};
 pub use setup::{
@@ -227,6 +231,28 @@ pub enum Call {
     Dismiss {
         ids: Vec<Id>,
     },
+    Scripts {
+        space: Id,
+    },
+    Trust {
+        space: Id,
+        digest: String,
+    },
+    Launch {
+        space: Id,
+        name: String,
+        digest: String,
+    },
+    Again {
+        id: Id,
+    },
+    Pulse {
+        id: Id,
+        healthy: bool,
+    },
+    End {
+        id: Id,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,12 +293,14 @@ pub enum Reply {
         folder: String,
         command: Option<String>,
         program: Vec<String>,
+        watch: Option<Watch>,
     },
     Timeline(Timeline),
     Organized(Vec<Organized>),
     Answer(String),
     Sessions(Vec<Session>),
     Ledger(Ledger),
+    Scripts(Option<Scripts>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,6 +338,7 @@ pub enum Refusal {
     Spent,
     Working,
     Away,
+    Untrusted,
     Unknown,
     Invalid,
 }
@@ -324,7 +353,7 @@ const ROLES: [(Role, &str); 3] = [
     (Role::Client, "client"),
     (Role::Tool, "tool"),
 ];
-const PLAIN_REFUSALS: [Refusal; 27] = [
+const PLAIN_REFUSALS: [Refusal; 28] = [
     Refusal::Denied,
     Refusal::Missing,
     Refusal::Unusable,
@@ -350,6 +379,7 @@ const PLAIN_REFUSALS: [Refusal; 27] = [
     Refusal::Spent,
     Refusal::Working,
     Refusal::Away,
+    Refusal::Untrusted,
     Refusal::Unknown,
     Refusal::Invalid,
 ];
@@ -470,6 +500,12 @@ impl Call {
             Self::Ledger { .. } => "ledger.list",
             Self::Judge(_) => "ledger.judge",
             Self::Dismiss { .. } => "ledger.dismiss",
+            Self::Scripts { .. } => "script.list",
+            Self::Trust { .. } => "script.trust",
+            Self::Launch { .. } => "script.run",
+            Self::Again { .. } => "terminal.again",
+            Self::Pulse { .. } => "terminal.pulse",
+            Self::End { .. } => "terminal.end",
         }
     }
 
@@ -498,7 +534,10 @@ impl Call {
             | Self::Confirm { .. }
             | Self::Ledger { .. }
             | Self::Judge(_)
-            | Self::Dismiss { .. } => role == Role::App,
+            | Self::Dismiss { .. }
+            | Self::Scripts { .. }
+            | Self::Trust { .. }
+            | Self::Launch { .. } => role == Role::App,
             Self::Run { setup, .. } if setup.is_plain() || !setup.grant().is_empty() => {
                 role == Role::App
             }
@@ -663,6 +702,24 @@ impl Call {
                 let ids = ids.iter().map(|id| text(id.to_string())).collect();
                 object([("ids", Value::Array(ids))])
             }
+            Self::Scripts { space } => object([("space", text(space.to_string()))]),
+            Self::Trust { space, digest } => {
+                object([("space", text(space.to_string())), ("digest", text(digest))])
+            }
+            Self::Launch {
+                space,
+                name,
+                digest,
+            } => object([
+                ("space", text(space.to_string())),
+                ("name", text(name)),
+                ("digest", text(digest)),
+            ]),
+            Self::Again { id } | Self::End { id } => object([("id", text(id.to_string()))]),
+            Self::Pulse { id, healthy } => object([
+                ("id", text(id.to_string())),
+                ("healthy", Value::Bool(*healthy)),
+            ]),
         })
     }
 
@@ -844,6 +901,28 @@ impl Call {
             "ledger.dismiss" => Self::Dismiss {
                 ids: ledger::read_ids(params)?,
             },
+            "script.list" => Self::Scripts {
+                space: read_id(params, "space")?,
+            },
+            "script.trust" => Self::Trust {
+                space: read_id(params, "space")?,
+                digest: organized::read_digest(params, "digest")?,
+            },
+            "script.run" => Self::Launch {
+                space: read_id(params, "space")?,
+                name: agent::read_name(params, "name")?,
+                digest: organized::read_digest(params, "digest")?,
+            },
+            "terminal.again" => Self::Again {
+                id: read_id(params, "id")?,
+            },
+            "terminal.pulse" => Self::Pulse {
+                id: read_id(params, "id")?,
+                healthy: read_flag(params, "healthy")?.ok_or(Refusal::Invalid)?,
+            },
+            "terminal.end" => Self::End {
+                id: read_id(params, "id")?,
+            },
             _ => return Err(Refusal::Unknown),
         })
     }
@@ -925,6 +1004,7 @@ impl Reply {
                 folder,
                 command,
                 program,
+                watch,
             } => {
                 let mut begun = with_command("path", folder.clone(), command.as_ref());
                 if let Value::Object(members) = &mut begun
@@ -932,6 +1012,9 @@ impl Reply {
                 {
                     let program = program.iter().map(text).collect();
                     members.insert("program".into(), Value::Array(program));
+                    if let Some(watch) = watch {
+                        members.insert("watch".into(), watch.encode());
+                    }
                 }
                 begun
             }
@@ -940,6 +1023,7 @@ impl Reply {
             Self::Answer(said) => object([("text", text(said))]),
             Self::Sessions(all) => session::encode_reply(all),
             Self::Ledger(ledger) => ledger.encode(),
+            Self::Scripts(scripts) => Scripts::encode(scripts.as_ref()),
         }
     }
 
@@ -967,17 +1051,20 @@ impl Reply {
             | Call::Recipe { .. }
             | Call::Reopen { .. }
             | Call::Adopt { .. }
+            | Call::Launch { .. }
             | Call::Run { .. } => Self::Added(read_id(value, "id")?),
             Call::Follow { .. } => Self::Timeline(Timeline::decode(value)?),
             Call::Organized { .. } => Self::Organized(organized::decode_reply(value)?),
             Call::Answer { .. } => Self::Answer(read_text(value, "text")?.to_owned()),
             Call::Sessions { .. } => Self::Sessions(session::decode_reply(value)?),
+            Call::Scripts { .. } => Self::Scripts(Scripts::decode(value)?),
             Call::Ledger { .. } => Self::Ledger(Ledger::decode(value).ok_or(Refusal::Invalid)?),
             Call::Branches { .. } => Self::Branches(source::read_branches(value)?),
             Call::Begin { .. } => Self::Begun {
                 folder: project::read_path(value)?,
                 command: terminal::read_command(value)?,
                 program: terminal::read_program(value)?,
+                watch: value.get("watch").map(Watch::decode).transpose()?,
             },
             Call::ScheduleSet { .. }
             | Call::ScheduleDelete { .. }
@@ -998,6 +1085,10 @@ impl Reply {
             | Call::Confirm { .. }
             | Call::Judge(_)
             | Call::Dismiss { .. }
+            | Call::Trust { .. }
+            | Call::Again { .. }
+            | Call::Pulse { .. }
+            | Call::End { .. }
             | Call::Helpers { .. }
             | Call::Halt { .. }
             | Call::Shelve { .. }
@@ -1039,6 +1130,7 @@ impl Refusal {
             Self::Spent => 24,
             Self::Working => 25,
             Self::Away => 26,
+            Self::Untrusted => 27,
             Self::Unknown => rpc::METHOD_NOT_FOUND,
             Self::Invalid => rpc::INVALID_PARAMS,
         }
@@ -1097,6 +1189,7 @@ impl fmt::Display for Refusal {
             Self::Spent => "the agent has reached its token cap",
             Self::Working => "the agent is working",
             Self::Away => "the agent is open in Ghostty",
+            Self::Untrusted => "the scripts of this workspace are not trusted",
             Self::Unknown => "unknown request",
             Self::Invalid => "invalid request",
         })

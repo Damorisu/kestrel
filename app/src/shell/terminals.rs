@@ -1,5 +1,6 @@
 use super::flow::{Kind, Log, Part, Record, TERMINAL};
 use super::places::{FIRST, NEW, Purpose, row as choice};
+use super::scripts::{service_name, service_state};
 use super::{FLOW_TAB, FlowView, Palette};
 use super::{Shell, agents};
 use crate::note::shorten;
@@ -15,6 +16,9 @@ const HINT: &str = "실행할 명령 (예: cargo test)";
 const OPENING: &str = "Ghostty에서 터미널을 여는 중…";
 
 fn state(terminal: &Terminal) -> (&'static str, Role) {
+    if let Some(state) = service_state(terminal) {
+        return state;
+    }
     match (terminal.stage(), terminal.ended.map(|ending| ending.code)) {
         (Stage::Opening, _) => ("여는 중", Role::Muted),
         (Stage::Running, _) => ("실행 중", Role::Focus),
@@ -52,6 +56,9 @@ pub(super) fn clock(milliseconds: u64) -> String {
 }
 
 fn title(terminal: &Terminal) -> String {
+    if let Some(name) = service_name(terminal) {
+        return name;
+    }
     let kind = match terminal.agent {
         Some(_) => "이어 열기",
         None => "터미널",
@@ -81,6 +88,7 @@ fn records(terminal: &Terminal, (space, id): (Id, Id)) -> impl Iterator<Item = (
     let (kind, text) = match &terminal.command {
         Some(command) => (Kind::Run, shorten(command)),
         None if terminal.agent.is_some() => (Kind::Run, "에이전트 세션".to_owned()),
+        None if terminal.service.is_some() => (Kind::Run, title(terminal)),
         None => (Kind::Open, "셸".to_owned()),
     };
     let tone = match terminal.stage() {

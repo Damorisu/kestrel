@@ -1,7 +1,7 @@
 use super::*;
 use crate::daemon::ERRANDS;
 use crate::daemon::ghostty::{Job, Spot};
-use crate::daemon::terminals::Terminals;
+use crate::daemon::terminals::{Task, Terminals};
 use crate::terminal::work;
 use kestrel_proto::{Ending, MAX_TERMINALS, Space, Stage, Terminal};
 use kestrel_sys::fs::Dir;
@@ -256,9 +256,7 @@ fn another_process_cannot_stand_in_for_the_helper() {
     let dir = || Dir::open(&place.0).unwrap();
     let mut list = Terminals::open(dir());
     let (space, own) = (space(), std::process::id().cast_signed());
-    let (id, _) = list
-        .plan(&space, &[], (Some("make".into()), None), 0)
-        .unwrap();
+    let (id, _) = list.plan(&space, &[], make(), 0).unwrap();
     list.begin(id, own, 1).unwrap();
     let other = std::os::unix::process::parent_id().cast_signed();
     assert_eq!(list.finish(id, other, 0, 2), Err(Refusal::Missing));
@@ -276,6 +274,13 @@ fn another_process_cannot_stand_in_for_the_helper() {
     }
 }
 
+fn make() -> Task {
+    Task {
+        command: Some("make".to_owned()),
+        ..Task::default()
+    }
+}
+
 fn space() -> Space {
     Space {
         id: Id::new().unwrap(),
@@ -288,7 +293,7 @@ fn space() -> Space {
 }
 
 fn plan(terminals: &mut Terminals, space: &Space, now: u64) -> Result<Id, Refusal> {
-    let planned = terminals.plan(space, std::slice::from_ref(space), (None, None), now);
+    let planned = terminals.plan(space, std::slice::from_ref(space), Task::default(), now);
     planned.map(|(id, _)| id)
 }
 
@@ -405,9 +410,7 @@ fn a_lost_helper_leaves_an_unknown_result() {
     let mut list = Terminals::open(dir());
     let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
     let space = space();
-    let (id, _) = list
-        .plan(&space, &[], (Some("make".into()), None), 0)
-        .unwrap();
+    let (id, _) = list.plan(&space, &[], make(), 0).unwrap();
     list.begin(id, child.id().cast_signed(), 1).unwrap();
     child.kill().unwrap();
     child.wait().unwrap();

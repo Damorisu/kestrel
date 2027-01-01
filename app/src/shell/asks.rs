@@ -1,9 +1,10 @@
 use super::Shell;
 use super::paint::{Painter, line};
 use super::regions::{ASK_LINE as LINE, Area, GAP, Panes, Regions};
+use super::scripts::listing;
 use crate::page::{Item, Page, draw};
 use kestrel_base::id::Id as Key;
-use kestrel_proto::{Ask, Call, Deed};
+use kestrel_proto::{Ask, Call, Deed, Scripts};
 use kestrel_ui::{
     Button, Command, Event, Face, Font, Label, Measure, Point, Rect, Result, Role, Scroll, Size,
     exposed,
@@ -30,8 +31,9 @@ struct Sheet {
 }
 
 pub(super) struct Card {
-    pub(super) agent: Key,
+    agent: Key,
     pub(super) ask: Ask,
+    scripts: Option<Scripts>,
     sheet: RefCell<Sheet>,
     pub(super) allow: Button,
     pub(super) refuse: Button,
@@ -53,17 +55,34 @@ impl Card {
         self.ask.deed == Deed::Write && self.ask.what == "노트에 덧붙이기"
     }
 
-    fn new(agent: Key, ask: Ask) -> Result<Self> {
+    fn of_scripts(scripts: &Scripts) -> Result<Self> {
+        let ask = Ask {
+            id: u64::MAX,
+            at: 0,
+            deed: Deed::Run,
+            what: listing(scripts),
+            detail: String::new(),
+            cut: false,
+        };
+        Self::new(scripts.space, ask, Some(scripts.clone()))
+    }
+
+    fn new(agent: Key, ask: Ask, scripts: Option<Scripts>) -> Result<Self> {
         let font = Font::new(Face::System, FONT_PT)?;
         let button = |area: Area, text: &str| -> Result<Button> {
             Ok(Button::new(area.id(), Label::new(text, font)?, true))
         };
+        let (allow, refuse) = match scripts {
+            Some(_) => ("신뢰", "닫기"),
+            None => ("허용", "거부"),
+        };
         Ok(Self {
             agent,
             ask,
+            scripts,
             sheet: RefCell::default(),
-            allow: button(Area::Allow, "허용")?,
-            refuse: button(Area::Refuse, "거부")?,
+            allow: button(Area::Allow, allow)?,
+            refuse: button(Area::Refuse, refuse)?,
         })
     }
 
@@ -152,8 +171,14 @@ impl Shell {
         let next = self.projects.asks();
         let next = next.first().map(|(agent, ask)| (agent.id, (*ask).clone()));
         let shown = self.card.as_ref().map(|card| (card.agent, card.ask.id));
-        if next.as_ref().map(|(agent, ask)| (*agent, ask.id)) != shown {
-            let card = next.map(|(agent, ask)| Card::new(agent, ask));
+        let trusting = self.bench.trusting.as_ref().filter(|_| next.is_none());
+        let wanted = next.as_ref().map(|(agent, ask)| (*agent, ask.id));
+        let wanted = wanted.or(trusting.map(|one| (one.space, u64::MAX)));
+        if wanted != shown {
+            let card = match next {
+                Some((agent, ask)) => Some(Card::new(agent, ask, None)),
+                None => trusting.map(Card::of_scripts),
+            };
             self.card = card.transpose()?;
             if matches!(self.focus, Area::Allow | Area::Refuse) {
                 self.focus = Area::AskText;
@@ -172,8 +197,37 @@ impl Shell {
         if let Some(barrier) = card.barrier().filter(|_| allowed) {
             return self.warn(barrier);
         }
+        if let Some(Scripts { space, digest, .. }) = &card.scripts {
+            if allowed {
+                let (space, digest) = (*space, digest.clone());
+                self.projects.ask(Call::Trust { space, digest });
+            }
+            (self.bench.trusting, self.card) = (None, None);
+            return;
+        }
         let (id, ask) = (card.agent, card.ask.id);
         self.projects.ask(Call::Settle { id, ask, allowed });
+    }
+
+    pub(super) fn ask_head(&self, card: &Card) -> [String; 3] {
+        if let Some(scripts) = &card.scripts {
+            let place = self.projects.place(scripts.space);
+            let what = "kestrel.json이 실행할 것".to_owned();
+            return ["스크립트 신뢰".to_owned(), place, what];
+        }
+        let agent = self.projects.agent_by(card.agent);
+        let who = agent.map(|agent| self.projects.known_as(agent));
+        let place = agent.map(|agent| self.projects.place(agent.space));
+        let title = if card.is_append() {
+            &card.ask.what
+        } else {
+            doing(card.ask.deed)
+        };
+        [
+            format!("허용 요청 {}", self.projects.asks().len()),
+            who.unwrap_or_default(),
+            format!("{title} · {}", place.unwrap_or_default()),
+        ]
     }
 
     pub(super) fn read_ask(&self, panes: &Panes, measure: &dyn Measure) -> Result<()> {
@@ -204,23 +258,12 @@ impl Shell {
             Font::new(Face::Emphasis, FONT_PT)?,
             Font::new(Face::System, FONT_PT - 1.0)?,
         );
-        let count = self.projects.asks().len();
-        let heading = format!("허용 요청 {count}");
+        let [heading, who, what] = self.ask_head(card);
         let mut y = area.y() + GAP;
         p.text(line(inner, y, LINE)?, &heading, strong, Role::Text, false)?;
         y += LINE;
-        let agent = self.projects.agent_by(card.agent);
-        let who = agent.map(|agent| self.projects.known_as(agent));
-        let who = who.unwrap_or_default();
         p.text(line(inner, y, LINE)?, &who, plain, Role::Muted, false)?;
         y += LINE;
-        let place = agent.map(|agent| self.projects.place(agent.space));
-        let title = if card.is_append() {
-            &card.ask.what
-        } else {
-            doing(card.ask.deed)
-        };
-        let what = format!("{title} · {}", place.unwrap_or_default());
         p.text(line(inner, y, LINE)?, &what, plain, Role::Text, false)?;
         let place = regions.get(Area::AskText);
         card.fit(place)?;

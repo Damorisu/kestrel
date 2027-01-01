@@ -8,7 +8,9 @@ use super::schedules::Prompt;
 use super::{Palette, Shell, helpers, regions::Area, spaces, terminals};
 use crate::note::{Notes, is_entry, shorten};
 use kestrel_base::id::Id as Key;
-use kestrel_proto::{Bond, Call, Manner, Session, Setup, Source, clean_name, clean_repository};
+use kestrel_proto::{
+    Bond, Call, Manner, Scripts, Session, Setup, Source, clean_name, clean_repository,
+};
 use kestrel_ui::{Edit, EditState, Field, Id, Measure, Result, Role, Row};
 use kestrel_vault::{Entry, Error, Kind, Moved, clean_title, join, split};
 use std::time::Duration;
@@ -41,6 +43,7 @@ pub(super) enum Purpose {
     Question(Question),
     Reopen(Key),
     Items(Vec<Docket>),
+    Scripts(Key, Option<Box<Scripts>>),
     Judge(Box<Docket>),
     Adopt(Key, Vec<Session>),
     Scope(Option<Key>, Vec<Option<kestrel_proto::Notes>>),
@@ -76,6 +79,7 @@ pub(super) enum Place {
     Question(Question, String),
     Reopen(Key),
     Item(usize),
+    Script(Box<Scripts>, Id),
     Judged(Box<Docket>, Id, String),
     Adopt(Key, String),
     Scoped(Option<Key>, Option<kestrel_proto::Notes>),
@@ -184,6 +188,7 @@ impl Palette {
                 let item = all.find(|(_, id)| Id(*id) == chosen);
                 item.map(|(one, _)| Place::Item(one.start()))
             }
+            Purpose::Scripts(_, scripts) => scripts.map(|one| Place::Script(one, chosen)),
             Purpose::Judge(docket) => Some(Place::Judged(docket, chosen, written)),
             Purpose::Adopt(space, sessions) => {
                 let mut sessions = sessions.into_iter().zip(FIRST..);
@@ -289,7 +294,7 @@ impl Shell {
             | Purpose::Items(_)
             | Purpose::Forms(_)
             | Purpose::Forget(_) => {}
-            Purpose::Choice(_) | Purpose::Adopt(..) => {
+            Purpose::Choice(_) | Purpose::Adopt(..) | Purpose::Scripts(..) => {
                 let unusable = palette.all.iter().filter(|row| !row.enabled);
                 rows.extend(unusable.cloned());
             }
@@ -455,6 +460,7 @@ impl Shell {
             Place::Consult(of, bond, setup) => {
                 return self.ask_question(of, bond, vec![setup], measure);
             }
+            Place::Script(scripts, chosen) => return self.run_script(*scripts, chosen),
             Place::Item(start) => return self.ask_judge(start, measure),
             Place::Judged(docket, chosen, written) => {
                 return self.judge(&docket, chosen, &written);

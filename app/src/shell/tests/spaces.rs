@@ -144,6 +144,9 @@ fn a_workspace_is_archived_and_restored_but_never_the_first() {
     assert!(tied.can(ARCHIVE_SPACE));
     command(&mut tied.shell, ARCHIVE_SPACE);
     let archive = Call::Archive { id, archived: true };
+    let scripts = Call::Scripts { space: id };
+    assert_eq!(tied.asks(), from_ref(&scripts));
+    tied.happen([answer(&scripts, Ok(Reply::Scripts(None)))]);
     assert_eq!(tied.asks(), from_ref(&archive));
     let mut hidden = hawk.clone();
     hidden.spaces[1].archived = true;

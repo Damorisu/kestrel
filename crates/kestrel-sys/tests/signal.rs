@@ -46,11 +46,7 @@ fn install_and_wait_timeout() {
         SignalPipe::install(&[Kill]),
         Err(Error::Invalid(_))
     ));
-    assert!(matches!(
-        SignalPipe::install(&[Quit]),
-        Err(Error::Invalid(_))
-    ));
-    let pipe = SignalPipe::install(&[Chld, Usr1, Usr2, Hup, Int, Term]).unwrap();
+    let pipe = SignalPipe::install(&[Chld, Usr1, Usr2, Hup, Int, Quit, Term]).unwrap();
     assert!(matches!(
         SignalPipe::install(&[Chld]),
         Err(Error::Invalid(_))

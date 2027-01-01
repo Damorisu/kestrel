@@ -89,7 +89,7 @@ pub(super) fn folders(home: &Path) -> Vec<PathBuf> {
     folders
 }
 
-fn is_program(path: &Path) -> bool {
+pub(super) fn is_program(path: &Path) -> bool {
     let known = path.metadata().ok();
     known.is_some_and(|known| known.is_file() && known.permissions().mode() & 0o111 != 0)
 }
