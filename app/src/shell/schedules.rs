@@ -15,7 +15,7 @@ use kestrel_guard::mask_text;
 use kestrel_proto::{
     Cadence, Call, MAX_INTERVAL, MAX_LIFETIME, MAX_RUNS, Manner, Refusal, Schedule,
     ScheduleState::{Active, Ended, Paused},
-    Target, clean_instruction, clean_name,
+    Setup, Target, clean_instruction, clean_name,
 };
 use kestrel_ui::{Edit, EditState, Field, Id, Measure, Result, Role, Row};
 
@@ -104,6 +104,23 @@ fn expiry(s: &str) -> Option<u64> {
     (DateTime::local(t, 0).ok()?.date == date && ms > at && ms <= at + MAX_LIFETIME).then_some(ms)
 }
 
+impl Plan {
+    fn new(target: Target, text: String) -> Self {
+        Self {
+            target,
+            text,
+            cadence: None,
+            max_runs: None,
+            expires_at: None,
+            step: Step::When,
+        }
+    }
+
+    fn organizes(&self) -> bool {
+        matches!(&self.target, Target::Space { setup, .. } if setup.organizing.is_some())
+    }
+}
+
 impl Prompt {
     pub(super) fn search(&self, s: &str, rows: &mut Vec<Row>) {
         let Self::Create(plan) = self else { return };
@@ -164,17 +181,18 @@ impl Shell {
             setup.cap.get_or_insert(5_000_000);
             Target::Space { space, setup }
         };
-        self.plan(
-            Box::new(Plan {
-                target,
-                text,
-                cadence: None,
-                max_runs: None,
-                expires_at: None,
-                step: Step::When,
-            }),
-            m,
-        )
+        self.plan(Box::new(Plan::new(target, text)), m)
+    }
+
+    pub(super) fn schedule_setup(
+        &mut self,
+        space: Key,
+        setup: Setup,
+        text: String,
+        m: &dyn Measure,
+    ) -> Result<()> {
+        let target = Target::Space { space, setup };
+        self.plan(Box::new(Plan::new(target, text)), m)
     }
 
     fn plan(&mut self, p: Box<Plan>, m: &dyn Measure) -> Result<()> {
@@ -285,7 +303,11 @@ impl Shell {
                 match p.step {
                     Step::When => {
                         p.cadence = when(s, heartbeat).map(|v| v.0);
-                        p.step = Step::Text;
+                        p.step = if p.organizes() {
+                            Step::Count
+                        } else {
+                            Step::Text
+                        };
                         return self.plan(p, m);
                     }
                     Step::Text => {

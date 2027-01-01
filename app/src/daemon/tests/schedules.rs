@@ -5,7 +5,8 @@ use super::{
     *,
 };
 use kestrel_proto::{
-    Act, Cadence, Condition, Judge, MAX_SCHEDULES, Provider, Schedule,
+    Act, Cadence, Condition, Judge, MAX_SCHEDULES, Manner, Material, Notes, Organizing, Provider,
+    Schedule,
     ScheduleState::{Active, Ended, Paused},
     Setup, Target,
 };
@@ -384,4 +385,70 @@ fn a_scheduled_request_expires_without_a_window_answer() {
         }
     )));
     d.stop();
+}
+
+#[test]
+fn recent_notes_are_organized_on_time() {
+    let desk = Desk::new();
+    let vault = desk.place.folder("볼트");
+    let daemon = desk.place.start();
+    let nine = morning();
+    daemon.advance(nine - MIN);
+    let mut w = desk.place.join(Mode::Window);
+    let space = desk.space(&mut w);
+    let from = |from: Material| Setup {
+        notes: Some(Notes {
+            vault: vault.clone(),
+            folder: String::new(),
+            adds: false,
+        }),
+        manner: Manner::Reads,
+        organizing: Some(Organizing {
+            from,
+            forms: Vec::new(),
+        }),
+        ..setup()
+    };
+    let mut call = add_call(space);
+    if let Call::ScheduleAdd {
+        target, text, name, ..
+    } = &mut call
+    {
+        let setup = from(Material::Folder("모임".into()));
+        *target = Target::Space { space, setup };
+        *text = "모임 정리하기, 말해".into();
+        *name = Some("모임 정리".into());
+    }
+    added(&mut w, call);
+    daemon.advance(nine);
+    let settled = |w: &mut Wire, runs: u32, agents: usize| {
+        let start = Instant::now();
+        loop {
+            let o = seen(w);
+            if o.schedules[0].runs == runs && o.agents.len() == agents {
+                return o;
+            }
+            assert!(start.elapsed() < super::agents::LONGEST, "{o:?}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let o = settled(&mut w, 1, 0);
+    assert_eq!(o.schedules[0].last_agent, None);
+    let folder = Path::new(&vault).join("모임");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("하나.md"), "첫째 글\n").unwrap();
+    thread::sleep(Duration::from_millis(300));
+    daemon.advance(nine + MIN);
+    let o = settled(&mut w, 2, 1);
+    assert_eq!(
+        (o.schedules[0].failures, &o.schedules[0].last_error),
+        (0, &None)
+    );
+    assert_eq!(o.schedules[0].last_agent, Some(o.agents[0].id));
+    assert!(o.agents[0].setup.organizing.is_some());
+    rests(&mut w, o.agents[0].id, Condition::Resting);
+    let heard = desk.read("heard");
+    assert!(heard.contains("첫째 글") && heard.contains("너는 노트를 정리하는 담당이다."));
+    drop(w);
+    daemon.stop();
 }

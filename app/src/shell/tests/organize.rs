@@ -7,7 +7,8 @@ use super::*;
 use crate::link::Happening;
 use crate::shell::commands::{ORGANIZE, SEARCH_NOTES};
 use kestrel_proto::{
-    Agent, Call, Manner, Material, Notes, Organizing, Overview, Provider, Refusal, Reply, Setup,
+    Agent, Cadence, Call, Manner, Material, Notes, Organizing, Overview, Provider, Refusal, Reply,
+    Setup, Target,
 };
 
 #[test]
@@ -34,13 +35,18 @@ fn what_to_organize_and_its_forms_are_chosen_and_started_by_hand() {
     command(&mut tied.shell, ORGANIZE);
     write(&mut tied, "검색 결과", false);
     let rows = tied.sees(Area::Results);
-    assert!(rows.starts_with("형태는 에이전트에게 맡김|검색 결과 1개 정리 시작|요약|결정 기록"));
+    let later = "정한 때마다 새 초안|일정으로 만들기…";
+    assert!(rows.starts_with(&format!(
+        "형태는 에이전트에게 맡김|검색 결과 1개 정리 시작|{later}|요약|결정 기록"
+    )));
     for form in ["흐름도", "요약", "결정 기록", "요약"] {
         write(&mut tied, form, false);
     }
     let rows = tied.sees(Area::Results);
     assert!(
-        rows.starts_with("흐름도, 결정 기록|검색 결과 1개 정리 시작|요약|고름|결정 기록"),
+        rows.starts_with(&format!(
+            "흐름도, 결정 기록|검색 결과 1개 정리 시작|{later}|요약|고름|결정 기록"
+        )),
         "{rows}"
     );
     tied.asks();
@@ -72,6 +78,31 @@ fn what_to_organize_and_its_forms_are_chosen_and_started_by_hand() {
         attached: Vec::new(),
     };
     assert_eq!(tied.asks(), std::slice::from_ref(&call));
+    for by_hand in [false, true] {
+        command(&mut tied.shell, ORGANIZE);
+        write(&mut tied, "검색 결과", true);
+        write(&mut tied, "흐름도", true);
+        write(&mut tied, "일정으로", true);
+        write(&mut tied, "0 9 * * *", true);
+        for _ in ["횟수", "만료"] {
+            super::profiles::enter(&mut tied, true);
+        }
+        write(&mut tied, "아침 정리", by_hand);
+        let target = Target::Space {
+            space: hawk.spaces[0].id,
+            setup: setup.clone(),
+        };
+        let daily = Call::ScheduleAdd {
+            name: Some("아침 정리".into()),
+            target,
+            cadence: Cadence::Cron("0 9 * * *".into()),
+            text: "검색 결과 1개 정리하기".into(),
+            max_runs: None,
+            expires_at: None,
+        };
+        let asked = if by_hand { vec![daily] } else { Vec::new() };
+        assert_eq!(tied.asks(), asked);
+    }
     tied.happen([Happening::Answer(call.clone(), Err(Refusal::Missing))]);
     assert_eq!(
         told(&tied),

@@ -4,6 +4,7 @@ use super::{
 };
 use kestrel_base::cron::Cron;
 use kestrel_guard::mask_text;
+use kestrel_json::rpc;
 use kestrel_proto::{
     Cadence, Call, MAX_LIFETIME, MAX_SCHEDULES, Refusal, Reply, Schedule,
     ScheduleState::{Active, Ended, Paused},
@@ -14,6 +15,13 @@ const FILE: &str = "schedules.json";
 const LIST: &str = "schedules";
 const MAX_FAILURES: u8 = 3;
 const SCHEDULE_POLL: Duration = Duration::from_secs(30);
+pub(super) const TIMER: u64 = u64::MAX;
+
+enum Fired {
+    Not,
+    Later,
+    Agent(Key),
+}
 
 pub(super) struct Schedules {
     dir: Dir,
@@ -52,6 +60,14 @@ fn pause(s: &mut Schedule, why: &str) {
     s.last_error = Some(why.into());
 }
 
+fn fail(s: &mut Schedule, error: Refusal, at: u64) {
+    s.failures = s.failures.saturating_add(1);
+    let mut reason = mask_text(crate::reason::reason(error));
+    reason.truncate(reason.floor_char_boundary(kestrel_proto::MAX_ERROR));
+    s.last_error = Some(reason);
+    s.last_at = Some(at);
+}
+
 fn due(s: &Schedule, at: u64) -> bool {
     s.state == Active && s.next_at.is_some_and(|t| t <= at)
 }
@@ -59,28 +75,27 @@ fn due(s: &Schedule, at: u64) -> bool {
 fn tick(
     s: &mut Schedule,
     at: u64,
-    run: impl FnOnce(&Schedule) -> Result<Option<Key>, Refusal>,
+    run: impl FnOnce(&Schedule) -> Result<Fired, Refusal>,
 ) -> &'static str {
     if s.expires_at.is_some_and(|e| at > e) {
         advance(s, at);
         return "schedule.end";
     }
     let action = match run(s) {
-        Ok(None) => "schedule.skip",
-        Ok(Some(id)) => {
+        Ok(Fired::Not) => "schedule.skip",
+        Ok(fired) => {
             s.runs = s.runs.saturating_add(1);
-            s.last_agent = Some(id);
             s.last_at = Some(at);
-            s.failures = 0;
-            s.last_error = None;
+            s.last_agent = None;
+            if let Fired::Agent(id) = fired {
+                s.last_agent = Some(id);
+                s.failures = 0;
+                s.last_error = None;
+            }
             "schedule.run"
         }
         Err(error) => {
-            s.failures = s.failures.saturating_add(1);
-            let mut reason = mask_text(crate::reason::reason(error));
-            reason.truncate(reason.floor_char_boundary(kestrel_proto::MAX_ERROR));
-            s.last_error = Some(reason);
-            s.last_at = Some(at);
+            fail(s, error, at);
             "schedule.fail"
         }
     };
@@ -98,8 +113,7 @@ fn safe(s: &Schedule) -> bool {
         && mask_text(&s.name) == s.name
         && match &s.target {
             Target::Space { setup, .. } => {
-                let plain = setup.is_plain() || setup.organizing.is_some();
-                is_sound(setup) && !plain && setup.cap.is_some()
+                is_sound(setup) && !setup.is_plain() && setup.cap.is_some()
             }
             Target::Agent { .. } => true,
         }
@@ -317,6 +331,32 @@ impl Daemon {
         });
     }
 
+    pub(super) fn gathered(&mut self, key: &rpc::Id, begun: Result<Reply, Refusal>, at: u64) {
+        let mut all = self.schedules.all.iter_mut();
+        let own = |s: &&mut Schedule| *key == rpc::Id::Str(s.id.to_string());
+        let Some(s) = all.find(own) else {
+            return;
+        };
+        match begun {
+            Err(error) if error != Refusal::Missing => {
+                fail(s, error, at);
+                if s.failures >= MAX_FAILURES {
+                    s.state = Paused;
+                    s.next_at = None;
+                }
+                let _ = record_schedule(&self.agents.audit, s, "schedule.fail", at);
+            }
+            begun => {
+                if let Ok(Reply::Added(id)) = begun {
+                    s.last_agent = Some(id);
+                }
+                s.failures = 0;
+                s.last_error = None;
+            }
+        }
+        self.schedules.dirty = true;
+    }
+
     pub(super) fn tick_schedules(&mut self, at: u64) {
         self.clean_schedules();
         let mut ready = false;
@@ -331,19 +371,27 @@ impl Daemon {
                         attached: Vec::new(),
                         kin: None,
                     };
+                    if setup.organizing.is_some() {
+                        let asker = (TIMER, rpc::Id::Str(s.id.to_string()));
+                        let begun = self.agents.gather(asker, order, folder, at)?;
+                        return Ok(match begun {
+                            Some(Reply::Added(id)) => Fired::Agent(id),
+                            _ => Fired::Later,
+                        });
+                    }
                     let id = self.agents.run(order, folder, at)?;
                     ready = true;
-                    Ok(Some(id))
+                    Ok(Fired::Agent(id))
                 }
                 Target::Agent { agent } => {
                     let a = self.agents.agent(*agent)?;
                     if a.condition != Condition::Resting || a.away || !a.asks.is_empty() {
-                        return Ok(None);
+                        return Ok(Fired::Not);
                     }
                     let folder = &self.store.space(a.space).ok_or(Refusal::Missing)?.0.path;
                     self.agents
                         .say(*agent, folder, Words::new(s.text.clone(), &[])?, at)?;
-                    Ok(Some(*agent))
+                    Ok(Fired::Agent(*agent))
                 }
             });
             let _ = record_schedule(&self.agents.audit, s, action, at);
@@ -390,27 +438,27 @@ mod tests {
     fn sleeping_skips_to_one_turn_and_expiry_includes_the_last_instant() {
         let mut s = sample();
         assert!(!due(&s, MIN - 1));
-        tick(&mut s, 30 * MIN, |s| Ok(Some(s.id)));
+        tick(&mut s, 30 * MIN, |s| Ok(Fired::Agent(s.id)));
         assert_eq!((s.runs, s.next_at), (1, Some(31 * MIN)));
         s.expires_at = s.next_at;
         let mut late = s.clone();
-        tick(&mut s, 31 * MIN, |s| Ok(Some(s.id)));
+        tick(&mut s, 31 * MIN, |s| Ok(Fired::Agent(s.id)));
         assert_eq!((s.state, s.runs, s.next_at), (Ended, 2, None));
         tick(&mut late, 31 * MIN + 1, |_| panic!());
         assert_eq!((late.state, late.runs), (Ended, 1));
         let mut s = sample();
         s.expires_at = Some(MIN + 1);
-        tick(&mut s, MIN, |_| Ok(None));
+        tick(&mut s, MIN, |_| Ok(Fired::Not));
         assert_eq!((s.state, s.runs), (Ended, 0));
     }
 
     #[test]
     fn skips_cost_nothing_and_success_resets_failures() {
         let mut s = sample();
-        tick(&mut s, MIN, |_| Ok(None));
+        tick(&mut s, MIN, |_| Ok(Fired::Not));
         assert_eq!((s.runs, s.failures, s.next_at), (0, 0, Some(2 * MIN)));
         tick(&mut s, 2 * MIN, |_| Err(Refusal::Unusable));
-        tick(&mut s, 3 * MIN, |s| Ok(Some(s.id)));
+        tick(&mut s, 3 * MIN, |s| Ok(Fired::Agent(s.id)));
         assert_eq!((s.runs, s.failures, s.last_error.clone()), (1, 0, None));
         for n in 4..=6 {
             tick(&mut s, n * MIN, |_| Err(Refusal::Unusable));
@@ -422,7 +470,7 @@ mod tests {
         s.failures = 0;
         advance(&mut s, 10 * MIN);
         assert_eq!(s.next_at, Some(11 * MIN));
-        tick(&mut s, 11 * MIN, |s| Ok(Some(s.id)));
+        tick(&mut s, 11 * MIN, |s| Ok(Fired::Agent(s.id)));
         assert_eq!((s.runs, s.state), (2, Ended));
     }
 

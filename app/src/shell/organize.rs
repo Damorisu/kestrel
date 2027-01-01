@@ -10,6 +10,7 @@ use kestrel_vault::{Kind, stem};
 const CAP: u64 = 2_000_000;
 const DAYS: [(u32, &str); 2] = [(7, "최근 7일에 고친 노트"), (30, "최근 30일에 고친 노트")];
 const NOTHING: &str = "형태는 에이전트에게 맡김";
+const LATER: Id = Id(FIRST + 100);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Plan {
@@ -111,6 +112,10 @@ impl Shell {
             detail: chosen,
             ..row(NEW, format!("{} 정리 시작", plan.name), true)
         }];
+        rows.push(Row {
+            detail: "정한 때마다 새 초안".to_owned(),
+            ..row(LATER, "일정으로 만들기…", true)
+        });
         rows.extend(Form::all().zip(FIRST..).map(|(form, id)| {
             let detail = if plan.forms.contains(&form) {
                 "고름"
@@ -135,6 +140,12 @@ impl Shell {
         if is_chosen(chosen) {
             self.organize(plan);
             return Ok(());
+        }
+        if chosen == LATER {
+            return match self.order(plan) {
+                Some((space, setup, text)) => self.schedule_setup(space, setup, text, measure),
+                None => Ok(()),
+            };
         }
         let form = Form::all().zip(FIRST..).find(|(_, id)| Id(*id) == chosen);
         if let Some((form, _)) = form {
@@ -163,26 +174,30 @@ impl Shell {
         }
     }
 
-    fn organize(&mut self, plan: Plan) {
-        if !self.is_pressed() {
-            return self.warn(UNSURE);
-        }
-        let space = self.here().map(|space| space.id);
-        let vault = self.open_vault_path().map(str::to_owned);
-        let Some((space, vault)) = space.zip(vault) else {
-            return;
-        };
+    fn order(&self, plan: Plan) -> Option<(Key, Setup, String)> {
+        let space = self.here()?.id;
+        let vault = self.open_vault_path()?.to_owned();
         let forms = plan.forms.iter().map(|form| form.name().to_owned());
         let organizing = Organizing {
             from: plan.from,
             forms: forms.collect(),
         };
-        let setup = self.organizer(vault, organizing);
+        let text = format!("{} 정리하기", plan.name);
+        Some((space, self.organizer(vault, organizing), text))
+    }
+
+    fn organize(&mut self, plan: Plan) {
+        if !self.is_pressed() {
+            return self.warn(UNSURE);
+        }
+        let Some((space, setup, text)) = self.order(plan) else {
+            return;
+        };
         let told = format!("{}에게 정리를 맡깁니다", setup.provider.name());
         self.projects.ask(Call::Run {
             space,
             setup,
-            text: format!("{} 정리하기", plan.name),
+            text,
             attached: Vec::new(),
         });
         self.notice = Some((Role::Focus, told));
