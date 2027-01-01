@@ -10,6 +10,8 @@ use kestrel_proto::{
     is_path,
 };
 use kestrel_ui::{Id, Role, Row};
+use kestrel_vault::fold;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -256,6 +258,12 @@ impl Projects {
         let spaces = self.current().map(open_spaces).unwrap_or_default();
         let own = |terminal: &&Terminal| spaces.iter().any(|space| space.id == terminal.space);
         self.terminals.iter().filter(own).collect()
+    }
+
+    pub(super) fn crew_of(&self, ids: &HashSet<String>) -> Vec<Row> {
+        let own = |agent: &&Agent| ids.contains(&fold(&agent.id.to_string()));
+        let row = |agent: &Agent| Some(agents::row(agent, self.id(agent.id)?, 0));
+        self.agents.iter().filter(own).filter_map(row).collect()
     }
 
     pub(super) fn log(&self) -> Option<Log> {

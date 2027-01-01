@@ -134,6 +134,7 @@ impl Shell {
             fresh: self.is_fresh(),
             ask: self.card.is_some(),
             noted: self.session_note().is_some(),
+            near: self.has_near(),
         }
     }
 
@@ -142,7 +143,11 @@ impl Shell {
             return Some(self.about_agent(talk));
         }
         let Some(note) = self.note() else {
-            return self.open_flow().map(|view| view.summary.clone());
+            return self.open_flow().map(|view| {
+                let mut summary = view.summary.clone();
+                summary.relations.extend(view.near.iter().cloned());
+                summary
+            });
         };
         let state = if note.is_unsaved() {
             "저장 대기"

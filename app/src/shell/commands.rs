@@ -46,6 +46,7 @@ pub(super) const SHOW_TASKS: u16 = 42;
 pub(super) const CITE: u16 = 43;
 pub(super) const JOURNAL: u16 = 44;
 pub(super) const SESSION_NOTE: u16 = 45;
+pub(super) const NEAR_NOTES: u16 = 46;
 
 const OWN_IDS: u16 = 1000;
 
@@ -88,7 +89,7 @@ const fn keyless(id: u16, menu: &'static str, title: &'static str) -> Binding {
     }
 }
 
-const BINDINGS: [Binding; 56] = [
+const BINDINGS: [Binding; 57] = [
     key(Binding::HIDE, APP, "Kestrel 숨기기", "h"),
     key(Binding::QUIT, APP, "Kestrel 종료", "q"),
     key(NEW_NOTE, FILE, "새 노트", "n"),
@@ -120,6 +121,7 @@ const BINDINGS: [Binding; 56] = [
     key(TOGGLE_CONTEXT, VIEW, "맥락 전환", "2"),
     key(SHOW_FLOW, VIEW, "흐름 보기", "3"),
     key(SHOW_TASKS, VIEW, "할 일 모아 보기", "5"),
+    keyless(NEAR_NOTES, VIEW, "관련 노트 찾기"),
     keyless(GO_BODY, VIEW, "본문으로 이동"),
     keyless(GO_TOOLBAR, VIEW, "도구 막대로 이동"),
     shifted(MAKE_SPACE, SPACE, "작업 공간 만들기…", "n"),
@@ -176,6 +178,7 @@ pub(super) struct Usable {
     pub(super) shelved: bool,
     pub(super) ask: bool,
     pub(super) noted: bool,
+    pub(super) near: bool,
 }
 
 pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
@@ -203,6 +206,7 @@ pub(super) fn bindings(usable: Usable) -> Vec<Binding> {
             HALT => usable.busy,
             JOURNAL => usable.vault && usable.link,
             SESSION_NOTE => usable.noted,
+            NEAR_NOTES => usable.near,
             SHOW_ASK => usable.ask,
             SHELVE => usable.agent,
             UNSHELVE | ERASE => usable.shelved,

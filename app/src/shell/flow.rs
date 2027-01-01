@@ -80,6 +80,8 @@ pub(super) struct FlowView {
     pub(super) flow: Flow,
     pub(super) records: Tree,
     pub(super) summary: Summary,
+    pub(super) near: Vec<String>,
+    pub(super) near_at: Option<(Id, u64)>,
     shown: Option<Pick>,
 }
 
@@ -422,6 +424,8 @@ impl FlowView {
             flow: Flow::new(&log.nodes(), &log.links(), "보낸 쪽 → 받은 쪽", "합계")?,
             records: Tree::new(&log.rows(&records))?,
             summary: log.summary(None, &records),
+            near: Vec::new(),
+            near_at: None,
             shown: None,
             log,
         })

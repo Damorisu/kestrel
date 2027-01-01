@@ -187,6 +187,9 @@ impl Shell {
             p.widget(&self.context.tree, area(Area::Records))?;
         } else if let Some(talk) = self.talk() {
             self.paint_talk(&mut p, talk, &regions)?;
+            if self.has_context() {
+                p.widget(&self.context.tree, area(Area::Records))?;
+            }
         } else if let Some(view) = self.open_flow() {
             p.widget(&view.flow, area(Area::Page))?;
             p.widget(&view.records, area(Area::Records))?;
