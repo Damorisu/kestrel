@@ -1,13 +1,16 @@
 use super::{
     Canvas, CfString, Id, Main, Owned, Point, Raw, Rect, Size,
     class::{Method, Registration, State, instance, state},
+    dragging,
     input::{self, Disposition, InputReply, InputRequest, NativeEvent},
     message::*,
     pool,
     queue::callback,
 };
 use crate::{Error, Result};
-use std::{ffi::CStr, marker::PhantomData, mem::transmute, ptr, rc::Rc, sync::OnceLock};
+use std::{
+    ffi::CStr, marker::PhantomData, mem::transmute, path::PathBuf, ptr, rc::Rc, sync::OnceLock,
+};
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C-unwind" {
@@ -35,6 +38,12 @@ pub trait View {
     fn input(&self, _: &Main, _: InputRequest) -> Result<InputReply> {
         Ok(InputReply::None)
     }
+    fn takes_files(&self, _: &Main) -> bool {
+        false
+    }
+    fn files(&self, _: &Main, _: Vec<PathBuf>, _: Point) -> bool {
+        false
+    }
     fn draw(&self, main: &Main, canvas: &mut Canvas<'_>, dirty: Rect);
     fn changed(&self, main: &Main, size: Size, scale: f64, dark: bool);
 }
@@ -59,7 +68,7 @@ pub(super) fn action(receiver: Id, name: &'static CStr) {
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(name)) }
 }
-fn dictionary(receiver: Id, value: Id, key: Id) -> Raw {
+pub(super) fn dictionary(receiver: Id, value: Id, key: Id) -> Raw {
     type Send = unsafe extern "C-unwind" fn(Id, Id, Id, Id) -> Raw;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe {
@@ -106,7 +115,7 @@ fn invalidate(receiver: Id, area: Rect) {
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(c"setNeedsDisplayInRect:"), area) }
 }
-fn number(receiver: Id, value: bool) -> Raw {
+pub(super) fn number(receiver: Id, value: bool) -> Raw {
     type Send = unsafe extern "C-unwind" fn(Id, Id, bool) -> Raw;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(receiver, selector(c"numberWithBool:"), value) }
@@ -324,6 +333,26 @@ impl State for Content {
             input::index as *const (),
             c"Q32@0:8{CGPoint=dd}16",
         ),
+        Method(
+            c"draggingEntered:",
+            dragging::entered as *const (),
+            c"Q24@0:8@16",
+        ),
+        Method(
+            c"draggingUpdated:",
+            dragging::entered as *const (),
+            c"Q24@0:8@16",
+        ),
+        Method(
+            c"prepareForDragOperation:",
+            dragging::ready as *const (),
+            c"B24@0:8@16",
+        ),
+        Method(
+            c"performDragOperation:",
+            dragging::dropped as *const (),
+            c"B24@0:8@16",
+        ),
         Method(c"isFlipped", yes as *const (), c"B16@0:8"),
         Method(c"acceptsFirstResponder", yes as *const (), c"B16@0:8"),
         Method(
@@ -488,6 +517,7 @@ impl Window {
             flag(view.0, c"setClipsToBounds:", true);
             flag(view.0, c"setWantsLayer:", true);
             policy(view.0, REDRAW_ON_DEMAND);
+            dragging::await_files(view.0)?;
             set(id, c"setContentView:", view.0.as_ptr());
             set(id, c"setDelegate:", view.0.as_ptr());
             if !query(id, c"makeFirstResponder:", view.0) {

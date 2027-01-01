@@ -470,7 +470,7 @@
 | crates/kestrel-sys/src/apple/input.rs | key_code | 3 | 키·수정 키 사건으로 가린 뒤에만 keyCode를 보낸다. |
 | crates/kestrel-sys/src/apple/input.rs | location | 1 | arm64 고정 원형은 `(Id, Id) -> Point`이다. |
 | crates/kestrel-sys/src/apple/input.rs | location | 2 | objc_msgSend를 location의 고정 인자와 반환 형에 맞춰 변환한다. |
-| crates/kestrel-sys/src/apple/input.rs | location | 3 | 마우스·스크롤 사건에 locationInWindow를 보내고 값으로 받는다. |
+| crates/kestrel-sys/src/apple/input.rs | location | 3 | 마우스·스크롤 사건에 locationInWindow를, 끌기 정보에 draggingLocation을 보내고 값으로 받는다. |
 | crates/kestrel-sys/src/apple/input.rs | view_point | 1 | arm64 고정 원형은 `(Id, Id, Point, Raw) -> Point`이다. |
 | crates/kestrel-sys/src/apple/input.rs | view_point | 2 | objc_msgSend를 view_point의 고정 인자와 반환 형에 맞춰 변환한다. |
 | crates/kestrel-sys/src/apple/input.rs | view_point | 3 | 살아 있는 뷰에 확인한 유한 좌표와 nil(창 좌표)을 넘기고 값으로 받는다. |
@@ -585,6 +585,31 @@
 | crates/kestrel-sys/src/apple/board/tests.rs | count | 1 | 시험 클래스에 등록한 콜백의 수신자에서만 계수 상태를 읽는다. |
 | crates/kestrel-sys/src/apple/board/tests.rs | both_directions_stop_past_four_mebibytes | 1 | AppKit이 시작할 때 채운 비널 형식 이름을 읽기만 한다. |
 | crates/kestrel-sys/src/apple/board/tests.rs | public_functions_use_the_general_board | 1 | AppKit이 시작할 때 채운 비널 보드 이름을 읽기만 한다. |
+| crates/kestrel-sys/src/apple/dragging.rs | - | 1 | 파일 주소 형식 이름과 파일만 읽는 선택의 이름은 AppKit이 제공하는 변하지 않는 비널 전역 객체다. |
+| crates/kestrel-sys/src/apple/dragging.rs | objects | 1 | arm64 객체 두 개와 객체 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/dragging.rs | objects | 2 | objc_msgSend를 SDK와 대조한 readObjectsForClasses:options: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/dragging.rs | objects | 3 | 비널 보드와 풀 안의 클래스 배열·선택 사전을 넘긴다. 결과는 풀 안에서만 쓴다. |
+| crates/kestrel-sys/src/apple/dragging.rs | await_files | 1 | AppKit이 시작할 때 채운 비널 형식 이름을 읽기만 한다. |
+| crates/kestrel-sys/src/apple/dragging.rs | files | 1 | AppKit이 시작할 때 채운 비널 선택 이름을 읽기만 한다. |
+| crates/kestrel-sys/tests/dragging.rs | - | 1 | 메시지 함수 주소를 담는 형이며 고정 인자 형으로 바꾼 뒤에만 부른다. |
+| crates/kestrel-sys/tests/dragging.rs | - | 2 | Objective-C 런타임의 공개 함수를 SDK 선언과 같은 형으로 선언한다. |
+| crates/kestrel-sys/tests/dragging.rs | selector | 1 | NUL로 끝나는 고정 이름으로 선택자를 등록한다. |
+| crates/kestrel-sys/tests/dragging.rs | class | 1 | NUL로 끝나는 고정 이름으로 AppKit 클래스를 찾는다. |
+| crates/kestrel-sys/tests/dragging.rs | get | 1 | 시험 메시지는 무인자 객체 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/dragging.rs | get | 2 | 메시지 주소를 무인자 객체 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/dragging.rs | get | 3 | 풀 안에서 조회한 객체만 쓴다. |
+| crates/kestrel-sys/tests/dragging.rs | give | 1 | 시험 메시지는 객체 인자와 객체 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/dragging.rs | give | 2 | 메시지 주소를 객체 인자와 객체 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/dragging.rs | give | 3 | 풀 안의 비널 객체와 시험이 만든 인자만 넘긴다. |
+| crates/kestrel-sys/tests/dragging.rs | copies | 1 | 시험 메시지는 객체 인자와 NSUInteger 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/dragging.rs | copies | 2 | 메시지 주소를 객체 인자와 NSUInteger 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/dragging.rs | copies | 3 | 살아 있는 창의 뷰에 시험용 끌기 정보를 넘긴다. |
+| crates/kestrel-sys/tests/dragging.rs | agrees | 1 | 시험 메시지는 객체 인자와 BOOL 반환 C-unwind 형이다. |
+| crates/kestrel-sys/tests/dragging.rs | agrees | 2 | 메시지 주소를 객체 인자와 BOOL 반환 형으로 바꾼다. |
+| crates/kestrel-sys/tests/dragging.rs | agrees | 3 | 살아 있는 뷰·보드·문자열에 풀 안의 객체를 넘긴다. |
+| crates/kestrel-sys/tests/dragging.rs | dragged | 1 | NSObject를 부모로 시험 전용 이름의 클래스 쌍을 한 번 만든다. |
+| crates/kestrel-sys/tests/dragging.rs | dragged | 2 | 등록하기 전의 클래스에 SDK 부호화와 같은 형의 함수만 더한다. |
+| crates/kestrel-sys/tests/dragging.rs | dragged | 3 | 만든 클래스 쌍을 한 번만 등록한다. |
 | crates/kestrel-sys/tests/menu.rs | - | 1 | 메시지 함수 주소를 담는 형이며 고정 인자 형으로 바꾼 뒤에만 부른다. |
 | crates/kestrel-sys/tests/menu.rs | - | 2 | Objective-C 런타임과 CoreGraphics·CoreFoundation의 공개 함수를 SDK 선언과 같은 형으로 선언한다. |
 | crates/kestrel-sys/tests/menu.rs | selector | 1 | NUL로 끝나는 고정 이름으로 선택자를 등록한다. |
@@ -614,6 +639,9 @@
 | crates/kestrel-sys/tests/menu.rs | press | 8 | 직접 만든 사건의 +1을 한 번 해제한다. |
 | crates/kestrel-sys/tests/menu.rs | press | 9 | 메시지 주소를 객체 인자와 BOOL 반환 형으로 바꾼다. |
 | crates/kestrel-sys/tests/menu.rs | press | 10 | 살아 있는 창이나 메뉴 막대에 풀 안의 키 사건을 넘긴다. |
+| crates/kestrel-sys/src/apple/panel.rs | object_at | 1 | arm64 정수 인자와 객체 반환 C-unwind 형을 쓴다. |
+| crates/kestrel-sys/src/apple/panel.rs | object_at | 2 | objc_msgSend를 SDK와 대조한 objectAtIndex: 형으로 변환한다. |
+| crates/kestrel-sys/src/apple/panel.rs | object_at | 3 | 풀 안의 비널 배열에 개수보다 작은 순번만 넘긴다. |
 | crates/kestrel-sys/src/apple/panel.rs | url_path | 1 | path가 돌려준 비널 NSString을 풀 안에서 CFString으로 유지한다. |
 | crates/kestrel-sys/src/apple/notice.rs | - | 1 | libSystem의 전역 블록 클래스 기호는 주소만 쓰고 읽거나 쓰지 않는다. UserNotifications는 클래스를 이름으로 찾기 위해 연결한다. |
 | crates/kestrel-sys/src/apple/notice.rs | - | 2 | 블록은 만든 뒤 바뀌지 않는 정적 값이고, 부르는 함수는 인자를 읽지 않으므로 어느 스레드에서 불려도 된다. |

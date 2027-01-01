@@ -7,7 +7,7 @@ use crate::reason::reason;
 use kestrel_base::id::Id as Key;
 use kestrel_proto::{
     Agent, Ask, Call, Checkup, Ledger, Organized, Overview, Profile, Project, Refusal, Reply,
-    Setup, Space, Stage, Terminal, is_path,
+    Setup, Shelf, Space, Stage, Terminal, is_path,
 };
 use kestrel_ui::{Id, Role, Row};
 use kestrel_vault::fold;
@@ -33,7 +33,7 @@ pub(super) struct Projects {
     journal: Option<String>,
     serial: u64,
     asked: Option<(String, u64)>,
-    organized: Option<Vec<Organized>>,
+    organized: Option<Shelf>,
     ledger: (u64, Option<Ledger>),
     pub(super) picked: Option<Setup>,
     pub(super) manner_chosen: bool,
@@ -69,7 +69,10 @@ fn open_spaces(project: &Project) -> Vec<&Space> {
 impl Projects {
     pub(super) fn new(demo: bool) -> Self {
         Self {
-            organized: demo.then(demo_organized),
+            organized: demo.then(|| Shelf {
+                folder: "정리".to_owned(),
+                all: demo_organized(),
+            }),
             ledger: (0, None),
             ..Self::default()
         }
@@ -261,7 +264,9 @@ impl Projects {
     fn inside(&self, key: Key) -> Option<Key> {
         let mut terminals = self.terminals.iter();
         let terminal = terminals.find(|one| one.id == key).map(|one| one.space);
-        terminal.or_else(|| self.agent_by(key).map(|agent| agent.space))
+        let mut notes = self.organized().unwrap_or_default().iter();
+        let agent = notes.find(|one| one.id == key).map_or(key, |one| one.agent);
+        terminal.or_else(|| self.agent_by(agent).map(|agent| agent.space))
     }
 
     fn owner(&self, key: Key) -> Option<&Project> {
@@ -325,6 +330,7 @@ impl Projects {
             &spaces.collect::<Vec<_>>(),
             &terminals,
             &crew,
+            self.organized().unwrap_or_default(),
             id,
         ))
     }
@@ -338,7 +344,11 @@ impl Projects {
     }
 
     pub(super) fn organized(&self) -> Option<&[Organized]> {
-        self.organized.as_deref()
+        Some(&self.organized.as_ref()?.all)
+    }
+
+    pub(super) fn shelf(&self) -> Option<&str> {
+        Some(&self.organized.as_ref()?.folder)
     }
 
     fn ask_organized(&mut self, vault: Option<&str>) {
@@ -413,18 +423,21 @@ impl Projects {
         };
         let keys = projects.iter().flat_map(inside);
         let keys = keys.chain(terminals.iter().map(|terminal| terminal.id));
-        for key in keys
-            .chain(self.schedules.iter().map(|s| s.id))
-            .chain(agents.iter().map(|agent| agent.id))
-        {
-            if !self.seen.contains(&key) {
-                self.seen.push(key);
-            }
-        }
+        let keys = keys.chain(self.schedules.iter().map(|s| s.id));
+        let keys = keys.chain(agents.iter().map(|agent| agent.id));
+        self.meet(keys.collect());
         (self.list, self.terminals) = (Some(projects), terminals);
         (self.agents, self.checkups, self.profiles) = (agents, checkups, profiles);
         if self.current().is_none() {
             self.chosen = self.list().first().map(|project| project.id);
+        }
+    }
+
+    fn meet(&mut self, keys: Vec<Key>) {
+        for key in keys {
+            if !self.seen.contains(&key) {
+                self.seen.push(key);
+            }
         }
     }
 
@@ -687,8 +700,15 @@ impl Shell {
             (Call::Answer { id }, Ok(Reply::Answer(text))) => {
                 return self.hear_counsel(id, &text);
             }
-            (Call::Organized { vault }, Ok(Reply::Organized(all))) => {
-                return self.hear_organized(&vault, all);
+            (Call::Organized { vault }, Ok(Reply::Organized(shelf))) => {
+                return self.hear_organized(&vault, shelf);
+            }
+            (Call::Shelf { folder, .. }, Ok(_)) => {
+                format!("이제 정리 노트를 모읍니다: {}", shorten(&folder))
+            }
+            (Call::Shelf { .. }, Err(Refusal::Invalid)) => {
+                self.warn("정리 노트를 모을 수 없는 폴더 이름입니다");
+                return Ok(());
             }
             (Call::Ledger { vault }, Ok(Reply::Ledger(ledger))) => {
                 self.hear_ledger(&vault, ledger);
@@ -730,16 +750,18 @@ impl Shell {
         Ok(())
     }
 
-    fn hear_organized(&mut self, vault: &str, all: Vec<Organized>) -> kestrel_ui::Result<()> {
+    fn hear_organized(&mut self, vault: &str, shelf: Shelf) -> kestrel_ui::Result<()> {
         if !self.projects.asks_of(vault) {
             return Ok(());
         }
-        let old = self.projects.organized.replace(all);
+        let made = shelf.all.iter().map(|one| one.id);
+        self.projects.meet(made.collect());
+        let old = self.projects.organized.replace(shelf);
         let known = |one: &&Organized| {
-            let mut old = old.iter().flatten();
+            let mut old = old.iter().flat_map(|old| &old.all);
             old.any(|old| old.id == one.id)
         };
-        let mut all = self.projects.organized.iter().flatten();
+        let mut all = self.projects.organized().unwrap_or_default().iter();
         if let Some(new) = all.rfind(|one| old.is_some() && !known(one)) {
             let told = format!("정리 노트의 초안이 왔습니다: {}", shorten(&new.path));
             self.notice = Some((Role::Focus, told));

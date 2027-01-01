@@ -57,6 +57,7 @@ pub(super) enum Purpose {
     Confirm(Call),
     Source(Vec<Plan>),
     Forms(Plan),
+    Shelf(Vec<String>),
 }
 
 pub(super) enum Place {
@@ -93,6 +94,7 @@ pub(super) enum Place {
     Confirm(Call),
     Source(Plan),
     Form(Plan, Id),
+    Shelf(String),
 }
 
 pub(super) fn row(id: Id, title: impl Into<String>, enabled: bool) -> Row {
@@ -103,6 +105,12 @@ pub(super) fn row(id: Id, title: impl Into<String>, enabled: bool) -> Row {
         detail: String::new(),
         enabled,
     }
+}
+
+pub(super) fn can_make(folder: &str) -> std::result::Result<(), &'static str> {
+    let mut parts = folder.split('/');
+    let named = parts.try_for_each(|part| clean_title(part).map(drop));
+    named.map_err(|error| reason(&error))
 }
 
 impl Palette {
@@ -165,6 +173,12 @@ impl Palette {
                 let mut names = names.into_iter().zip(FIRST..);
                 let name = names.find(|(_, id)| Id(*id) == chosen);
                 name.map(|(name, _)| Place::Forgotten(name))
+            }
+            Purpose::Shelf(_) if chosen == NEW => Some(Place::Shelf(written)),
+            Purpose::Shelf(folders) => {
+                let mut folders = folders.into_iter().zip(FIRST..);
+                let folder = folders.find(|(_, id)| Id(*id) == chosen);
+                folder.map(|(folder, _)| Place::Shelf(folder))
             }
             Purpose::Cite => Some(Place::Cited(chosen)),
             Purpose::Part(note, places) => {
@@ -257,6 +271,7 @@ impl Shell {
             Purpose::Name(id) => rows = vec![self.naming(id, &palette.written())],
             Purpose::Title(id) => rows = vec![self.describing(id, &palette.written())],
             Purpose::Folder(_) => rows.extend(self.new_folder(&palette.written())),
+            Purpose::Shelf(_) => rows.extend(self.new_shelf(&palette.written())),
             Purpose::Command(ref recent) => {
                 let typed = terminals::typed(&palette.written(), !recent.is_empty());
                 rows.splice(0..0, typed);
@@ -324,12 +339,10 @@ impl Shell {
         if self.notes.as_ref()?.folder_at(path).is_some() {
             return None;
         }
-        let usable = path
-            .split('/')
-            .try_for_each(|part| clean_title(part).map(drop));
-        let title = match &usable {
+        let usable = can_make(path);
+        let title = match usable {
             Ok(()) => &format!("‘{}’ 폴더를 만들어 옮기기", shorten(path)),
-            Err(error) => reason(error),
+            Err(why) => why,
         };
         Some(row(NEW, title, usable.is_ok()))
     }
@@ -483,6 +496,10 @@ impl Shell {
             }
             Place::Source(plan) => return self.ask_forms(plan, measure),
             Place::Form(plan, chosen) => return self.choose_form(plan, chosen, measure),
+            Place::Shelf(folder) => {
+                self.move_shelf(folder);
+                return Ok(());
+            }
         };
         self.tell(outcome)
     }

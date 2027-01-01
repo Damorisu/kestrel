@@ -3,7 +3,7 @@ pub(super) mod tools;
 use super::Event;
 use super::adopt::recall;
 use super::agent::{Runner, Task, Told, check, forget, instruct, locate, sign_in, stand_by};
-use super::audit::{Decision, confirmed, record, settled};
+use super::audit::{Decision, confirmed, placed, record, settled};
 use super::excerpt::Words;
 use super::fence::{Scratch, fence};
 use super::git::Git;
@@ -27,8 +27,8 @@ use kestrel_guard::{mask_command, mask_next, mask_text};
 use kestrel_json::{Limits, Number, Value, parse_with, to_string};
 use kestrel_proto::{
     Act, Agent, Ask, Checkup, Condition, Deed, End, Excerpt, Judge, Judged, Kin, Ledger,
-    MAX_AGENTS, MAX_ASKED, MAX_ASKS, MAX_EXCERPT, MAX_MOMENTS, Moment, Noted, Past, Proposal,
-    Provider, Refusal, Session, Setup, Timeline, join_title,
+    MAX_AGENTS, MAX_ASKED, MAX_ASKS, MAX_EXCERPT, MAX_MOMENTS, MAX_PULLS, Moment, Noted, Past,
+    Proposal, Provider, Pull, Refusal, Session, Setup, Timeline, join_title,
 };
 use kestrel_sys::{
     fs::Dir,
@@ -36,7 +36,7 @@ use kestrel_sys::{
     process::{ExitStatus, Signal},
 };
 use kestrel_vault::stem;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs::{DirBuilder, read_dir};
 use std::io::{Read, Seek, SeekFrom};
@@ -69,7 +69,7 @@ struct Kept {
     copied: bool,
     left: Option<u64>,
     count: Option<u64>,
-    running: HashSet<String>,
+    running: HashMap<String, bool>,
     unended: Unended,
     changed: bool,
     noted: u64,
@@ -174,6 +174,17 @@ struct Line {
 fn limited(mut text: String, longest: usize) -> String {
     text.truncate(text.floor_char_boundary(longest));
     text
+}
+
+fn submits(command: &str) -> bool {
+    let apart = |c: char| c.is_whitespace() || ";&|()".contains(c);
+    let words: Vec<_> = command
+        .split(apart)
+        .filter(|word| !word.is_empty())
+        .collect();
+    words
+        .windows(3)
+        .any(|words| words == ["gh", "pr", "create"])
 }
 
 fn brief<'a>(mut lines: impl Iterator<Item = &'a str>) -> String {
@@ -338,7 +349,7 @@ impl Kept {
             copied: false,
             left: None,
             count: Some(0),
-            running: HashSet::new(),
+            running: HashMap::new(),
             unended: Unended::default(),
             changed: true,
             noted: 0,
@@ -418,22 +429,46 @@ impl Kept {
                 if self.running.len() >= MAX_CALLS {
                     self.running.clear();
                 }
-                self.running.insert(call.clone());
+                let submits = *deed == Deed::Run && submits(what);
+                self.running.insert(call.clone(), submits);
                 Act::Called {
                     call: call.clone(),
                     deed: *deed,
                     what: brief(what.lines()),
                 }
             }
-            Act::Returned { call, text, failed } if self.running.remove(call) => Act::Returned {
-                call: call.clone(),
-                text: brief(text.lines().rev()),
-                failed: *failed,
-            },
+            Act::Returned { call, text, failed } => {
+                let Some(submits) = self.running.remove(call) else {
+                    return;
+                };
+                if submits && !failed {
+                    self.submit(text, now);
+                }
+                Act::Returned {
+                    call: call.clone(),
+                    text: brief(text.lines().rev()),
+                    failed: *failed,
+                }
+            }
             _ => return,
         };
         self.changed |= !act.is_command();
         self.shown.trace(Moment { at: now, act });
+    }
+
+    fn submit(&mut self, output: &str, now: u64) {
+        let mut lines = output.lines().rev();
+        let Some(pull) = lines.find_map(|line| Pull::found(now, line)) else {
+            return;
+        };
+        let pulls = &mut self.shown.pulls;
+        if !pulls.iter().any(|one| one.is_same(&pull)) {
+            if pulls.len() >= MAX_PULLS {
+                pulls.remove(0);
+            }
+            pulls.push(pull);
+            self.changed = true;
+        }
     }
 
     fn turn(&mut self, condition: Condition, now: u64) {
@@ -457,7 +492,7 @@ impl Kept {
                 took: told.map_or(0, |told| now.saturating_sub(told.at)),
             };
             self.shown.trace(Moment { at: now, act });
-            self.running.retain(|call| call.starts_with("note-"));
+            self.running.retain(|call, _| call.starts_with("note-"));
         }
         self.shown.condition = condition;
         self.shown.changed = now;
@@ -737,6 +772,7 @@ impl Agents {
             Some(kept) => kept.sources.clone(),
             None => session.into_iter().collect(),
         };
+        let folder = self.organized.folder(&vault).to_owned();
         Ok(Origin {
             agent: agent.id,
             fields: session::origin(agent, project, space),
@@ -744,12 +780,24 @@ impl Agents {
             vault,
             sources,
             forms: organizing.map_or_else(Vec::new, |one| one.forms.clone()),
+            folder,
             at: now(),
         })
     }
 
     pub(super) const fn organized(&self) -> &Registry {
         &self.organized
+    }
+
+    pub(super) fn place_organized(
+        &mut self,
+        vault: &str,
+        folder: &str,
+        now: u64,
+    ) -> Result<(), Refusal> {
+        self.organized.can_place(folder)?;
+        placed(&self.audit, vault, folder, now).ok_or(Refusal::Unsaved)?;
+        self.organized.place(vault, folder)
     }
 
     pub(super) fn confirm(
@@ -912,6 +960,7 @@ impl Agents {
             archived: false,
             away: false,
             note: None,
+            pulls: Vec::new(),
             kin,
         }));
         Ok(id)
@@ -2143,6 +2192,7 @@ mod tests {
                 archived: false,
                 away: false,
                 note: None,
+                pulls: Vec::new(),
                 kin: None,
             };
             agents.kept.push(Kept::new(shown));
@@ -2201,6 +2251,34 @@ mod tests {
         fn live(&mut self) -> &mut Live {
             self.agents.live.get_mut(&self.id).unwrap()
         }
+    }
+
+    #[test]
+    fn a_pull_request_is_known_by_the_command_that_made_it() {
+        let mut desk = Desk::new();
+        let mut run = |what: &str, text: &str, failed| {
+            let kept = &mut desk.agents.kept[0];
+            let (call, text) = ("c1".to_owned(), text.to_owned());
+            let (what, deed) = (what.to_owned(), Deed::Run);
+            kept.trace(&Act::Called { call, deed, what }, 5);
+            let call = "c1".to_owned();
+            kept.trace(&Act::Returned { call, text, failed }, 6);
+            let pulls = kept.shown.pulls.iter();
+            pulls.map(|one| (one.at, one.number)).collect::<Vec<_>>()
+        };
+        let address = |number: u64| format!("https://github.com/o/r/pull/{number}");
+        assert_eq!(run("gh pr view 3", &address(3), false), []);
+        assert_eq!(run("gh pr create", &address(3), true), []);
+        assert_eq!(run("gh pr create", "만들지 못함", false), []);
+        let long = format!("본문은 {}\n\n{}\n", address(1), address(4));
+        let command = "cd 일 && gh  pr create --title 'a'";
+        assert_eq!(run(command, &long, false), [(6, 4)]);
+        assert_eq!(run("gh pr create", &address(4), false), [(6, 4)]);
+        let all: Vec<_> = (5..=12)
+            .map(|number| run("(gh pr create)", &address(number), false))
+            .collect();
+        let kept: Vec<_> = (5..=12).map(|number| (6, number)).collect();
+        assert_eq!(all.last(), Some(&kept));
     }
 
     #[test]

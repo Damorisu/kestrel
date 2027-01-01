@@ -19,6 +19,19 @@ pub struct Organized {
     pub kept: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shelf {
+    pub folder: String,
+    pub all: Vec<Organized>,
+}
+
+pub(crate) fn read_folder(value: &Value) -> Read<String> {
+    let folder = read_text(value, "folder")?;
+    let plain = |part: &str| !part.is_empty() && !part.starts_with('.');
+    let sound = folder.split('/').all(plain) && is_path(&format!("/{folder}"));
+    sound.then(|| folder.to_owned()).ok_or(Refusal::Invalid)
+}
+
 pub(crate) fn read_note_path(value: &Value) -> Read<String> {
     let path = read_text(value, "path")?;
     let inside = |part: &str| !matches!(part, "" | "." | "..");
@@ -97,11 +110,15 @@ pub fn decode_organized(value: &Value) -> Option<Vec<Organized>> {
     all.collect::<Read<_>>().ok()
 }
 
-pub(crate) fn encode_reply(all: &[Organized]) -> Value {
-    object([("organized", encode_organized(all))])
+pub(crate) fn encode_reply(shelf: &Shelf) -> Value {
+    let folder = ("folder", text(&shelf.folder));
+    object([folder, ("organized", encode_organized(&shelf.all))])
 }
 
-pub(crate) fn decode_reply(value: &Value) -> Read<Vec<Organized>> {
+pub(crate) fn decode_reply(value: &Value) -> Read<Shelf> {
     let all = value.get("organized").and_then(decode_organized);
-    all.ok_or(Refusal::Invalid)
+    Ok(Shelf {
+        folder: read_folder(value)?,
+        all: all.ok_or(Refusal::Invalid)?,
+    })
 }

@@ -153,12 +153,12 @@ fn key_code(event: Id) -> u16 {
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     unsafe { send(event, selector(c"keyCode")) }
 }
-fn location(event: Id) -> Point {
+pub(super) fn location(receiver: Id, name: &'static CStr) -> Point {
     type Send = unsafe extern "C-unwind" fn(Id, Id) -> Point;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
-    unsafe { send(event, selector(c"locationInWindow")) }
+    unsafe { send(receiver, selector(name)) }
 }
-fn view_point(view: Id, p: Point) -> Result<Point> {
+pub(super) fn view_point(view: Id, p: Point) -> Result<Point> {
     type Send = unsafe extern "C-unwind" fn(Id, Id, Point, Raw) -> Point;
     let send = unsafe { transmute::<Dispatch, Send>(objc_msgSend) };
     let p = point(p)?;
@@ -308,7 +308,7 @@ fn copy_event(view: Id, e: Id, kind: usize) -> Result<Option<NativeEvent>> {
     let button = |action| {
         Ok::<_, Error>(NativeEvent::Button {
             action,
-            position: view_point(view, location(e))?,
+            position: view_point(view, location(e, c"locationInWindow"))?,
             button: integer(e, c"buttonNumber"),
             clicks: integer(e, c"clickCount"),
             modifiers,
@@ -337,7 +337,7 @@ fn copy_event(view: Id, e: Id, kind: usize) -> Result<Option<NativeEvent>> {
             let dy = scalar(e, c"scrollingDeltaY");
             point(Point { x: dx, y: dy })?;
             NativeEvent::Scroll {
-                position: view_point(view, location(e))?,
+                position: view_point(view, location(e, c"locationInWindow"))?,
                 dx,
                 dy,
                 precise: boolean(e, c"hasPreciseScrollingDeltas"),
@@ -349,7 +349,7 @@ fn copy_event(view: Id, e: Id, kind: usize) -> Result<Option<NativeEvent>> {
         _ => return Ok(None),
     }))
 }
-fn content(this: Id, _: &Main) -> Option<Content> {
+pub(super) fn content(this: Id, _: &Main) -> Option<Content> {
     unsafe { state::<Content>(this) }
 }
 pub(super) extern "C" fn event(this: Id, sel: Id, raw: Raw) {

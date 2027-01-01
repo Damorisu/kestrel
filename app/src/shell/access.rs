@@ -112,6 +112,7 @@ impl Shell {
             | Purpose::Draft(_)
             | Purpose::Forget(_)
             | Purpose::Journal(_)
+            | Purpose::Shelf(_)
             | Purpose::Schedule(_)
             | Purpose::Doomed => true,
             Purpose::Confirm(_) | Purpose::Forms(_) => id == places::NEW,

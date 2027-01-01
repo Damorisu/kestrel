@@ -20,6 +20,11 @@
 - `create(folder: &str, title: &str) -> Result<String>`: 폴더(볼트 바로 아래는 빈 글)에 빈 노트를 만들고 그 경로를 돌려준다. 같은 이름이 있으면 ` 2`부터 ` 999`까지 붙이고, 대소문자·조합만 다른 이름도 같은 이름으로 본다(파일 시스템의 판정을 따른다). 모두 있으면 `Taken`이다. 기존 파일을 절대 덮어쓰지 않는다.
 - `create_only(folder: &str, title: &str) -> Result<String>`: 번호를 붙이지 않는 `create`다. 목록에 나오지 않는 파일이나 심볼릭 링크라도 같은 이름이 있으면 `Taken`이다.
 - `create_in(folder: &str, title: &str) -> Result<String>`: 없는 폴더를 만들며 하는 `create_only`다. 대소문자·조합만 다른 폴더가 있으면 그 폴더에 만든다. 실패하면 만든 폴더를 지운다.
+- `attach(from: &Path) -> Result<String>`: 볼트 밖의 파일을 첨부 폴더에 새 이름으로 복사하고 그 경로를 돌려준다. 맨 위에 `첨부`, `attachments`, `assets`(대소문자 무시) 가운데 있는 첫 폴더를 쓰고, 없으면 `첨부`를 만든다.
+  - 보통 파일만 받는다. 폴더·링크·특수 파일은 `Invalid("attachment")`, 200,000,000바이트를 넘으면 `Limit("attachment")`, 없으면 `Missing`이다. 실패하면 만든 파일과 폴더를 지운다.
+  - 이름은 % 표기를 풀고 `title_from`을 거친다. 같은 이름이 있으면 확장자 앞에 ` 2`부터 번호를 붙인다. 있는 파일을 덮어쓰지 않는다. 내려받은 파일의 격리 표시를 비롯한 속성도 옮긴다.
+- `linked(path) -> String`: 첨부를 가리키는 링크다. PNG·JPEG는 `![[…]]`, 나머지는 `[[…]]`이고 맨 위에서 본 경로를 쓴다.
+- `holds(path) -> bool`은 그 경로에 보통 파일이 있는지다. `locate(from, target, wiki) -> Result<String>`은 링크가 가리키는 파일을 찾는다. 위키 링크는 맨 위에서 본 경로, 없으면 같은 이름의 첫 파일이고, 마크다운 링크는 `picture`와 같게 푼다.
 - `clean_title(title: &str) -> Result<String>`: 새로 짓는 이름이 모두 거치는 규칙이다. 앞뒤 공백을 빼고 NFC로 바꾼 1~200바이트의 글을 돌려준다. `.`으로 시작하거나 `/ \ : # ^ [ ] |`나 제어·방향 문자가 있으면 `Invalid("title")`이다.
 - `title_from(text: &str, suffix: &str) -> String`: 어떤 글이든 `create`가 받는 제목으로 바꾼다. 쓸 수 없는 글자는 공백으로 바꾸고 앞의 `.`과 공백을 뺀 뒤 NFC로 바꾸고, 뒤에 붙일 글까지 200바이트가 되게 글자 경계에서 자른다. 남는 글이 없으면 `노트`다.
 - `split(path)`은 경로를 폴더(맨 위면 빈 글)와 마지막 이름으로 나누고 `join(folder, name)`은 다시 잇는다. `stem(path)`은 끝의 `.md`를 대소문자를 가리지 않고 뺀다.

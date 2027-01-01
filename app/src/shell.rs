@@ -1,6 +1,7 @@
 mod access;
 mod agents;
 mod asks;
+mod attach;
 mod choice;
 mod cite;
 mod commands;
@@ -23,6 +24,7 @@ mod projects;
 mod recipes;
 mod regions;
 mod reopen;
+mod results;
 mod schedules;
 mod scripts;
 mod spaces;
@@ -35,11 +37,11 @@ use crate::note::Notes;
 use crate::talk::Talk;
 use commands::{
     ADD_PLAIN, ADOPT, ADVISE, ARCHIVE_SPACE, CAP, CHOOSE, CITE, COMMITTEE, CONFIRM, DROP_PROJECT,
-    ERASE, FIND_TAG, FORGET_PROFILE, GO_BODY, GO_TOOLBAR, HALT, HAND_OVER, HELPERS, JOURNAL, JUDGE,
-    KEEP_PROFILE, MAKE_SPACE, MANNER, NEAR_NOTES, NEW_AGENT, OPEN_PALETTE, OPEN_TERMINAL, ORGANIZE,
-    REOPEN, RESTORE_SPACE, RUN_COMMAND, SCRIPTS, SEARCH_NOTES, SEND, SESSION_NOTE, SHELVE,
-    SHOW_ASK, SHOW_FLOW, SHOW_ORGANIZED, SHOW_TASKS, SHOW_TERMINAL, SWITCH_NOTE, TAKE_ANSWER,
-    TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
+    ERASE, FIND_TAG, FORGET_PROFILE, GATHER_IN, GO_BODY, GO_TOOLBAR, HALT, HAND_OVER, HELPERS,
+    JOURNAL, JUDGE, KEEP_PROFILE, MAKE_SPACE, MANNER, NEAR_NOTES, NEW_AGENT, OPEN_PALETTE,
+    OPEN_TERMINAL, ORGANIZE, REOPEN, RESTORE_SPACE, RUN_COMMAND, SCRIPTS, SEARCH_NOTES, SEND,
+    SESSION_NOTE, SHELVE, SHOW_ASK, SHOW_FLOW, SHOW_ORGANIZED, SHOW_TASKS, SHOW_TERMINAL,
+    SWITCH_NOTE, TAKE_ANSWER, TOGGLE_CONTEXT, TOGGLE_SIDEBAR, UNSHELVE,
 };
 use context::{Context, Goal};
 use find::Finder;
@@ -50,8 +52,8 @@ use kestrel_proto::{Agent, Bond};
 use kestrel_search::rank;
 use kestrel_ui::{
     Action, Button, Capture, DisplayList, Edit, EditState, Event, Face, Field, FieldView, Font, Id,
-    Key, KeyEvent, KeyState, Label, Measure, NamedKey, PointerButton, PointerEvent, PointerKind,
-    Rect, Role, Row, Size, Tabs, Target, Targets, Tree, Widget,
+    Key, KeyEvent, KeyState, Label, Measure, NamedKey, Point, PointerButton, PointerEvent,
+    PointerKind, Rect, Role, Row, Size, Tabs, Target, Targets, Tree, Widget,
 };
 use places::Purpose;
 use projects::Projects;
@@ -188,6 +190,7 @@ pub(crate) struct Shell {
     unseen: HashSet<kestrel_base::id::Id>,
     export: Option<crate::output::Export>,
     requested: Option<u16>,
+    revealed: Option<PathBuf>,
     clock: fn() -> kestrel_base::Result<Date>,
     size: Cell<Option<Size>>,
     editor: Cell<Option<FieldView>>,
@@ -256,6 +259,7 @@ impl Shell {
             unseen: HashSet::new(),
             export: None,
             requested: None,
+            revealed: None,
             clock: || Ok(DateTime::now_local()?.date),
             size: Cell::new(None),
             editor: Cell::new(None),
@@ -509,9 +513,10 @@ impl Shell {
             self.show_palette(false, measure)?;
         }
         match command {
-            Binding::OPEN_FOLDER | Binding::OPEN_PROJECT | Binding::CLONE_INTO => {
-                self.requested = Some(command);
-            }
+            Binding::OPEN_FOLDER
+            | Binding::OPEN_PROJECT
+            | Binding::CLONE_INTO
+            | Binding::ATTACH => self.requested = Some(command),
             DROP_PROJECT => self.drop_project(),
             MAKE_SPACE => self.ask_branch(measure)?,
             ARCHIVE_SPACE => self.archive_space(),
@@ -575,6 +580,7 @@ impl Shell {
             SHOW_ORGANIZED if self.notes.is_some() => self.open_finder(ORGANIZED_TAB, measure)?,
             CONFIRM => self.ask_confirm(measure)?,
             ORGANIZE => self.ask_source(measure)?,
+            GATHER_IN => self.ask_shelf(measure)?,
             _ => self.note_command(command, measure)?,
         }
         Ok(())
@@ -629,7 +635,8 @@ impl Shell {
                 Ok(())
             }
             Action::Activate(id) if area == Area::Page => {
-                if !self.open_agent(agents::owner(id), measure)? {
+                let agent = self.open_agent(agents::owner(id), measure)?;
+                if !agent && !self.open_result(id, measure)? {
                     self.show_terminal(id);
                 }
                 Ok(())
@@ -919,6 +926,23 @@ impl Client for Shell {
             self.arrange(size, measure)?;
         }
         Ok(())
+    }
+
+    fn takes_files(&self) -> bool {
+        self.can_attach()
+    }
+
+    fn files(
+        &mut self,
+        files: Vec<PathBuf>,
+        at: Option<Point>,
+        measure: &dyn Measure,
+    ) -> Result<()> {
+        self.attach(&files, at, measure)
+    }
+
+    fn reveal(&mut self) -> Option<PathBuf> {
+        self.revealed.take()
     }
 
     fn badge(&self) -> usize {

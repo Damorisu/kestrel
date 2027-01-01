@@ -1,5 +1,6 @@
 use super::flow::{Kind, Log, Part, Record, TERMINAL};
 use super::places::{FIRST, NEW, Purpose, row as choice};
+use super::results::{Made, results};
 use super::scripts::{service_name, service_state};
 use super::{FLOW_TAB, FlowView, Palette};
 use super::{Shell, agents};
@@ -8,7 +9,7 @@ use crate::talk::{counted, length};
 use kestrel_base::id::Id as Key;
 use kestrel_base::time::DateTime;
 use kestrel_guard::{HIDDEN, mask};
-use kestrel_proto::{Agent, Call, Space, Stage, Terminal, clean_command};
+use kestrel_proto::{Agent, Call, Organized, Space, Stage, Terminal, clean_command};
 use kestrel_ui::{Id, Measure, Result, Role, Row};
 
 const MAX_RECENT: usize = 20;
@@ -125,6 +126,7 @@ pub(super) fn log(
     spaces: &[(&Space, u64)],
     terminals: &[&Terminal],
     crew: &[&Agent],
+    organized: &[Organized],
     id: impl Fn(Key) -> Option<Id>,
 ) -> Log {
     let alone = spaces.len() == 1;
@@ -177,10 +179,13 @@ pub(super) fn log(
     let asked = crew.iter();
     let asked =
         asked.filter_map(|one| Some(agents::records(one, ends(one.space, one.id)?, parent(one))));
-    let mut told: Vec<_> = told.flatten().chain(asked.flatten()).collect();
+    let made = results(&crew, organized, last, &id).into_iter();
+    let (results, saved): (Vec<_>, Vec<_>) = made.map(Made::apart).unzip();
+    let told = told.flatten().chain(asked.flatten()).chain(saved);
+    let mut told: Vec<_> = told.collect();
     told.sort_by_key(|(at, _)| *at);
     Log {
-        parts: rooms.chain(within).chain(shells).collect(),
+        parts: rooms.chain(within).chain(shells).chain(results).collect(),
         records: told.into_iter().map(|(_, record)| record).collect(),
     }
 }

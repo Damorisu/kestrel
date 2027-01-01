@@ -82,6 +82,7 @@ pub(crate) fn demo() -> Result<(Overview, Timeline)> {
         archived: false,
         away: false,
         note: None,
+        pulls: Vec::new(),
         kin: None,
     };
     let project = Project {

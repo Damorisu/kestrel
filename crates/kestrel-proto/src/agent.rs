@@ -3,6 +3,7 @@ use crate::label::{put_labels, read_labels};
 use crate::organized::read_note_path;
 use crate::project::{clean_name, is_path};
 use crate::setup::{PROVIDERS, Provider, Setup, read_model};
+use crate::source::{GITHUB, clean_repository};
 use crate::{Read, Refusal, number, read_flag, read_id, read_number, read_text, read_word};
 use crate::{object, text, word};
 use kestrel_base::id::Id;
@@ -19,6 +20,7 @@ pub const MAX_MOMENTS: usize = 400;
 pub const MAX_MODELS: usize = 64;
 pub const MAX_TRAIL: usize = 60;
 pub const MAX_BRIEF: usize = 64;
+pub const MAX_PULLS: usize = 8;
 const MAX_CALL: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,7 +102,15 @@ pub struct Agent {
     pub archived: bool,
     pub away: bool,
     pub note: Option<Noted>,
+    pub pulls: Vec<Pull>,
     pub kin: Option<Kin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pull {
+    pub at: u64,
+    pub repository: String,
+    pub number: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -462,6 +472,49 @@ impl Kin {
     }
 }
 
+impl Pull {
+    pub fn found(at: u64, line: &str) -> Option<Self> {
+        let (_, path) = line.split_once(GITHUB)?;
+        let mut parts = path.splitn(4, '/');
+        let (owner, name) = parts.next().zip(parts.next())?;
+        let number = parts
+            .next()
+            .filter(|kind| *kind == "pull")
+            .and(parts.next())?;
+        let end = number.find(|c: char| !c.is_ascii_digit());
+        let (number, rest) = number.split_at(end.unwrap_or(number.len()));
+        let more = |c: char| c.is_alphanumeric() || "/_-".contains(c);
+        let number = number.parse().ok().filter(|number| *number > 0)?;
+        let repository = format!("{owner}/{name}");
+        let known = clean_repository(&repository)?;
+        let whole = known == format!("{GITHUB}{repository}.git") && !rest.starts_with(more);
+        whole.then_some(Self {
+            at,
+            repository,
+            number,
+        })
+    }
+
+    pub fn address(&self) -> String {
+        format!("{GITHUB}{}/pull/{}", self.repository, self.number)
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.repository == other.repository && self.number == other.number
+    }
+
+    fn encode(&self) -> Value {
+        object([("at", number(self.at)), ("address", text(self.address()))])
+    }
+
+    fn decode(value: &Value) -> Read<Self> {
+        let address = read_text(value, "address")?;
+        let pull = Self::found(read_number(value, "at")?, address);
+        let pull = pull.filter(|pull| pull.address() == address);
+        pull.ok_or(Refusal::Invalid)
+    }
+}
+
 impl Agent {
     pub fn takes_notes(&self) -> bool {
         self.takes_helpers() && !self.condition.is_busy()
@@ -531,6 +584,10 @@ impl Agent {
             let note = object([("vault", text(&note.vault)), ("path", text(&note.path))]);
             members.insert("note".into(), note);
         }
+        if !self.pulls.is_empty() {
+            let pulls = self.pulls.iter().map(Pull::encode).collect();
+            members.insert("pulls".into(), Value::Array(pulls));
+        }
         if let Some(Kin { of, bond }) = &self.kin {
             let kin = [("of", text(of.to_string())), ("bond", text(bond.name()))];
             members.insert("kin".into(), object(kin));
@@ -589,6 +646,14 @@ impl Agent {
             archived: is_on(value, "archived")?,
             away: is_on(value, "away")?,
             note: value.get("note").map(Noted::read).transpose()?,
+            pulls: match value.get("pulls") {
+                None => Vec::new(),
+                Some(pulls) => {
+                    let pulls = pulls.as_array().filter(|all| all.len() <= MAX_PULLS);
+                    let pulls = pulls.ok_or(Refusal::Invalid)?.iter().map(Pull::decode);
+                    pulls.collect::<Read<_>>()?
+                }
+            },
             kin: value.get("kin").map(Kin::decode).transpose()?,
         })
     }

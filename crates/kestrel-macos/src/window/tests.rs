@@ -135,6 +135,7 @@ struct FakeState {
     timers: Vec<TimerEntry>,
     controller: Option<Weak<Controller<FakeHost>>>,
     folder_hook: Option<FolderHook>,
+    chosen: Vec<PathBuf>,
 
     initial_dark: bool,
     is_key: bool,
@@ -162,6 +163,7 @@ impl FakeState {
             timers: Vec::new(),
             controller: None,
             folder_hook: None,
+            chosen: Vec::new(),
 
             initial_dark: false,
             is_key: true,
@@ -286,6 +288,16 @@ impl Host for FakeHost {
 
     fn save_file(&self, main: &FakeToken, name: &str) -> Result<Option<PathBuf>> {
         self.choose_folder(main, name)
+    }
+    fn choose_files(&self, _: &FakeToken, prompt: &str) -> Result<Vec<PathBuf>> {
+        let mut st = self.0.borrow_mut();
+        st.events.push(format!("files:{prompt}"));
+        Ok(st.chosen.clone())
+    }
+    fn reveal(&self, _: &FakeToken, path: &Path) -> Result<()> {
+        let mut st = self.0.borrow_mut();
+        st.events.push(format!("reveal:{}", path.display()));
+        Ok(())
     }
     fn choose_folder(&self, main: &FakeToken, prompt: &str) -> Result<Option<PathBuf>> {
         let (hook, ctrl) = {

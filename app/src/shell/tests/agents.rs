@@ -36,6 +36,7 @@ pub(super) fn agent(project: &Project, title: &str) -> Agent {
         archived: false,
         away: false,
         note: None,
+        pulls: Vec::new(),
         kin: None,
     }
 }

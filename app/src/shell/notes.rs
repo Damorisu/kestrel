@@ -112,6 +112,7 @@ impl Shell {
             folder: !self.demo,
             vault: self.notes.is_some(),
             note: self.note().is_some(),
+            attach: self.can_attach(),
             tab: self.note().is_some() || self.finder().is_some() || self.talk().is_some(),
             edit: self.note().is_some_and(|note| !note.reading),
             entry: self.chosen().is_some(),
@@ -137,6 +138,7 @@ impl Shell {
             near: self.has_near(),
             confirm: self.confirming().is_some(),
             organize: self.can_organize(),
+            shelf: self.can_move_shelf(),
             helpers: self.can_allow_helpers(),
             consult: self.can_consult(),
             counsel: self.counsel().is_some(),
@@ -423,6 +425,9 @@ impl Shell {
             Some(Pick::Address(address)) => {
                 let from = self.note().map_or("", |note| &note.path);
                 let Some((path, place)) = local(from, &address) else {
+                    if self.reveal_linked(&address, false) {
+                        return Ok(());
+                    }
                     let notice = format!("바깥 주소: {}", shorten(&address));
                     self.notice = Some((Role::Focus, notice));
                     return Ok(());
@@ -446,8 +451,9 @@ impl Shell {
                 }
                 match found {
                     Some(id) => self.visit(id, Some(Goal::Place(place)), measure),
+                    None if note.contains('.') && self.reveal_linked(&note, true) => Ok(()),
                     None if is_attachment(&note) => {
-                        self.warn(format!("노트만 열 수 있습니다: {}", shorten(&note)));
+                        self.warn(format!("없는 파일입니다: {}", shorten(&note)));
                         Ok(())
                     }
                     None => {

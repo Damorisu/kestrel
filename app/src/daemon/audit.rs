@@ -113,6 +113,11 @@ pub(super) fn confirmed(dir: &Dir, entry: &Organized, digest: &str, at: u64) -> 
     settle(dir, "confirmed", members, at)
 }
 
+pub(super) fn placed(dir: &Dir, vault: &str, folder: &str, at: u64) -> Option<()> {
+    let members = [("vault", vault.to_owned()), ("folder", folder.to_owned())];
+    settle(dir, "placed", members, at)
+}
+
 pub(super) fn settled(dir: &Dir, judged: &Judged, at: u64) -> Option<()> {
     let members = [
         ("vault", judged.vault.clone()),

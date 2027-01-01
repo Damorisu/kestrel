@@ -35,7 +35,7 @@ pub(in crate::daemon) struct Client {
 
 enum Work {
     Tool {
-        origin: Option<Origin>,
+        origin: Option<Box<Origin>>,
         folder: String,
         name: String,
         args: Value,
@@ -279,7 +279,7 @@ impl Agents {
                 if !self.organized.is_open() {
                     return failed("정리 노트의 기록을 열 수 없어 저장하지 않습니다");
                 }
-                origin = Some(self.origin(agent, store, form)?);
+                origin = Some(Box::new(self.origin(agent, store, form)?));
                 (Deed::Write, title)
             }
             Action::Start(_) | Action::Wait(..) | Action::Tell(..) | Action::Stop(_) => {

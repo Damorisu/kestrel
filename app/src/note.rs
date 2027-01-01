@@ -456,6 +456,28 @@ impl Notes {
         }
     }
 
+    pub(crate) const fn takes_files(&self) -> bool {
+        matches!(self.store, Store::Folder(_))
+    }
+
+    pub(crate) fn attach(&self, from: &Path) -> Result<String> {
+        match &self.store {
+            Store::Folder(vault) => vault.attach(from),
+            Store::Demo { .. } => Err(Error::ReadOnly),
+        }
+    }
+
+    pub(crate) fn holds(&self, path: &str) -> bool {
+        matches!(&self.store, Store::Folder(vault) if vault.holds(path))
+    }
+
+    pub(crate) fn locate(&self, from: &str, target: &str, wiki: bool) -> Option<String> {
+        match &self.store {
+            Store::Folder(vault) => vault.locate(from, target, wiki).ok(),
+            Store::Demo { .. } => None,
+        }
+    }
+
     pub(crate) fn name(&self) -> String {
         shorten(self.store.name())
     }
@@ -523,7 +545,10 @@ impl Notes {
 
     pub(crate) fn knows(&self, from: &str, pick: &Pick) -> bool {
         match pick {
-            Pick::Note { note, .. } => note.is_empty() || self.index.named(note).is_some(),
+            Pick::Note { note, .. } => {
+                let known = note.is_empty() || self.index.named(note).is_some();
+                known || note.contains('.') && self.holds(note)
+            }
             Pick::Address(address) => {
                 let path = local(from, address).map(|(path, _)| path);
                 path.is_none_or(|path| path == from || self.index.placed(&path).is_some())
@@ -597,6 +622,12 @@ impl Notes {
                     && !e.path.chars().any(char::is_control)
             })
             .map(|e| e.path.as_str())
+    }
+
+    pub(crate) fn folders(&self) -> impl Iterator<Item = &str> {
+        let entries = self.index.entries().iter();
+        let folders = entries.filter(|entry| entry.kind == Kind::Folder);
+        folders.map(|entry| &*entry.path)
     }
 
     pub(crate) fn folder_at(&self, path: &str) -> Option<&Entry> {

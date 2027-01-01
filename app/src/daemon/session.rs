@@ -417,6 +417,7 @@ mod tests {
             archived: false,
             away: false,
             note: None,
+            pulls: Vec::new(),
             kin: None,
         }
     }
