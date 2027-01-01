@@ -383,7 +383,12 @@ impl Flow {
         let cell = |(at, (kinds, count, latest)): ((usize, usize), (Vec<&str>, u64, &FlowLink))| {
             let shown = kinds.iter().take(SHOWN_KINDS).copied().collect::<Vec<_>>();
             let more = if kinds.len() > SHOWN_KINDS { "…" } else { "" };
-            let text = format!("{count} {}{more}", shown.join("·"));
+            let failed = if latest.tone == Role::Danger {
+                " 실패"
+            } else {
+                ""
+            };
+            let text = format!("{count} {}{more}{failed}", shown.join("·"));
             Ok((
                 at,
                 Cell {

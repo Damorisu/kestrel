@@ -656,7 +656,7 @@ impl Shell {
             };
         };
         let setup = &agent.setup;
-        let state = format!("상태 {}", told(agent).0);
+        let state = format!("상태: {}", told(agent).0);
         let mut relations = match &setup.command {
             Some(command) => vec![shorten(command), UNASKED.to_owned(), state],
             None => {
@@ -664,9 +664,9 @@ impl Shell {
                 let cap = setup.cap.map(|cap| format!(" / {}", counted(cap)));
                 vec![
                     format!("{}{}", setup.provider.name(), model.collect::<String>()),
-                    format!("방식 {}", manner_name(setup.manner)),
+                    format!("방식: {}", manner_name(setup.manner)),
                     state,
-                    format!("토큰 {}{}", counted(agent.tokens), cap.unwrap_or_default()),
+                    format!("토큰: {}{}", counted(agent.tokens), cap.unwrap_or_default()),
                 ]
             }
         };
@@ -674,13 +674,13 @@ impl Shell {
             match s.target {
                 kestrel_proto::Target::Agent { agent: id } if id == agent.id => {
                     relations.push(format!(
-                        "하트비트 {} · {}",
+                        "하트비트: {} · {}",
                         s.cadence.label(),
                         super::schedules::detail(s)
                     ))
                 }
                 kestrel_proto::Target::Space { .. } if s.last_agent == Some(agent.id) => {
-                    relations.push(format!("일정 {}", s.name))
+                    relations.push(format!("일정: {}", s.name))
                 }
                 _ => {}
             }
@@ -690,10 +690,10 @@ impl Shell {
             None => relations.extend(setup.notes.as_ref().map(super::choice::scope_name)),
         }
         let note = agent.note.as_ref().map(|note| shorten(&note.path));
-        relations.extend(note.map(|note| format!("세션 노트 {note}")));
+        relations.extend(note.map(|note| format!("세션 노트: {note}")));
         relations.extend(self.projects.kinship(agent));
         if !agent.labels.is_empty() {
-            relations.insert(0, format!("라벨 {}", agent.labels.join(" · ")));
+            relations.insert(0, format!("라벨: {}", agent.labels.join(" · ")));
         }
         Summary {
             title: shorten(&agent.title),

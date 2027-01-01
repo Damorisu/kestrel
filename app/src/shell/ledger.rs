@@ -9,13 +9,17 @@ use kestrel_ui::{Id, Measure, Result, Role, Row};
 
 const HINT: &str = "증거 한 줄 (비우면 제안에 적힌 증거)";
 const ITEMS: &str = "판정할 항목";
+const STANDARD: &str = "판정 기준";
 const NO_EVIDENCE: &str = "증거를 적으세요";
 const TOO_LONG: &str = "증거는 500자까지입니다";
 const APART: &str = "표가 바뀌어 판정을 적지 못했습니다. 다시 골라 주세요";
 const DIRECT: u64 = FIRST + 1_000;
 const DISMISS: u64 = FIRST + 2_000;
 const EVIDENCE: u64 = FIRST + 3_000;
+const TOLD: u64 = FIRST + 10_000_000;
 const MAX_LINES: u64 = 100;
+const MAX_TOLD: usize = 3;
+const WITHIN: usize = 52;
 const BESIDE: usize = 40;
 const BELOW: usize = 64;
 
@@ -31,7 +35,7 @@ const fn label(verdict: Verdict) -> &'static str {
         Verdict::Pass => "PASS",
         Verdict::Fail => "FAIL",
         Verdict::Blocked => "BLOCKED",
-        Verdict::Unverified => "미확인",
+        Verdict::Unverified => "UNVERIFIED",
     }
 }
 
@@ -47,6 +51,15 @@ fn folded(text: &str, room: usize) -> Vec<String> {
     }
     lines.push(line);
     lines
+}
+
+fn told(text: &str, detail: String, from: u64) -> impl Iterator<Item = Row> {
+    let mut detail = Some(detail);
+    let lines = folded(text, WITHIN).into_iter().take(MAX_TOLD);
+    lines.zip(from..).map(move |(line, id)| Row {
+        detail: detail.take().unwrap_or_default(),
+        ..row(Id(id), line, false)
+    })
 }
 
 fn names(item: &Item) -> String {
@@ -150,7 +163,13 @@ impl Docket {
             detail: "노트는 그대로 둡니다".to_owned(),
             ..row(Id(DISMISS), "제안 반려", true)
         });
-        proposals.chain(direct).chain(dismiss).collect()
+        let item = &self.item;
+        let now = format!("지금 {}", label(item.verdict));
+        let standard = Some(&item.standard).filter(|text| !text.is_empty());
+        let standard = standard.map(|text| told(text, STANDARD.to_owned(), TOLD + MAX_LINES));
+        let asked = told(&item.told, now, TOLD).chain(standard.into_iter().flatten());
+        let rows = asked.chain(proposals).chain(direct).chain(dismiss);
+        rows.collect()
     }
 
     fn verdict(&self, chosen: Id, written: &str) -> Option<(Verdict, String)> {

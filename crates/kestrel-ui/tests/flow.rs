@@ -261,6 +261,21 @@ fn a_card_tied_twice_pulls_no_harder() {
 }
 
 #[test]
+fn a_failure_is_written_and_not_only_coloured() {
+    let nodes = [node(1, 0), node(2, 1)];
+    let shown = |tone: Role, last: usize| {
+        let run = FlowLink {
+            tone,
+            last,
+            ..link(1, 2, "명령", 2)
+        };
+        build(&nodes, &[run, link(1, 2, "지시", 1)]).unwrap()
+    };
+    assert_eq!(spots(&shown(Role::Danger, 1), "3 명령·지시 실패").len(), 1);
+    assert_eq!(spots(&shown(Role::Warning, 1), "3 명령·지시").len(), 1);
+}
+
+#[test]
 fn every_exchange_is_counted_once_in_the_matrix() {
     let flow = sample();
     for (cell, expected) in [

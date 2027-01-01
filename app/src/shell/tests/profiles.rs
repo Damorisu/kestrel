@@ -99,7 +99,7 @@ fn a_manner_is_chosen_first_and_later_changed_only_by_a_person() {
     let added = Happening::Answer(run, Ok(Reply::Added(worker.id)));
     tied.happen([overview(&hawk, from_ref(&worker), &[]), added]);
     assert_eq!(tied.sees(Area::Manner), "");
-    assert!(tied.sees(Area::Summary).contains("방식 읽기만"));
+    assert!(tied.sees(Area::Summary).contains("방식: 읽기만"));
     tied.asks();
     let mut change = |by_hand| {
         command(&mut tied.shell, MANNER);
@@ -331,7 +331,7 @@ fn only_a_person_starts_or_tells_a_command_without_approval() {
     assert_eq!(tied.sees(Area::Foot), "승인 없음 · 일하는 중");
     let about = tied.sees(Area::Summary);
     assert!(
-        about.contains("/bin/sh a.sh|승인 없음|상태 일하는 중"),
+        about.contains("/bin/sh a.sh|승인 없음|상태: 일하는 중"),
         "{about}"
     );
     assert!(!about.contains("토큰"));

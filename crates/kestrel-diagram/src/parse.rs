@@ -2,7 +2,7 @@ use super::{
     Access, Diagram, Dir, Edge, Event, Kind, MAX_BYTES, MAX_DEPTH, MAX_EDGES, MAX_NODES, Node,
     ROOT, Result, Shape, Stroke, Tip, Trouble, Why,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 const LINE_COST: usize = 64;
 
@@ -142,14 +142,15 @@ struct Parser<'a> {
     period: Option<usize>,
     section: usize,
     number: Option<(i64, i64)>,
-    fixed: std::collections::HashSet<usize>,
+    fixed: HashSet<usize>,
+    links: HashSet<&'a str>,
     expanded: usize,
     bands: usize,
 }
 pub fn read(text: &str) -> std::result::Result<Diagram, Trouble> {
     if text.len() > MAX_BYTES {
         return Err(Trouble {
-            line: 1 + text.bytes().take(MAX_BYTES).filter(|b| *b == b'\n').count(),
+            line: Some(1 + text.bytes().take(MAX_BYTES).filter(|b| *b == b'\n').count()),
             why: Why::TooLong,
         });
     }
@@ -168,20 +169,27 @@ pub fn read(text: &str) -> std::result::Result<Diagram, Trouble> {
         period: None,
         section: ROOT,
         number: None,
-        fixed: Default::default(),
+        fixed: HashSet::new(),
+        links: HashSet::new(),
         expanded: 0,
         bands: 0,
     };
     let mut header = false;
     let mut started = false;
-    let mut skip = None;
+    let mut skip: Option<(&str, usize)> = None;
     let mut line = 1;
     for (i, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         line = i + 1;
-        let err = |why| Trouble { line, why };
+        let err = |why| Trouble {
+            line: Some(line),
+            why,
+        };
         let s = raw.trim();
-        if let Some(end) = skip {
-            if s.contains(end) {
+        if let Some((end, _)) = skip {
+            if let Some((_, rest)) = s.split_once(end) {
+                if !rest.trim().is_empty() {
+                    return Err(err(Why::Syntax));
+                }
                 skip = None
             }
             continue;
@@ -200,7 +208,7 @@ pub fn read(text: &str) -> std::result::Result<Diagram, Trouble> {
         if s.starts_with("%%") {
             let opened = s.matches('{').count() > s.matches('}').count();
             if s.starts_with("%%{") && !s.contains("}%%") && opened {
-                skip = Some("}%%")
+                skip = Some(("}%%", line))
             }
             continue;
         }
@@ -208,8 +216,13 @@ pub fn read(text: &str) -> std::result::Result<Diagram, Trouble> {
             header = true;
             continue;
         }
-        if s.starts_with("accDescr") && s.contains('{') && !s.contains('}') {
-            skip = Some("}");
+        let described = s.strip_prefix("accDescr").map(str::trim_start);
+        if let Some(text) = described.and_then(|text| text.strip_prefix('{')) {
+            match text.split_once('}') {
+                None => skip = Some(("}", line)),
+                Some((_, rest)) if rest.trim().is_empty() => {}
+                Some(_) => return Err(err(Why::Syntax)),
+            }
             continue;
         }
         let indent = raw.chars().take_while(|c| c.is_whitespace()).count();
@@ -254,7 +267,7 @@ pub fn read(text: &str) -> std::result::Result<Diagram, Trouble> {
             if matches!(key, "accTitle" | "accDescr")
                 || p.diagram.kind == Kind::Flowchart
                     && matches!(key, "style" | "classDef" | "class" | "linkStyle" | "click")
-                || ["accTitle:", "accDescr:", "accDescr{", ":::", "::icon("]
+                || ["accTitle:", "accDescr:", ":::", "::icon("]
                     .iter()
                     .any(|k| s.starts_with(k))
             {
@@ -269,15 +282,16 @@ pub fn read(text: &str) -> std::result::Result<Diagram, Trouble> {
             .map_err(err)?;
         }
     }
-    if !p.frames.is_empty() || p.diagram.kind == Kind::Flowchart && !p.stack.is_empty() {
+    let open = !p.frames.is_empty() || p.diagram.kind == Kind::Flowchart && !p.stack.is_empty();
+    if open || skip.is_some() {
         return Err(Trouble {
-            line,
+            line: Some(skip.map_or(line, |(_, from)| from)),
             why: Why::Syntax,
         });
     }
     if p.diagram.nodes.iter().all(|n| n.shape == Shape::Band) {
         return Err(Trouble {
-            line,
+            line: Some(line),
             why: Why::Empty,
         });
     }
@@ -363,7 +377,8 @@ impl<'a> Parser<'a> {
         }
         let start = source.find(['[', '(', ')', '{']).unwrap_or(source.len());
         let rest = tail(source, start);
-        let (shape, text) = if rest.is_empty() {
+        let is_text = head(source, start).contains(char::is_whitespace);
+        let (shape, text) = if rest.is_empty() || is_text {
             (Shape::Box, label(source))
         } else if rest.starts_with(')') {
             let (opening, closing) = if rest.starts_with("))") {
@@ -439,18 +454,14 @@ impl<'a> Parser<'a> {
     fn sequence(&mut self, s: &'a str, key: &'a str, arg: &'a str) -> Result<()> {
         let ev = match key {
             "participant" | "actor" => {
-                let (name, meta) = arg
-                    .split_once("@{")
-                    .map_or((arg, ""), |(a, b)| (a.trim(), b));
+                let (name, meta) = match arg.split_once("@{") {
+                    Some((name, meta)) => (name.trim(), meta.strip_suffix('}').ok_or(Why::Syntax)?),
+                    None => (arg, ""),
+                };
                 let (id, rest) = words(name);
-                let alias = if !rest.is_empty() || meta.is_empty() {
-                    if rest.is_empty() {
-                        id
-                    } else {
-                        rest.strip_prefix("as ").ok_or(Why::Syntax)?
-                    }
-                } else {
-                    attr(meta.strip_suffix('}').ok_or(Why::Syntax)?, "alias").unwrap_or(id)
+                let alias = match rest {
+                    "" => attr(meta, "alias").unwrap_or(id),
+                    rest => rest.strip_prefix("as ").ok_or(Why::Syntax)?,
                 };
                 self.named(
                     id,
@@ -533,7 +544,7 @@ impl<'a> Parser<'a> {
                         })
                         .ok_or(Why::Syntax)?;
                     let (a, b) = names.split_once(',').unwrap_or((names, names));
-                    if b.contains(',') || side != 0 && a != b {
+                    if b.contains(',') || side != 0 && names.contains(',') {
                         return Err(Why::Syntax);
                     }
                     let a = self.named(a.trim(), None)?;
@@ -643,14 +654,11 @@ impl<'a> Parser<'a> {
                 }
             }
             _ => {
-                if let Some(id) = s.split_once("@{").map(|(id, _)| id)
-                    && id.trim().starts_with('e')
-                    && id
-                        .trim()
-                        .get(1..)
-                        .is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
+                if let Some((id, meta)) = s.split_once("@{")
+                    && self.is_link(id.trim(), meta)
                 {
-                    return Ok(());
+                    let (.., rest) = shape(tail(s, id.len()))?;
+                    return rest.trim().is_empty().then_some(()).ok_or(Why::Syntax);
                 }
                 let (mut left, mut rest) = self.list(s)?;
                 if rest.is_empty() && self.stack.is_empty() {
@@ -661,6 +669,7 @@ impl<'a> Parser<'a> {
                         && let Some((id, r)) = rest.split_once('@')
                         && id.chars().all(|c| c.is_alphanumeric() || c == '_')
                     {
+                        self.links.insert(id);
                         rest = r.trim_start();
                     }
                     let (stroke, span, text, r) = link(rest)?;
@@ -676,6 +685,15 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(())
+    }
+    fn is_link(&self, id: &str, meta: &str) -> bool {
+        let number = id.strip_prefix('e').unwrap_or_default();
+        let usual = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        let meta = meta.split_once('}').map_or(meta, |(meta, _)| meta);
+        let draws = ["shape", "label"]
+            .iter()
+            .any(|key| attr(meta, key).is_some());
+        self.links.contains(id) || usual && !draws
     }
     fn list(&mut self, mut s: &'a str) -> Result<(Vec<usize>, &'a str)> {
         let mut ids = Vec::new();
@@ -822,7 +840,8 @@ fn link(s: &str) -> Result<(Stroke, usize, String, &str)> {
         return Err(Why::Unsupported);
     }
     let mut text = String::new();
-    if tail(r, 2).starts_with(char::is_whitespace) {
+    let told = tail(r, 2).starts_with(char::is_whitespace);
+    if told {
         let end = if dash {
             ".-"
         } else if bold {
@@ -869,6 +888,9 @@ fn link(s: &str) -> Result<(Stroke, usize, String, &str)> {
     r = r.trim_start();
     if let Some(v) = r.strip_prefix('|') {
         let (t, next) = v.split_once('|').ok_or(Why::Syntax)?;
+        if told {
+            return Err(Why::Syntax);
+        }
         text = label(t);
         r = next
     }
