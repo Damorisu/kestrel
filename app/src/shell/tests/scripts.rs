@@ -140,6 +140,44 @@ fn what_will_run_is_read_before_it_is_trusted() {
 }
 
 #[test]
+fn what_a_row_says_is_what_it_does() {
+    let hawk = project("매", None);
+    let space = hawk.spaces[0].id;
+    let known = scripts(space, true);
+    let mut tied = Tied::new(std::slice::from_ref(&hawk));
+    press_text(&mut tied.shell, Area::Tree, "매");
+    let running = Terminal {
+        service: Some(Service {
+            part: Part::Server,
+            name: "웹".into(),
+            port: None,
+            healthy: None,
+            restarts: 0,
+        }),
+        ..super::terminals::terminal(&hawk, 1, None)
+    };
+    let live = std::slice::from_ref(&running);
+    for (before, after, row, wanted) in [
+        (live, &[][..], "서버 웹 끄기", None),
+        (&[][..], live, "서버 웹 켜기", Some(launch(&known, "웹"))),
+    ] {
+        seen(&mut tied, &hawk, before);
+        command(&mut tied.shell, SCRIPTS);
+        hear(&mut tied, space, Some(known.clone()));
+        typed(&mut tied.shell, "웹");
+        assert!(tied.sees(Area::Results).contains(row));
+        seen(&mut tied, &hawk, after);
+        enter(&mut tied, true);
+        let all = [Some(Call::Scripts { space }), wanted.clone()];
+        let all: Vec<_> = all.into_iter().flatten().collect();
+        assert_eq!(asked(&tied), all);
+        if wanted.is_none() {
+            assert_eq!(super::agents::told(&tied).1, "이미 끝난 서버입니다");
+        }
+    }
+}
+
+#[test]
 fn a_new_workspace_is_prepared_and_an_old_one_cleaned() {
     let mut hawk = project("매", Some("main"));
     let space = Key::new().unwrap();

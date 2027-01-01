@@ -1,7 +1,9 @@
 use super::notes::{Folder, meeting, rewrite, shown, vault, writing};
 use super::*;
-use crate::shell::commands::{OPEN_PALETTE, READ_OR_EDIT, UNDO};
+use crate::shell::attach::Copying;
+use crate::shell::commands::{CLOSE_TAB, OPEN_PALETTE, READ_OR_EDIT, UNDO};
 use kestrel_macos::CoreMeasure;
+use kestrel_vault::Error;
 use std::fs;
 
 const NOTE: &str = "회의/첫 모임.md";
@@ -18,6 +20,16 @@ fn outside(names: &[&str]) -> (Folder, Vec<PathBuf>) {
 
 fn give(shell: &mut Shell, files: Vec<PathBuf>, at: Option<Point>) {
     shell.files(files, at, &Fixed).unwrap();
+    copied(shell);
+}
+
+fn copied(shell: &mut Shell) {
+    let clock = Instant::now();
+    while shell.copying.is_some() {
+        assert!(clock.elapsed() < Duration::from_secs(20));
+        shell.on_tick(Instant::now()).unwrap();
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 fn text(shell: &Shell) -> &str {
@@ -154,6 +166,100 @@ fn a_link_to_an_attached_file_shows_it_in_finder() {
         (Role::Danger, "없는 파일입니다: 없는 것.pdf")
     );
     assert!(!folder.0.join("없는 것.pdf.md").exists());
+}
+
+#[test]
+fn a_linked_file_without_an_ending_is_shown_too() {
+    let folder = Folder::with_notes();
+    let (_away, files) = outside(&["LICENSE"]);
+    let mut shell = meeting(&folder);
+    give(&mut shell, files, None);
+    assert!(text(&shell).ends_with("[[첨부/LICENSE]]\n"));
+    press_text(&mut shell, Area::Page, "첨부/LICENSE");
+    assert_eq!(shell.reveal(), Some(folder.0.join("첨부/LICENSE")));
+    assert!(!folder.0.join("첨부/LICENSE.md").exists());
+}
+
+#[test]
+fn a_link_that_does_not_fit_is_not_called_attached() {
+    let folder = Folder::with_notes();
+    folder.write(NOTE, &"ab\n\n".repeat((4 << 20) / 4));
+    let (_away, files) = outside(&["문서.pdf"]);
+    let mut shell = meeting(&folder);
+    give(&mut shell, files, None);
+    let (role, told) = notice(&shell);
+    assert!(
+        role == Role::Danger && told.contains("링크를 적지 못했습니다 · 4 MiB"),
+        "{told}"
+    );
+    assert_eq!(text(&shell).len(), 4 << 20);
+    assert!(folder.0.join("첨부/문서.pdf").is_file());
+}
+
+#[test]
+fn writing_goes_on_while_files_are_copied() {
+    let folder = Folder::with_notes();
+    let mut shell = writing(&folder);
+    rewrite(&mut shell, "글", &Fixed);
+    let (tell, told) = std::sync::mpsc::channel();
+    let files = ["a.pdf", "b.pdf", "c.pdf"].map(PathBuf::from).to_vec();
+    let note = shell.note().unwrap().id;
+    shell.copying = Some(Copying {
+        note,
+        files: files.clone(),
+        done: 0,
+        links: Vec::new(),
+        failed: None,
+        told,
+    });
+    assert!(!shell.takes_files());
+    tell.send(Ok("첨부/a.pdf".to_owned())).unwrap();
+    assert!(shell.on_tick(Instant::now()).unwrap());
+    assert_eq!(notice(&shell), (Role::Focus, "첨부하는 중… 1/3"));
+    typed(&mut shell, " 더");
+    assert_eq!(text(&shell), "글 더");
+    tell.send(Err(Error::Limit("attachment"))).unwrap();
+    press_text(&mut shell, Area::Tree, "자료");
+    shell.on_tick(Instant::now()).unwrap();
+    assert!(shell.copying.is_some());
+    drop(tell);
+    copied(&mut shell);
+    let why = "200 MB를 넘는 파일은 첨부할 수 없습니다: b.pdf";
+    assert_eq!(notice(&shell), (Role::Danger, why));
+    press_text(&mut shell, Area::Tabs, "첫 모임");
+    assert_eq!(text(&shell), "글 더[[첨부/a.pdf]]");
+    assert!(shell.takes_files());
+}
+
+#[test]
+fn files_for_a_closed_note_or_another_vault_are_linked_nowhere() {
+    let folder = Folder::with_notes();
+    let mut shell = meeting(&folder);
+    let start = |shell: &mut Shell| {
+        let (tell, told) = std::sync::mpsc::channel();
+        let note = shell.note().unwrap().id;
+        shell.copying = Some(Copying {
+            note,
+            files: vec![PathBuf::from("a.pdf")],
+            done: 0,
+            links: Vec::new(),
+            failed: None,
+            told,
+        });
+        tell.send(Ok("첨부/a.pdf".to_owned())).unwrap();
+    };
+    start(&mut shell);
+    command(&mut shell, CLOSE_TAB);
+    copied(&mut shell);
+    assert!(notice(&shell).1.contains("노트가 닫혔습니다"));
+    press_text(&mut shell, Area::Tree, "첫 모임");
+    let before = text(&shell).to_owned();
+    start(&mut shell);
+    let other = Folder::with_notes();
+    shell.open_vault(&other.0).unwrap();
+    assert!(shell.copying.is_none());
+    assert_eq!(folder.read(NOTE), before);
+    assert_eq!(other.read(NOTE), before);
 }
 
 #[test]

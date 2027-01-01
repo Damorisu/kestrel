@@ -451,7 +451,7 @@ impl Shell {
                 }
                 match found {
                     Some(id) => self.visit(id, Some(Goal::Place(place)), measure),
-                    None if note.contains('.') && self.reveal_linked(&note, true) => Ok(()),
+                    None if self.reveal_linked(&note, true) => Ok(()),
                     None if is_attachment(&note) => {
                         self.warn(format!("없는 파일입니다: {}", shorten(&note)));
                         Ok(())
@@ -565,6 +565,7 @@ impl Shell {
             }
         };
         let before = self.notes.replace(notes);
+        self.copying = None;
         if let Err(error) = self.list() {
             self.notes = before;
             self.list()?;
@@ -637,7 +638,8 @@ impl Shell {
             .notes
             .as_ref()
             .map_or_else(Vec::new, |notes| notes.due(now));
-        let mut changed = self.hear(now)? || !due.is_empty();
+        let copied = self.finish_copy(Duration::ZERO)?;
+        let mut changed = self.hear(now)? || copied || !due.is_empty();
         let saved = self.save_all(due);
         self.tell(saved)?;
         if let Some((notes, id)) = self.notes.as_mut().zip(self.tabs.selected()) {

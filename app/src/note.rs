@@ -35,8 +35,9 @@ use reader::Reader;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::thread;
 use std::time::{Duration, Instant};
 use store::Store;
 
@@ -55,6 +56,8 @@ struct Unsaved {
     first: Instant,
     last: Instant,
 }
+
+pub(crate) type Source = (PathBuf, Option<String>);
 
 pub(crate) struct Heading {
     pub(crate) level: usize,
@@ -267,7 +270,10 @@ impl Note {
 
     pub(crate) fn rewrite(&mut self, range: Range<usize>, text: &str) -> Result<()> {
         let written = self.editor.replace(range, text);
-        written.map_err(|_| Error::Invalid("row"))?;
+        written.map_err(|error| match error {
+            kestrel_ui::Error::Limit(_) => Error::Limit("note bytes"),
+            _ => Error::Invalid("row"),
+        })?;
         self.touch();
         self.parse()
     }
@@ -299,13 +305,17 @@ pub(crate) const fn is_entry(id: Id) -> bool {
     id.0 >= FIRST_ID
 }
 
-fn title_of(text: &[Inline]) -> String {
-    let title = shorten(&plain(text));
+fn heading_of(text: &[Inline]) -> String {
+    let title = plain(text);
     if title.trim().is_empty() {
         "(빈 제목)".to_owned()
     } else {
         title
     }
+}
+
+fn title_of(text: &[Inline]) -> String {
+    shorten(&heading_of(text))
 }
 
 impl Notes {
@@ -460,11 +470,22 @@ impl Notes {
         matches!(self.store, Store::Folder(_))
     }
 
-    pub(crate) fn attach(&self, from: &Path) -> Result<String> {
-        match &self.store {
-            Store::Folder(vault) => vault.attach(from),
-            Store::Demo { .. } => Err(Error::ReadOnly),
-        }
+    pub(crate) fn attach(&self, files: Vec<Source>) -> Result<Receiver<Result<String>>> {
+        let Store::Folder(vault) = &self.store else {
+            return Err(Error::ReadOnly);
+        };
+        let (vault, (tell, told)) = (vault.try_clone()?, channel());
+        let copy = move || {
+            for (file, inside) in files {
+                let placed = inside.map_or_else(|| vault.attach(&file), Ok);
+                if tell.send(placed).is_err() {
+                    break;
+                }
+            }
+        };
+        let started = thread::Builder::new().name("attach".into()).spawn(copy);
+        let failed = |error| Error::File(kestrel_base::Error::Io(error));
+        started.map(|_| told).map_err(failed)
     }
 
     pub(crate) fn holds(&self, path: &str) -> bool {

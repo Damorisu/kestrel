@@ -102,6 +102,11 @@ fn organized_notes_are_listed_by_standing_and_kept_by_hand() {
         digest: digest(&text),
     };
     tied.asks();
+    let before = super::widths(&mut tied.shell);
+    command(&mut tied.shell, CONFIRM);
+    write(&mut tied, "그대로 두기", true);
+    assert_eq!(super::widths(&mut tied.shell), before);
+    assert_eq!(tied.asks(), []);
     for (by_hand, asked) in [(false, vec![]), (true, vec![call.clone()])] {
         command(&mut tied.shell, CONFIRM);
         write(&mut tied, "확정하기", by_hand);

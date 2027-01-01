@@ -211,6 +211,9 @@ fn a_profile_is_chosen_with_the_tool_and_forgotten_by_a_person() {
     let first = "PR을 읽을 때|검토|승인 없음 · /bin/sh a.sh|도구|";
     assert!(rows.starts_with(first), "{rows}");
     write(&mut tied, "검토", false);
+    assert_ne!(tied.shell.projects.choice(), review);
+    command(&mut tied.shell, CHOOSE);
+    write(&mut tied, "검토", true);
     let shown = [Area::Choice, Area::Manner, Area::Cap].map(|area| tied.sees(area));
     let expected = ["agy · b-2  ▾", "읽기만  ▾", "상한 5,000,000  ▾"];
     assert_eq!(shown, expected);
@@ -288,7 +291,7 @@ fn only_a_person_starts_or_tells_a_command_without_approval() {
     let profiles = [named("도구", "", plain())];
     let mut tied = start(&hawk, &profiles);
     command(&mut tied.shell, CHOOSE);
-    write(&mut tied, "도구", false);
+    write(&mut tied, "도구", true);
     assert_eq!(tied.sees(Area::Choice), "/bin/sh a.sh  ▾");
     assert_eq!(
         (tied.sees(Area::Manner), tied.sees(Area::Cap)),

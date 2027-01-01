@@ -5,7 +5,7 @@ use super::projects::{Tied, project};
 use super::*;
 use crate::link::Happening;
 use crate::note::ledger::read;
-use crate::shell::commands::JUDGE;
+use crate::shell::commands::{JUDGE, READ_OR_EDIT};
 use kestrel_base::id::Id as Key;
 use kestrel_proto::{Call, Judged, Ledger, Overview, Project, Proposal, Refusal, Reply, Verdict};
 
@@ -128,4 +128,35 @@ fn what_a_person_did_not_settle_stays_open() {
     let ids = vec![ledger.proposals[2].id];
     assert_eq!(asked(&tied), [Call::Dismiss { ids }]);
     assert_eq!(folder.read("원장.md"), text);
+}
+
+#[test]
+fn a_table_that_changed_outside_is_not_settled() {
+    let folder = Folder::new();
+    folder.write("원장.md", TEXT);
+    let hawk = project("매", None);
+    let mut tied = Tied::new(std::slice::from_ref(&hawk));
+    tied.shell.open_vault(&folder.0).unwrap();
+    seen(&mut tied, &hawk, 1);
+    press_text(&mut tied.shell, Area::Tree, "원장");
+    let judge = |tied: &mut Tied| {
+        command(&mut tied.shell, JUDGE);
+        typed(&mut tied.shell, "K2");
+        enter(tied, true);
+        typed(&mut tied.shell, "봄");
+    };
+    judge(&mut tied);
+    let other = TEXT.replace("저장해", "저장하지 마");
+    folder.write("원장.md", &other);
+    enter(&mut tied, true);
+    assert!(told(&tied).1.contains("표가 바뀌어"), "{:?}", told(&tied));
+    assert_eq!(folder.read("원장.md"), other);
+    command(&mut tied.shell, READ_OR_EDIT);
+    typed(&mut tied.shell, "쓰던 글");
+    judge(&mut tied);
+    let third = other.replace("지워", "두어");
+    folder.write("원장.md", &third);
+    enter(&mut tied, true);
+    assert_eq!(asked(&tied), []);
+    assert_eq!(folder.read("원장.md"), third);
 }

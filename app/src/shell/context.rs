@@ -1,4 +1,4 @@
-use super::{Palette, Shell, ledger::Docket, regions::Area};
+use super::{Palette, Shell, ledger::Docket, places::Purpose, regions::Area};
 use crate::note::{Heading, Note, Notes, Pick, shorten};
 use kestrel_md::{Span, parse};
 use kestrel_ui::{Event, Id, Measure, Rect, Result, Row, Tree, Widget, visible};
@@ -403,10 +403,13 @@ impl Shell {
         let tag = rows.into_iter().flatten().find(|row| row.id == id);
         let tag = tag.filter(|_| id.0 / SHARE == TAGS.0);
         let tag = tag.map(|row| row.title.trim_start_matches('#').to_owned());
-        let place = self.palette.as_mut().and_then(|palette| palette.place(id));
+        let palette = self.palette.as_mut();
+        let asked = palette.map(|p| (matches!(p.purpose, Purpose::Open), p.place(id)));
         self.show_palette(false, measure)?;
-        if let Some(place) = place {
-            return self.put(place, measure);
+        match asked {
+            Some((_, Some(place))) => return self.put(place, measure),
+            Some((false, None)) => return Ok(()),
+            _ => {}
         }
         match (tag, u16::try_from(id.0)) {
             (Some(tag), _) => self.show_tagged(&tag, measure),
