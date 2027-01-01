@@ -14,6 +14,7 @@ mod unicode;
 mod visit;
 
 pub use property::{Property, Value};
+pub use table::cells;
 pub use visit::Part;
 
 use std::ops::Range;

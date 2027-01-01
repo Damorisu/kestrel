@@ -60,6 +60,9 @@
 | `Adopt` | `session.adopt` | space, session | 새 에이전트의 번호 | **App만** |
 | `Organized` | `organized.list` | vault | 그 볼트의 `Organized` 목록 | **App만** |
 | `Confirm` | `organized.keep` | id, path, digest | 없음 | **App만** |
+| `Ledger` | `ledger.list` | vault | 그 볼트의 `Ledger` | **App만** |
+| `Judge` | `ledger.judge` | vault, path, item, digest | 없음 | **App만** |
+| `Dismiss` | `ledger.dismiss` | ids | 없음 | **App만** |
 
 - 역할이 할 수 없는 요청은 먼저 `Denied`로 답한다.
 
@@ -86,7 +89,8 @@
 - `Noted { vault, path }`: 에이전트의 세션 노트가 있는 볼트의 절대 경로와 볼트 안의 경로다. `Agent`의 `note`이고 없으면 쓰지 않는다. `overview`의 `journal`은 세션 노트를 남기는 볼트의 절대 경로이고 남기지 않으면 없다.
 - `Kin { of, bond }`: 다른 에이전트에 딸린 에이전트의 `kin`이다. `of`는 그 에이전트의 번호, `Bond`는 `Helper`(하위)·`Advisor`(조언)·`Member`(위원)·`Heir`(인계)다. 없으면 쓰지 않는다. 받는 쪽은 그 에이전트가 목록에 없으면 홀로인 것으로 본다. `agent.recipe`의 `bond`에 `Helper`는 쓸 수 없고, 조언과 위원은 방식이 `Reads`이고 `helpers`가 거짓이어야 한다.
 - `Session { id, title, changed }`: claude CLI로 나눈 세션이다. `id`는 영숫자와 `-_`이고 `-`로 시작하지 않는다(`is_session`). 목록은 50개까지다. `Agent`의 `away`는 그 세션이 Ghostty에서 이어 열려 있는지이고 거짓이면 쓰지 않는다.
-- `Organized { id, vault, path, form, agent, sources, created, kept }`: 데몬이 기억하는 정리 노트다. `path`는 저장할 때의 경로, `sources`는 원본 노트의 이름, `kept`는 확정한 본문의 SHA-256(소문자 16진 64자)이고 확정하지 않았으면 없다. `overview`의 `organized`는 목록이 바뀔 때마다 느는 수이고 0이면 쓰지 않는다. 창은 이것이 바뀌면 목록을 다시 받는다. 목록은 5,000개, 원본은 200개까지다.
+- `Organized { id, vault, path, form, agent, sources, created, kept }`: 데몬이 기억하는 정리 노트다. `path`는 저장할 때의 경로, `sources`는 원본 노트의 이름, `kept`는 확정한 본문의 SHA-256(소문자 16진 64자)이고 확정하지 않았으면 없다. `overview`의 `organized`는 이 목록이나 원장의 기록이 바뀔 때마다 느는 수이고 0이면 쓰지 않는다. 창은 이것이 바뀌면 둘을 다시 받는다. 목록은 5,000개, 원본은 200개까지다.
+- `Ledger { proposals, judged }`: 요구 원장의 기록이다. `Proposal { id, vault, path, item, verdict, evidence, agent, title, at }`는 에이전트의 제안, `Judged { vault, path, item, digest }`는 사람이 확정한 줄과 그 SHA-256이다. `Verdict`는 `Pass`·`Fail`·`Blocked`·`Unverified`다. 번호는 40자(`clean_item`), 증거는 한 줄 500자(`clean_evidence`), 제안은 500개, 확정은 10,000개까지다.
 - `Timeline { first, moments }`: `first`는 첫 기록의 번호다. 번호는 에이전트마다 0부터 하나씩 는다. 기록을 보내는 쪽은 한 줄이 `MAX_REPLY` 안에 들도록 나눠 보낸다.
 - `Refusal`: `Denied`(1)·`Missing`(2)·`Taken(Id)`(3)·`Unusable`(4)·`Full`(5)·`Unsaved`(6)·`Stranger`(7)·`Absent`(8, Ghostty 없음)·`Barred`(9, 자동화 거절)·`Disabled`(10, 제어 꺼짐)·`Unopened`(11, 열기 실패)·`Exists`(12, 같은 이름의 브랜치나 폴더)·`Unversioned`(13, git 저장소의 맨 위가 아님)·`Unsafe`(14, 위험한 저장소 설정)·`Offline`(15)·`Unseen`(16, 없거나 권한 없음)·`Gitless`(17, git 없음)·`Failed`(18, 그 밖의 git 실패)·`Uninstalled`(19, 에이전트 프로그램 없음)·`Busy`(20, 다른 판의 데몬이 에이전트를 돌리는 중)·`Unstarted`(21, 띄우지 못함)·`Armed`(22, 작업 폴더에 도구가 묻지 않고 실행하는 파일이 있음)·`Unguarded`(23, 도구가 묻지 않게 설정됨)·`Spent`(24, 토큰 상한에 닿음)·`Working`(25, 에이전트가 일하는 중)·`Away`(26, Ghostty에서 이어 열려 있음)·`Unknown`(−32601)·`Invalid`(−32602). 괄호 안은 JSON-RPC 오류 번호이고, 글은 고정된 영어 문장이다. `Taken`만 `data`에 이미 있는 번호를 담는다. 모르는 번호는 `Invalid`로 읽는다.
 - `request`·`answer`·`notice`가 줄을 만들고 `read_request`·`read_incoming`이 읽는다. 만든 것을 읽으면 같다. 모르는 멤버는 무시하고, 빠졌거나 형이 다르거나 한도를 넘는 멤버는 `Invalid`다.
@@ -96,5 +100,5 @@
 
 1. 모든 요청·결과·알림·거절의 왕복이 같다. 요청 이름은 겹치지 않는다.
 2. 멤버가 빠짐, 형이 다름, 한도 초과, 모르는 이름과 번호를 거부하고 모르는 멤버는 무시한다.
-3. `Tools` 접속을 빼면 `Tool`은 `hello`와 `status`만 할 수 있다. `agent.sign_in`·`agent.settle`·`agent.cap`·`agent.manner`·`agent.notes`·`agent.delete`·`profile.keep`·`profile.forget`·`journal.set`·`agent.helpers`·`agent.recipe`·`agent.reopen`·`session.list`·`session.adopt`·`organized.list`·`organized.keep`과 승인 없는 명령이나 노트를 지정하거나 붙인 `agent.run`·`agent.say`는 `App`만 할 수 있다.
+3. `Tools` 접속을 빼면 `Tool`은 `hello`와 `status`만 할 수 있다. `agent.sign_in`·`agent.settle`·`agent.cap`·`agent.manner`·`agent.notes`·`agent.delete`·`profile.keep`·`profile.forget`·`journal.set`·`agent.helpers`·`agent.recipe`·`agent.reopen`·`session.list`·`session.adopt`·`organized.list`·`organized.keep`·`ledger.list`·`ledger.judge`·`ledger.dismiss`와 승인 없는 명령이나 노트를 지정하거나 붙인 `agent.run`·`agent.say`는 `App`만 할 수 있다.
 4. 퍼즈 대상: 임의의 줄을 요청과 결과로 풀어도 패닉이 없고, 풀린 것은 다시 만들었다 풀어도 같다.

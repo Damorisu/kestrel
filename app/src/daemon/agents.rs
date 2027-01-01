@@ -3,17 +3,19 @@ pub(super) mod tools;
 use super::Event;
 use super::adopt::recall;
 use super::agent::{Runner, Task, Told, check, forget, instruct, locate, sign_in, stand_by};
-use super::audit::{Decision, confirmed, record};
+use super::audit::{Decision, confirmed, record, settled};
 use super::excerpt::Words;
 use super::fence::{Scratch, fence};
 use super::git::Git;
 use super::guard::{barred, guard, located};
 use super::journal::{Entry, Job, Journal};
+use super::ledger::{Book, is_there};
 use super::now;
 use super::organized::{Origin, Registry, brief as brief_of, keep};
 use super::secret::judge;
 use super::session;
 use super::store::{Store, append, load, save};
+use crate::note::tools::Claim;
 use crate::reason::reason;
 use crate::state::ROOT;
 use kestrel_agent::{
@@ -24,9 +26,9 @@ use kestrel_base::id::Id;
 use kestrel_guard::{mask_command, mask_next, mask_text};
 use kestrel_json::{Limits, Number, Value, parse_with, to_string};
 use kestrel_proto::{
-    Act, Agent, Ask, Checkup, Condition, Deed, End, Excerpt, Judge, Kin, MAX_AGENTS, MAX_ASKED,
-    MAX_ASKS, MAX_EXCERPT, MAX_MOMENTS, Moment, Noted, Past, Provider, Refusal, Session, Setup,
-    Timeline, join_title,
+    Act, Agent, Ask, Checkup, Condition, Deed, End, Excerpt, Judge, Judged, Kin, Ledger,
+    MAX_AGENTS, MAX_ASKED, MAX_ASKS, MAX_EXCERPT, MAX_MOMENTS, Moment, Noted, Past, Proposal,
+    Provider, Refusal, Session, Setup, Timeline, join_title,
 };
 use kestrel_sys::{
     fs::Dir,
@@ -154,6 +156,7 @@ pub(super) struct Agents {
     lapsed: Option<Provider>,
     journal: Journal,
     organized: Registry,
+    ledger: Book,
 }
 
 pub(super) struct Fresh {
@@ -503,7 +506,7 @@ impl Live {
 impl Agents {
     pub(super) fn open(
         home: &Path,
-        (dir, audit, [state, organized]): (Dir, Dir, [Dir; 2]),
+        (dir, audit, [state, organized, ledger]): (Dir, Dir, [Dir; 3]),
         git: Git,
         tell: SyncSender<Event>,
         is_known: impl Fn(Id) -> bool,
@@ -527,6 +530,7 @@ impl Agents {
             runs: 0,
             journal: Journal::open(state, tell.clone()),
             organized: Registry::open(organized),
+            ledger: Book::open(ledger),
             tell,
             fresh: Vec::new(),
             checkups: Vec::new(),
@@ -759,6 +763,57 @@ impl Agents {
         confirmed(&self.audit, entry, digest, now).ok_or(Refusal::Unsaved)?;
         keep(entry, path, digest, now)?;
         self.organized.kept(id, digest)
+    }
+
+    pub(super) const fn recorded(&self) -> u64 {
+        self.organized.serial + self.ledger.serial
+    }
+
+    pub(super) fn ledger(&self, vault: &str) -> Ledger {
+        self.ledger.of(vault)
+    }
+
+    pub(super) fn judge(&mut self, new: Judged, now: u64) -> Result<(), Refusal> {
+        is_there(&new)?;
+        settled(&self.audit, &new, now).ok_or(Refusal::Unsaved)?;
+        self.ledger.judge(new)
+    }
+
+    pub(super) fn turn_down(&mut self, ids: &[Id]) -> Result<(), Refusal> {
+        self.ledger.dismiss(ids)
+    }
+
+    fn claim(&mut self, id: Id, claim: Claim, at: u64) -> Result<String, &'static str> {
+        let Claim {
+            path,
+            item,
+            verdict,
+            evidence,
+        } = claim;
+        let unkept = "제안을 기록하지 못했습니다";
+        let agent = self.agent(id).map_err(|_| unkept)?;
+        let (title, notes) = (agent.title.clone(), agent.setup.notes.as_ref());
+        let proposal = Proposal {
+            id: Id::new().map_err(|_| unkept)?,
+            vault: notes.ok_or(unkept)?.vault.clone(),
+            path,
+            item,
+            verdict,
+            evidence,
+            agent: id,
+            title,
+            at,
+        };
+        let told = format!("{}에 {}를 제안했습니다", proposal.item, verdict.name());
+        let others = self.ledger.propose(proposal).map_err(|_| unkept)?;
+        let others: Vec<_> = others.iter().map(|one| one.verdict.name()).collect();
+        Ok(match others.as_slice() {
+            [] => format!("{told}. 사용자가 보고 확정합니다"),
+            others => format!(
+                "{told}. 다른 에이전트의 제안은 {}입니다. 사용자가 보고 확정합니다",
+                others.join(", ")
+            ),
+        })
     }
 
     pub(super) fn journal_vault(&self) -> Option<&String> {
@@ -2062,7 +2117,11 @@ mod tests {
             for name in [FOLDER, "audit", "state"] {
                 fs::create_dir(home.join(name)).unwrap();
             }
-            let dirs = (open(FOLDER), open("audit"), [open("state"), open("state")]);
+            let dirs = (
+                open(FOLDER),
+                open("audit"),
+                [open("state"), open("state"), open("state")],
+            );
             let (tell, events) = sync_channel(64);
             let mut agents = Agents::open(home, dirs, Git::new(home), tell, |_| true);
             let id = Id::new().unwrap();

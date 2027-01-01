@@ -6,8 +6,8 @@ use crate::note::{demo_organized, shorten};
 use crate::reason::reason;
 use kestrel_base::id::Id as Key;
 use kestrel_proto::{
-    Agent, Ask, Call, Checkup, Organized, Overview, Profile, Project, Refusal, Reply, Setup, Space,
-    Stage, Terminal, is_path,
+    Agent, Ask, Call, Checkup, Ledger, Organized, Overview, Profile, Project, Refusal, Reply,
+    Setup, Space, Stage, Terminal, is_path,
 };
 use kestrel_ui::{Id, Role, Row};
 use kestrel_vault::fold;
@@ -34,6 +34,7 @@ pub(super) struct Projects {
     serial: u64,
     asked: Option<(String, u64)>,
     organized: Option<Vec<Organized>>,
+    ledger: (u64, Option<Ledger>),
     pub(super) picked: Option<Setup>,
     pub(super) manner_chosen: bool,
     seen: Vec<Key>,
@@ -69,6 +70,7 @@ impl Projects {
     pub(super) fn new(demo: bool) -> Self {
         Self {
             organized: demo.then(demo_organized),
+            ledger: (0, None),
             ..Self::default()
         }
     }
@@ -338,11 +340,32 @@ impl Projects {
         let same = |(old, _): &(String, u64)| Some(&**old) == vault;
         if !self.asked.as_ref().is_some_and(same) {
             self.organized = None;
+            self.ledger = (self.ledger.0 + 1, None);
         }
         self.asked = wanted;
         if let Some(vault) = vault.map(str::to_owned) {
-            self.ask(Call::Organized { vault });
+            self.ask(Call::Organized {
+                vault: vault.clone(),
+            });
+            self.ask(Call::Ledger { vault });
         }
+    }
+
+    pub(super) const fn ledger(&self) -> Option<&Ledger> {
+        self.ledger.1.as_ref()
+    }
+
+    pub(super) const fn ledger_version(&self) -> u64 {
+        self.ledger.0
+    }
+
+    pub(super) fn asks_of(&self, vault: &str) -> bool {
+        self.asked.as_ref().is_some_and(|(asked, _)| asked == vault)
+    }
+
+    pub(super) fn put_ledger(&mut self, ledger: Ledger) -> Option<Ledger> {
+        self.ledger.0 += 1;
+        self.ledger.1.replace(ledger)
     }
 
     pub(super) fn chosen(&self) -> Option<Key> {
@@ -638,6 +661,18 @@ impl Shell {
             (Call::Organized { vault }, Ok(Reply::Organized(all))) => {
                 return self.hear_organized(&vault, all);
             }
+            (Call::Ledger { vault }, Ok(Reply::Ledger(ledger))) => {
+                self.hear_ledger(&vault, ledger);
+                return Ok(());
+            }
+            (Call::Judge(judged), Ok(_)) => {
+                format!("{}의 판정을 확정했습니다", judged.item)
+            }
+            (Call::Judge(_), Err(Refusal::Invalid)) => {
+                self.warn("저장된 표가 판정한 것과 다릅니다. 보고 다시 확정하세요");
+                return Ok(());
+            }
+            (Call::Dismiss { .. }, Ok(_)) => "제안을 반려했습니다".to_owned(),
             (Call::Confirm { .. }, Ok(_)) => "정리 노트를 확정했습니다".to_owned(),
             (Call::Confirm { .. }, Err(Refusal::Invalid)) => {
                 self.warn("보던 글과 파일이 다릅니다. 저장된 글을 보고 다시 확정하세요");
@@ -667,8 +702,7 @@ impl Shell {
     }
 
     fn hear_organized(&mut self, vault: &str, all: Vec<Organized>) -> kestrel_ui::Result<()> {
-        let asked = self.projects.asked.as_ref();
-        if asked.is_none_or(|(asked, _)| asked != vault) {
+        if !self.projects.asks_of(vault) {
             return Ok(());
         }
         let old = self.projects.organized.replace(all);

@@ -28,7 +28,9 @@ fn session_notes_are_turned_on_by_hand_and_opened_from_their_agent() {
         let call = Call::Journal {
             vault: vault.clone(),
         };
-        assert_eq!(tied.asks(), if by_hand { vec![call] } else { vec![] });
+        let mut asked = tied.asks();
+        asked.retain(|call| !matches!(call, Call::Ledger { .. }));
+        assert_eq!(asked, if by_hand { vec![call] } else { vec![] });
     }
     let call = Call::Journal {
         vault: vault.clone(),

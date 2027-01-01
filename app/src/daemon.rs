@@ -9,6 +9,7 @@ mod ghostty;
 mod git;
 mod guard;
 mod journal;
+mod ledger;
 mod log;
 mod organized;
 mod profiles;
@@ -233,7 +234,7 @@ fn serve(
     let folder = |name| private(home, name).map_err(|_| "cannot use ~/.kestrel privately");
     let (run, state, own) = (folder("run")?, folder("state")?, folder("state")?);
     let (agents, audit) = (folder(agents::FOLDER)?, folder(audit::FOLDER)?);
-    let states = [folder("state")?, folder("state")?];
+    let states = [folder("state")?, folder("state")?, folder("state")?];
     let root = Dir::open(&home.join(ROOT)).map_err(|_| "cannot use ~/.kestrel privately")?;
     let _lock = succeed(home, &run)?;
     let log = Log::open(home).ok_or("cannot write its log")?;
@@ -575,7 +576,7 @@ impl Daemon {
             || self.schedules.all != self.shown.schedules
             || self.profiles.all() != self.shown.profiles
             || self.agents.journal_vault() != self.shown.journal.as_ref()
-            || self.agents.organized().serial != self.shown.organized
+            || self.agents.recorded() != self.shown.organized
     }
 
     fn publish(&mut self) {
@@ -603,7 +604,7 @@ impl Daemon {
                 schedules: self.schedules.all.clone(),
                 profiles: self.profiles.all().to_vec(),
                 journal: self.agents.journal_vault().cloned(),
-                organized: self.agents.organized().serial,
+                organized: self.agents.recorded(),
             };
             for is_app in [true, false] {
                 let wants = |member: &Member| {
@@ -935,6 +936,15 @@ impl Daemon {
             Call::Organized { vault } => Reply::Organized(self.agents.organized().of(&vault)),
             Call::Confirm { id, path, digest } => {
                 self.agents.confirm(id, &path, &digest, now())?;
+                Reply::Done
+            }
+            Call::Ledger { vault } => Reply::Ledger(self.agents.ledger(&vault)),
+            Call::Judge(judged) => {
+                self.agents.judge(judged, now())?;
+                Reply::Done
+            }
+            Call::Dismiss { ids } => {
+                self.agents.turn_down(&ids)?;
                 Reply::Done
             }
         }))

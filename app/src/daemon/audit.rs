@@ -1,6 +1,6 @@
 use super::store::append;
 use kestrel_json::{Number, Object, Value, to_string};
-use kestrel_proto::{Act, Agent, Ask, Judge, Manner, Moment, Organized};
+use kestrel_proto::{Act, Agent, Ask, Judge, Judged, Manner, Moment, Organized};
 use kestrel_sys::fs::Dir;
 
 pub(super) const FOLDER: &str = "audit";
@@ -103,13 +103,28 @@ pub(super) fn record(dir: &Dir, agent: &Agent, decision: &Decision, at: u64) -> 
 }
 
 pub(super) fn confirmed(dir: &Dir, entry: &Organized, digest: &str, at: u64) -> Option<()> {
-    let mut line = begin("confirmed", at);
-    for (key, value) in [
+    let members = [
         ("organized", entry.id.to_string()),
         ("agent", entry.agent.to_string()),
         ("vault", entry.vault.clone()),
         ("digest", digest.to_owned()),
-    ] {
+    ];
+    settle(dir, "confirmed", members, at)
+}
+
+pub(super) fn settled(dir: &Dir, judged: &Judged, at: u64) -> Option<()> {
+    let members = [
+        ("vault", judged.vault.clone()),
+        ("path", judged.path.clone()),
+        ("item", judged.item.clone()),
+        ("digest", judged.digest.clone()),
+    ];
+    settle(dir, "judged", members, at)
+}
+
+fn settle(dir: &Dir, act: &str, members: [(&str, String); 4], at: u64) -> Option<()> {
+    let mut line = begin(act, at);
+    for (key, value) in members {
         line.insert(key.into(), Value::String(value));
     }
     let line = to_string(&Value::Object(line)).ok()?;

@@ -1,6 +1,7 @@
 mod agent;
 mod excerpt;
 mod label;
+mod ledger;
 mod material;
 mod organized;
 mod project;
@@ -19,6 +20,10 @@ pub use agent::{
 };
 pub use excerpt::{Excerpt, MAX_ATTACHED, MAX_EXCERPT, MAX_EXCERPTS};
 pub use label::{join_title, split_title};
+pub use ledger::{
+    Judged, Ledger, MAX_EVIDENCE, MAX_JUDGED, MAX_PROPOSALS, Proposal, Verdict, clean_evidence,
+    clean_item,
+};
 pub use material::{Material, Organizing};
 pub use organized::{Organized, decode_organized, encode_organized};
 pub use project::{
@@ -215,6 +220,13 @@ pub enum Call {
         path: String,
         digest: String,
     },
+    Ledger {
+        vault: String,
+    },
+    Judge(Judged),
+    Dismiss {
+        ids: Vec<Id>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,6 +272,7 @@ pub enum Reply {
     Organized(Vec<Organized>),
     Answer(String),
     Sessions(Vec<Session>),
+    Ledger(Ledger),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -454,6 +467,9 @@ impl Call {
             Self::Adopt { .. } => "session.adopt",
             Self::Organized { .. } => "organized.list",
             Self::Confirm { .. } => "organized.keep",
+            Self::Ledger { .. } => "ledger.list",
+            Self::Judge(_) => "ledger.judge",
+            Self::Dismiss { .. } => "ledger.dismiss",
         }
     }
 
@@ -479,7 +495,10 @@ impl Call {
             | Self::Sessions { .. }
             | Self::Adopt { .. }
             | Self::Organized { .. }
-            | Self::Confirm { .. } => role == Role::App,
+            | Self::Confirm { .. }
+            | Self::Ledger { .. }
+            | Self::Judge(_)
+            | Self::Dismiss { .. } => role == Role::App,
             Self::Run { setup, .. } if setup.is_plain() || !setup.grant().is_empty() => {
                 role == Role::App
             }
@@ -638,6 +657,12 @@ impl Call {
                 ("path", text(path)),
                 ("digest", text(digest)),
             ]),
+            Self::Ledger { vault } => object([("vault", text(vault))]),
+            Self::Judge(judged) => judged.encode(),
+            Self::Dismiss { ids } => {
+                let ids = ids.iter().map(|id| text(id.to_string())).collect();
+                object([("ids", Value::Array(ids))])
+            }
         })
     }
 
@@ -812,6 +837,13 @@ impl Call {
                 path: organized::read_note_path(params)?,
                 digest: organized::read_digest(params, "digest")?,
             },
+            "ledger.list" => Self::Ledger {
+                vault: read_vault(params, "vault")?.ok_or(Refusal::Invalid)?,
+            },
+            "ledger.judge" => Self::Judge(Judged::decode(params)?),
+            "ledger.dismiss" => Self::Dismiss {
+                ids: ledger::read_ids(params)?,
+            },
             _ => return Err(Refusal::Unknown),
         })
     }
@@ -907,6 +939,7 @@ impl Reply {
             Self::Organized(all) => organized::encode_reply(all),
             Self::Answer(said) => object([("text", text(said))]),
             Self::Sessions(all) => session::encode_reply(all),
+            Self::Ledger(ledger) => ledger.encode(),
         }
     }
 
@@ -939,6 +972,7 @@ impl Reply {
             Call::Organized { .. } => Self::Organized(organized::decode_reply(value)?),
             Call::Answer { .. } => Self::Answer(read_text(value, "text")?.to_owned()),
             Call::Sessions { .. } => Self::Sessions(session::decode_reply(value)?),
+            Call::Ledger { .. } => Self::Ledger(Ledger::decode(value).ok_or(Refusal::Invalid)?),
             Call::Branches { .. } => Self::Branches(source::read_branches(value)?),
             Call::Begin { .. } => Self::Begun {
                 folder: project::read_path(value)?,
@@ -962,6 +996,8 @@ impl Reply {
             | Call::Say { .. }
             | Call::Journal { .. }
             | Call::Confirm { .. }
+            | Call::Judge(_)
+            | Call::Dismiss { .. }
             | Call::Helpers { .. }
             | Call::Halt { .. }
             | Call::Shelve { .. }
