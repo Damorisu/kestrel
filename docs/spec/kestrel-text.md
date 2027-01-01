@@ -43,7 +43,7 @@
   - 출력: `gen-unicode: gcb <n>, wb <n>, incb <n>, extpict <n> ranges`
   - `--check`: 메모리에서 만들어 파일과 비교하고, 다르면 `gen-unicode: crates/kestrel-text/src/tables.rs is stale`을 쓰고 1로 끝난다. `ci`의 test 다음 단계다.
 - 완료 조건
-  1. 출력이 `gen-unicode: gcb 1392, wb 1114, incb 483, extpict 156 ranges`이다(조사 문서 4.1의 독립 집계와 같음).
+  1. 출력이 `gen-unicode: gcb 1392, wb 1114, incb 483, extpict 156 ranges`이다. 같은 자료를 다른 방법으로 따로 센 수와 같다.
   2. `--check`가 깨끗한 작업 트리에서 통과하고, 사본에서 표 한 줄이나 생성 결과에 영향을 주는 속성 자료 한 줄을 바꾸면 실패한다.
   3. 생성기 단위 시험: 겹침, 모르는 값, 잘못된 16진수, 0x110000, 시작 > 끝이 실패한다.
   4. 자료 시험(`kestrel-text`의 `tests/`): `SHA256SUMS` 자체를 제외한 폴더의 파일 목록과 `SHA256SUMS`가 같고 해시가 모두 맞다. 두 조각을 이은 해시가 위 표와 같다. 조각마다 1 MiB 미만이고 `\n`으로 끝난다.
@@ -86,5 +86,5 @@
   1. 음절 11,172자가 모두 `decompose` 뒤 `compose`로 되돌아간다. 현대 자모 경계(U+1112는 받고 U+1113은 `None`)가 맞다.
   2. `to_nfd("각")`이 U+1100 U+1161 U+11A8이고, 임의의 한글 문자열은 `to_nfc(to_nfd(s)) == to_nfc(s)`다. 한글이 없는 글은 빌린 값 그대로다.
   3. 초성: 호환 자모 초성 19자와 겹받침 11자(`initial`은 `None`, `initials_query`는 편 값)가 표대로다. `matches_initials("검색 기능", ㄱㅅ)`과 `(…, ㄱㅅㄱ)`은 참, `("검색", ㅅㄱ)`은 거짓, `initials_query("ㅏ")`는 `None`이다.
-  4. UTF-16: 조사 문서 7.2절 표의 여섯 사례 길이(3·1·2·2·5·4)가 맞고, 대리 쌍 가운데는 `None`과 내림이 맞다. `decode_lossy([0x41, 0xD83D, 0x42])`는 `"A\u{FFFD}B"`다.
+  4. UTF-16: `abc`, U+AC00, U+1100 U+1161, U+1F600, U+1F469 U+200D U+1F4BB, U+1F1F0 U+1F1F7의 길이가 차례로 3·1·2·2·5·4이고, 대리 쌍 가운데는 `None`과 내림이 맞다. `decode_lossy([0x41, 0xD83D, 0x42])`는 `"A\u{FFFD}B"`다.
   5. 퍼즈 대상: 무작위 글의 모든 UTF-8 글자 경계에서 `from_utf8_offset`이 `s[..b].encode_utf16().count()`와 같고, `to_utf8_offset`으로 되돌아간다. `to_nfc`·`to_nfd`는 패닉 없이 끝난다.

@@ -4,7 +4,7 @@ use kestrel_text::utf16::{
 };
 
 #[test]
-fn research_table_six_cases() {
+fn lengths_of_joined_and_paired_characters() {
     let cases: &[(&str, usize, usize, &[u16])] = &[
         ("abc", 3, 3, &[0x0061, 0x0062, 0x0063]),
         ("\u{AC00}", 3, 1, &[0xAC00]),

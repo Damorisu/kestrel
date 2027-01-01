@@ -26,8 +26,8 @@ fn an_agent_only_proposes_and_a_person_settles_what_the_file_says() {
         call(3, "K9", "PASS", "원장.md", "없는 번호"),
         call(4, "K1", "PASS", "글.md", "원장이 아님"),
         call(5, "K1", "통과", "원장.md", "모르는 판정"),
-        call(6, "K1", "PASS", "원장.md", "시험 통과 ghp_0123456789abcdef"),
     ];
+    let last = call(6, "K1", "PASS", "원장.md", "시험 통과 ghp_0123456789abcdef");
     let requests = requests.join("\n") + "\n";
     fs::write(Path::new(&desk.folder).join("requests"), requests).unwrap();
     let judge = |mode| {
@@ -54,7 +54,11 @@ fn an_agent_only_proposes_and_a_person_settles_what_the_file_says() {
     rests(&mut wire, id, Condition::Resting);
     say(&mut wire, id, "노트시험").unwrap();
     let answered = |id: usize| desk.read("replies").contains(&format!("\"id\":{id}"));
-    eventually(|| (1..=6).all(answered));
+    eventually(|| (1..=5).all(answered));
+    let folder = Path::new(&desk.folder);
+    fs::write(folder.join("next"), last + "\n").unwrap();
+    fs::rename(folder.join("next"), folder.join("more")).unwrap();
+    eventually(|| answered(6));
     let replies = desk.read("replies");
     assert!(
         replies.contains("그런 번호가 없습니다. 있는 번호: K1, K2"),

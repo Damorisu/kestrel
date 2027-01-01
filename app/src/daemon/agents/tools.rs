@@ -130,6 +130,10 @@ impl Tools {
         self.pending.insert(ticket, (client, None));
     }
 
+    pub(in crate::daemon) fn is_gathering(&self) -> bool {
+        !self.gathering.is_empty()
+    }
+
     pub(super) fn is_held(&self, ticket: u64) -> bool {
         self.pending.contains_key(&ticket)
     }

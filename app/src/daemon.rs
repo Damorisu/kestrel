@@ -291,6 +291,7 @@ impl Daemon {
                 || self.terminals.is_opening()
                 || self.working > 0
                 || self.agents.is_live()
+                || self.agents.tools.is_gathering()
                 || self.agents.is_noting();
             let alone = self.members.is_empty() && !busy;
             let rest = match alone {
@@ -321,7 +322,12 @@ impl Daemon {
                 if let Ok(Reply::Added(_)) = reply {
                     self.cry(Cry::Ready);
                 }
-                self.send(from, answer(Some(key), &reply).into());
+                if from == schedules::TIMER {
+                    self.gathered(&key, reply, now());
+                    self.publish();
+                } else {
+                    self.send(from, answer(Some(key), &reply).into());
+                }
             }
             if automatic && self.schedules.rest(now()).is_zero() {
                 self.tick_schedules(now());

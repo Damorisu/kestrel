@@ -94,8 +94,8 @@ while IFS= read -r line; do
         cat requests
         until [ -f end ]; do
           if [ -f more ]; then
-            cat more
             mv more sent
+            cat sent
           fi
           if [ -f cancel ]; then
             cat cancel
