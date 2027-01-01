@@ -21,7 +21,8 @@ impl Shell {
         let agent = self.chosen_agent().filter(|_| self.projects.is_linked());
         agent.is_some_and(|one| {
             let rests = !one.condition.is_busy() && one.asks.is_empty();
-            reopening(one.setup.provider).is_some() && (rests || one.away)
+            let can = reopening(one.setup.provider).is_some() && one.setup.organizing.is_none();
+            can && (rests || one.away)
         })
     }
 

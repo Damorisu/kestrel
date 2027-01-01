@@ -134,6 +134,18 @@ impl Tools {
         !self.gathering.is_empty()
     }
 
+    pub(in crate::daemon) fn forget(&mut self, is_lost: impl Fn(&Asker, &Order) -> bool) {
+        let all = std::mem::take(&mut self.gathering);
+        for (ticket, (asker, order)) in all {
+            if is_lost(&asker, &order) {
+                let (from, key) = asker;
+                self.finished.push((from, key, Err(Refusal::Missing)));
+            } else {
+                self.gathering.insert(ticket, (asker, order));
+            }
+        }
+    }
+
     pub(super) fn is_held(&self, ticket: u64) -> bool {
         self.pending.contains_key(&ticket)
     }
@@ -359,12 +371,27 @@ impl Agents {
         Ok(None)
     }
 
+    fn registered(&mut self, outcome: Outcome) -> Result<Outcome, &'static str> {
+        let Outcome::Saved(entry) = outcome else {
+            return Ok(outcome);
+        };
+        let told = format!(
+            "{} 초안으로 저장했습니다. 사용자가 보고 확정합니다",
+            entry.path
+        );
+        let added = self.organized.add(*entry);
+        added
+            .map(|()| Outcome::Text(told))
+            .map_err(|_| "정리 노트의 기록을 남기지 못했습니다")
+    }
+
     pub(in crate::daemon) fn completed(
         &mut self,
         ticket: u64,
         result: Result<Outcome, &'static str>,
         at: u64,
     ) {
+        let result = result.and_then(|outcome| self.registered(outcome));
         if let Some(((from, key), order)) = self.tools.gathering.remove(&ticket) {
             let begun = self.gathered(order, result, at);
             self.tools.finished.push((from, key, begun));
@@ -404,22 +431,12 @@ impl Agents {
                 return;
             }
             Ok(Outcome::Text(text)) => Ok(text),
-            Ok(Outcome::Gathered(_)) => Err(MISSING),
+            Ok(Outcome::Gathered(_) | Outcome::Saved(_)) => Err(MISSING),
             Ok(Outcome::Refused(why)) => {
                 self.finish_tool(ticket, Err(&why));
                 return;
             }
             Ok(Outcome::Claimed(claim)) => self.claim(id, claim, at),
-            Ok(Outcome::Saved(entry)) => {
-                let told = format!(
-                    "{} 초안으로 저장했습니다. 사용자가 보고 확정합니다",
-                    entry.path
-                );
-                let added = self.organized.add(*entry);
-                added
-                    .map(|()| told)
-                    .map_err(|_| "정리 노트의 기록을 남기지 못했습니다")
-            }
             Err(why) => {
                 if why == MISSING {
                     let _ = self
@@ -513,5 +530,33 @@ impl Agents {
                             .is_some_and(|n| n.vault == *root)
                 })
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kestrel_proto::{Provider, Setup};
+
+    #[test]
+    fn what_is_gathered_for_something_gone_starts_nothing() {
+        let mut tools = Tools::default();
+        let (gone, here) = (Id::new().unwrap(), Id::new().unwrap());
+        for (ticket, space) in [(1, gone), (2, here)] {
+            let order = Order {
+                space,
+                setup: Setup::usual(Provider::Claude),
+                text: String::new(),
+                attached: Vec::new(),
+                kin: None,
+            };
+            let asker = (ticket, rpc::Id::Str(ticket.to_string()));
+            tools.gathering.insert(ticket, (asker, order));
+        }
+        tools.forget(|_, order| order.space == gone);
+        let left: Vec<_> = tools.gathering.keys().collect();
+        assert_eq!(left, [&2]);
+        let told = (1, rpc::Id::Str("1".into()), Err(Refusal::Missing));
+        assert_eq!(tools.finished, [told]);
     }
 }

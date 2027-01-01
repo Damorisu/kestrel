@@ -1,6 +1,6 @@
 use super::journal::begin;
 use super::session::{Field, grown, scalar, stamp};
-use super::store::{load, save};
+use super::store::{load, save, text};
 use crate::note::form::{Form, clean_title};
 use crate::note::tools::Outcome;
 use kestrel_base::{hex, id::Id, sha256};
@@ -158,6 +158,24 @@ fn is_plain(folder: &str) -> bool {
     folder.split('/').all(same) && folder.split('/').count() <= MAX_DEPTH
 }
 
+fn members(all: &[Organized], folders: &[(String, String)]) -> [(&'static str, Value); 2] {
+    let mut placed = Object::new();
+    for (vault, folder) in folders {
+        placed.insert(vault.clone(), Value::String(folder.clone()));
+    }
+    [
+        (ALL, encode_organized(all)),
+        (FOLDERS, Value::Object(placed)),
+    ]
+}
+
+fn forget(all: &mut Vec<Organized>, count: usize) {
+    for _ in 0..count {
+        let old = all.iter().position(|one| one.kept.is_none());
+        all.remove(old.unwrap_or_default());
+    }
+}
+
 impl Registry {
     pub(super) fn open(state: Dir) -> Self {
         let saved = load(&state, FILE);
@@ -181,15 +199,7 @@ impl Registry {
     }
 
     fn save(&mut self, all: Vec<Organized>, folders: Vec<(String, String)>) -> Result<(), Refusal> {
-        let mut placed = Object::new();
-        for (vault, folder) in &folders {
-            placed.insert(vault.clone(), Value::String(folder.clone()));
-        }
-        let told = [
-            (ALL, encode_organized(&all)),
-            (FOLDERS, Value::Object(placed)),
-        ];
-        save(&self.state, FILE, told).ok_or(Refusal::Unsaved)?;
+        save(&self.state, FILE, members(&all, &folders)).ok_or(Refusal::Unsaved)?;
         (self.all, self.folders) = (Some(all), folders);
         self.serial += 1;
         Ok(())
@@ -245,13 +255,16 @@ impl Registry {
     }
 
     pub(super) fn add(&mut self, entry: Organized) -> Result<(), Refusal> {
-        self.change(|all| {
-            if all.len() >= MAX_ALL {
-                let old = all.iter().position(|one| one.kept.is_none());
-                all.remove(old.unwrap_or_default());
-            }
-            all.push(entry);
-        })
+        let mut all = self.all.clone().ok_or(Refusal::Unsaved)?;
+        all.push(entry);
+        let folders = self.folders.clone();
+        let extra = all.len().saturating_sub(MAX_ALL);
+        forget(&mut all, extra);
+        while !all.is_empty() && text(members(&all, &folders)).is_none() {
+            let some = all.len().div_ceil(100);
+            forget(&mut all, some);
+        }
+        self.save(all, folders)
     }
 
     pub(super) fn kept(&mut self, id: Id, digest: &str) -> Result<(), Refusal> {
@@ -260,5 +273,51 @@ impl Registry {
                 one.kept = Some(digest.to_owned());
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_saved_can_always_be_read_again() {
+        let place = std::env::temp_dir().join(format!("kestrel-organized-{}", Id::new().unwrap()));
+        std::fs::create_dir(&place).unwrap();
+        let dir = || Dir::open(&place).unwrap();
+        let digest = "a".repeat(64);
+        let one = |kept: Option<&str>| Organized {
+            id: Id::new().unwrap(),
+            vault: "/볼트".into(),
+            path: "정리/하나.md".into(),
+            form: "summary".into(),
+            agent: Id::new().unwrap(),
+            sources: vec!["가".repeat(300); 16],
+            created: 1,
+            kept: kept.map(str::to_owned),
+        };
+        let mut registry = Registry::open(dir());
+        let mut all: Vec<_> = (0..300).map(|_| one(None)).collect();
+        all[0] = one(Some(&digest));
+        registry.all = Some(all.clone());
+        let last = one(None);
+        registry.add(last.clone()).unwrap();
+        let again = Registry::open(dir()).of("/볼트").all;
+        assert!(again.len() > 200 && again.len() < 300);
+        assert_eq!((&again[0], again.last()), (&all[0], Some(&last)));
+        assert_ne!(again[1], all[1]);
+        let mut registry = Registry::open(dir());
+        registry.all = Some(vec![one(Some(&digest)); 3]);
+        registry.all.as_mut().unwrap().resize(
+            MAX_ALL,
+            Organized {
+                sources: Vec::new(),
+                ..one(None)
+            },
+        );
+        registry.add(last.clone()).unwrap();
+        let all = registry.all.unwrap();
+        assert_eq!((all.len(), all[2].kept.is_some()), (MAX_ALL, true));
+        std::fs::remove_dir_all(place).unwrap();
     }
 }

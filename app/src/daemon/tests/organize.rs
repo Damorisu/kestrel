@@ -115,6 +115,7 @@ fn an_organizer_sits_in_an_empty_folder_and_saves_only_the_forms_asked_for() {
     }
     desk.mark("end");
     rests(&mut wire, id, Condition::Resting);
+    assert_eq!(refused(wire.ask(Call::Reopen { id })), Refusal::Invalid);
 
     let folder = Material::Folder("회의".into());
     let Ok(Reply::Added(other)) = wire.ask(run(folder, &[], "폴더를 물어")) else {

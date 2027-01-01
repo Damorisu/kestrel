@@ -123,7 +123,9 @@ fn locate(home: &Path, folder: &Path, name: &str) -> Result<PathBuf, Refusal> {
 }
 
 fn print(path: &Path) -> Option<[u8; 32]> {
-    let mut file = File::open(path).ok()?;
+    let file = File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let mut file = file.take(size);
     let (mut hash, mut piece) = (Sha256::new(), vec![0; PIECE]);
     loop {
         match file.read(&mut piece).ok()? {

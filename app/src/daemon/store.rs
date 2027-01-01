@@ -48,11 +48,7 @@ pub(super) fn load(dir: &Dir, name: &str) -> Option<Option<Value>> {
     Some(Some(saved))
 }
 
-pub(super) fn save<const N: usize>(
-    dir: &Dir,
-    name: &str,
-    members: [(&str, Value); N],
-) -> Option<()> {
+pub(super) fn text<const N: usize>(members: [(&str, Value); N]) -> Option<String> {
     let mut saved = Object::new();
     let version = Value::Number(Number::from_i64(VERSION));
     saved.insert("version".into(), version);
@@ -60,7 +56,15 @@ pub(super) fn save<const N: usize>(
         saved.insert(key.into(), value);
     }
     let text = to_string_pretty(&Value::Object(saved)).ok()?;
-    atomic::write(dir, Path::new(name), text.as_bytes()).ok()
+    (text.len() <= MAX_BYTES).then_some(text)
+}
+
+pub(super) fn save<const N: usize>(
+    dir: &Dir,
+    name: &str,
+    members: [(&str, Value); N],
+) -> Option<()> {
+    atomic::write(dir, Path::new(name), text(members)?.as_bytes()).ok()
 }
 
 pub(super) fn append(dir: &Dir, [name, old]: [&str; 2], line: &[u8]) -> Option<()> {

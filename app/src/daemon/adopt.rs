@@ -3,10 +3,10 @@ use kestrel_base::time::DateTime;
 use kestrel_json::{Value, parse};
 use kestrel_proto::{Act, MAX_SESSIONS, Moment, Session};
 use kestrel_sys::fs::Dir;
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
 const RECORDS: &str = ".claude/projects";
 const RECORD: &str = "jsonl";
@@ -116,7 +116,7 @@ impl Talk {
     }
 }
 
-pub(super) fn find(home: &Path, folder: &str) -> Vec<Session> {
+pub(super) fn find(home: &Path, folder: &str, known: &HashSet<String>) -> Vec<Session> {
     let Some(dir) = records(home, folder) else {
         return Vec::new();
     };
@@ -125,17 +125,16 @@ pub(super) fn find(home: &Path, folder: &str) -> Vec<Session> {
         let path = Path::new(&entry.name);
         let is_record = path.extension().is_some_and(|ending| ending == RECORD);
         let id = path.file_stem()?.to_str()?;
-        let id = Some(id)
-            .filter(|id| is_record && is_session(id))?
-            .to_owned();
-        let file = dir.open_file(path).ok()?;
-        let changed = file.metadata().ok()?.modified().ok()?;
-        let changed = changed.duration_since(UNIX_EPOCH).ok()?.as_millis();
-        Some((u64::try_from(changed).ok()?, id, file))
+        let is_new = is_record && is_session(id) && !known.contains(id);
+        let (seconds, nanos) = dir.metadata(path).ok().filter(|_| is_new)?.modified;
+        let whole = u64::try_from(seconds).ok()?.checked_mul(1_000)?;
+        let changed = whole.checked_add(u64::from(nanos / 1_000_000))?;
+        Some((changed, id.to_owned()))
     });
     let mut files: Vec<_> = files.collect();
-    files.sort_by_key(|(changed, ..)| std::cmp::Reverse(*changed));
-    let sessions = files.into_iter().filter_map(|(changed, id, file)| {
+    files.sort_by_key(|(changed, _)| std::cmp::Reverse(*changed));
+    let sessions = files.into_iter().filter_map(|(changed, id)| {
+        let file = dir.open_file(Path::new(&format!("{id}.{RECORD}"))).ok()?;
         let title = read(&tail(file, GLANCE)?, folder).title()?;
         Some(Session { id, title, changed })
     });
@@ -166,6 +165,42 @@ mod tests {
 
     fn said(kind: &str, content: &str) -> String {
         line(kind, &format!(",\"message\":{{\"content\":{content}}}"))
+    }
+
+    #[test]
+    fn sessions_already_taken_do_not_use_up_the_list() {
+        let home = std::env::temp_dir().join(format!(
+            "kestrel-adopt-{}",
+            kestrel_base::id::Id::new().unwrap()
+        ));
+        let within = home.join(RECORDS).join("-----");
+        std::fs::create_dir_all(&within).unwrap();
+        let name = |number: usize| format!("s-{number:03}");
+        for number in 0..MAX_SESSIONS + 7 {
+            let path = within.join(format!("{}.{RECORD}", name(number)));
+            std::fs::write(&path, said("user", "\"말\"")).unwrap();
+            let changed =
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 - number as u64);
+            File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(changed)
+                .unwrap();
+        }
+        let known: HashSet<_> = (0..MAX_SESSIONS).map(name).collect();
+        let found = find(&home, HERE, &known);
+        let ids: Vec<_> = found.iter().map(|one| one.id.clone()).collect();
+        assert_eq!(
+            ids,
+            (MAX_SESSIONS..MAX_SESSIONS + 7)
+                .map(name)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(found[0].changed, 950_000);
+        let found = find(&home, HERE, &HashSet::new());
+        assert_eq!((found.len(), &*found[0].id), (MAX_SESSIONS, "s-000"));
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

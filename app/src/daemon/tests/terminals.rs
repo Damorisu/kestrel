@@ -1,9 +1,9 @@
 use super::*;
 use crate::daemon::ERRANDS;
 use crate::daemon::ghostty::{Job, Spot};
-use crate::daemon::terminals::{Task, Terminals};
+use crate::daemon::terminals::{Launch, Task, Terminals};
 use crate::terminal::work;
-use kestrel_proto::{Ending, MAX_TERMINALS, Space, Stage, Terminal};
+use kestrel_proto::{Ending, MAX_TERMINALS, Part, Restart, Service, Space, Stage, Terminal, Watch};
 use kestrel_sys::fs::Dir;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Stdio};
@@ -295,6 +295,44 @@ fn space() -> Space {
 fn plan(terminals: &mut Terminals, space: &Space, now: u64) -> Result<Id, Refusal> {
     let planned = terminals.plan(space, std::slice::from_ref(space), Task::default(), now);
     planned.map(|(id, _)| id)
+}
+
+#[test]
+fn a_server_comes_back_only_as_what_it_was_started_as() {
+    let place = Place::new();
+    let dir = || Dir::open(&place.0).unwrap();
+    let mut list = Terminals::open(dir());
+    let launch = Launch {
+        service: Service {
+            part: Part::Server,
+            name: "웹".into(),
+            port: None,
+            restarts: 0,
+            healthy: None,
+        },
+        program: vec!["./serve.sh".into()],
+        watch: Watch {
+            variable: None,
+            port: None,
+            health: None,
+            restart: Restart::Always,
+        },
+        digest: "처음".into(),
+    };
+    let task = Task {
+        script: Some(launch),
+        ..Task::default()
+    };
+    let (id, _) = list.plan(&space(), &[], task, 0).unwrap();
+    list.begin(id, std::process::id().cast_signed(), 1).unwrap();
+    assert_eq!(list.again(id, "나중"), Err(Refusal::Untrusted));
+    assert_eq!(list.again(id, "처음"), Ok(()));
+    assert!(list.save());
+    let mut list = Terminals::open(dir());
+    assert_eq!(list.again(id, "나중"), Err(Refusal::Untrusted));
+    assert_eq!(list.again(id, "처음"), Ok(()));
+    let plain = plan(&mut list, &space(), 0).unwrap();
+    assert_eq!(list.again(plain, "처음"), Err(Refusal::Missing));
 }
 
 #[test]

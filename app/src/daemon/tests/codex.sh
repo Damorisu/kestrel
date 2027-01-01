@@ -1,4 +1,5 @@
 #!/bin/sh
+case "$PWD" in */.kestrel/desk) cd "$HOME/work/일감" || exit 1 ;; esac
 own=$CODEX_HOME/auth.json
 printf '%s\n' "$@" >> args
 printf -- '--\n' >> args

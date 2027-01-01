@@ -61,7 +61,7 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use store::Store;
-use terminals::{Begun, Task, Terminals};
+use terminals::{Begun, Launch, Task, Terminals};
 
 pub(crate) use agent::locate;
 pub(crate) use log::file as log_file;
@@ -563,7 +563,7 @@ impl Daemon {
             }
             Then::Again(id) => {
                 trusted.then_some(()).ok_or(Refusal::Untrusted)?;
-                self.terminals.again(id)?;
+                self.terminals.again(id, &digest)?;
                 return Ok(Some(Reply::Done));
             }
             Then::Launch(name, seen) => (name, seen),
@@ -593,7 +593,12 @@ impl Daemon {
             ..script.watch
         };
         let task = Task {
-            script: Some((service, program, watch)),
+            script: Some(Launch {
+                service,
+                program,
+                watch,
+                digest,
+            }),
             ..Task::default()
         };
         let (space, family) = self.store.space(space).ok_or(Refusal::Missing)?;
@@ -807,6 +812,10 @@ impl Daemon {
                 Reply::Done
             }
             Call::Remove { id } => {
+                let holds = |space| self.store.project_of(space) == Some(id);
+                if self.terminals.is_away(holds) {
+                    return Err(Refusal::Working);
+                }
                 self.store.remove(id)?;
                 let store = &self.store;
                 self.terminals.keep(|space| store.space(space).is_some());
@@ -977,10 +986,7 @@ impl Daemon {
                 if agent.setup.is_plain() && role != Role::App {
                     return Err(Refusal::Denied);
                 }
-                let folder = match agent.setup.organizing {
-                    Some(_) => self.agents.desk()?,
-                    None => self.place(agent.space)?,
-                };
+                let folder = self.agents.seat(id, &self.store)?;
                 let words = Words::new(text, &attached)?;
                 self.agents.say(id, &folder, words, now())?;
                 Reply::Done
@@ -1063,7 +1069,11 @@ impl Daemon {
             }
             Call::Sessions { space } => {
                 let (home, folder) = (self.agents.home.clone(), self.place(space)?);
-                let find = move || Ok(Found::Sessions(space, adopt::find(&home, &folder)));
+                let known = self.agents.sessions();
+                let find = move || {
+                    let found = adopt::find(&home, &folder, &known);
+                    Ok(Found::Sessions(space, found))
+                };
                 return self.aside(from, key, find).map(|()| None);
             }
             Call::Adopt { space, session } => {

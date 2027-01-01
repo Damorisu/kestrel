@@ -693,6 +693,10 @@ impl Shell {
             (Call::Remove { .. }, Ok(_)) => {
                 "프로젝트를 목록에서 뺐습니다. 폴더는 그대로입니다".to_owned()
             }
+            (Call::Remove { .. }, Err(Refusal::Working)) => {
+                self.warn("Ghostty에서 이어 연 에이전트가 돌고 있습니다. 끝낸 뒤 빼세요");
+                return Ok(());
+            }
             (Call::Recipe { .. }, Err(Refusal::Missing)) => {
                 self.warn("아직 나눈 대화가 없어 넘길 것이 없습니다");
                 return Ok(());

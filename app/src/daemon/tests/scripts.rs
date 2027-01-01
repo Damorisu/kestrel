@@ -202,6 +202,29 @@ fn a_dead_server_comes_back_as_its_rule_says() {
 }
 
 #[test]
+fn a_server_left_out_of_the_trusted_file_does_not_come_back() {
+    let config = r#"{"servers":[{"name":"웹","command":["./serve.sh"],"port":"PORT","health":"/","restart":"always"}]}"#;
+    let mut yard = Yard::new(config);
+    let folder = PathBuf::from(&yard.folder);
+    fs::write(folder.join("well"), "").unwrap();
+    let digest = yard.trust();
+    let (id, helper) = yard.run("웹", &digest);
+    yard.until(id, |one| {
+        let service = one.service.as_ref();
+        service.is_some_and(|one| one.healthy == Some(true))
+    });
+    let other = r#"{"servers":[{"name":"딴것","command":["./setup.sh"]}]}"#;
+    fs::write(folder.join("kestrel.json"), other).unwrap();
+    yard.trust();
+    fs::write(folder.join("enough"), "").unwrap();
+    helper.join().unwrap().unwrap();
+    let ended = yard.until(id, |one| one.ended.is_some());
+    assert_eq!(ended.service.unwrap().restarts, 0);
+    assert_eq!(yard.read("starts").lines().count(), 1);
+    yard.close();
+}
+
+#[test]
 fn a_workspace_is_put_away_only_after_it_is_cleaned() {
     let config = r#"{"archive":["./clean.sh"]}"#;
     let mut yard = Yard::new("{}");

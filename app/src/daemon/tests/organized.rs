@@ -1,6 +1,7 @@
 use super::agents::{Desk, begin, eventually, refused, rests, seen, until};
 use super::profiles::audited;
 use super::*;
+use crate::note::tools::Outcome;
 use kestrel_base::{hex, sha256};
 use kestrel_proto::{Condition, Notes, Organized, Provider, Setup};
 use kestrel_vault::body;
@@ -179,6 +180,13 @@ fn an_agent_saves_drafts_and_only_a_person_keeps_them() {
     };
     assert_eq!(folder(&vault), "자료/모음");
     assert_eq!(folder("/다른 볼트"), "정리");
+    let late = Organized {
+        id: Id::new().unwrap(),
+        ..known[0].clone()
+    };
+    let saved = Outcome::Saved(Box::new(late.clone()));
+    daemon.0.send(Event::Note(1, Ok(saved))).unwrap();
+    assert_eq!(all(&mut wire, &vault).last(), Some(&late));
     assert_eq!(wire.ask(place("정리")), Ok(Reply::Done));
     let file = desk.place.0.join(".kestrel/state/organized.json");
     assert!(!fs::read_to_string(file).unwrap().contains("자료/모음\""));
